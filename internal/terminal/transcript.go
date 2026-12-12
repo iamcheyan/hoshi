@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -69,6 +70,9 @@ type transcriptView struct {
 	visualColumn                int
 	mouseRow, mouseColumn       int
 	viewportDetached            bool
+	followLatest                bool
+	newRowsBelow                int
+	autoReturn                  bool
 }
 
 // Wheel scrolling moves the viewport alone, leaving the reading cursor and any
@@ -76,6 +80,10 @@ type transcriptView struct {
 func (v *transcriptView) scrollViewport(lines, visible int) {
 	v.top = max(0, min(v.top+lines, len(v.rows)-visible))
 	v.viewportDetached = true
+}
+
+func (v *transcriptView) atLatest(visible int) bool {
+	return v.top >= max(0, len(v.rows)-visible)
 }
 
 func (v *transcriptView) move(k key, text string, page int) bool {
@@ -187,16 +195,26 @@ var errBusyBrowserPaused = errors.New("busy conversation browser paused for a pr
 
 // browseTranscript uses a temporary screen so the conversation and draft on
 // the main screen stay exactly where they were when browsing began.
-func (e *Editor) browseTranscript(fd int) error { return e.browseTranscriptUntil(fd, nil) }
+func (e *Editor) browseTranscript(fd int) error {
+	return e.browseTranscriptUntil(fd, nil, nil, nil, keyIgnore)
+}
 
-func (e *Editor) browseTranscriptUntil(fd int, pause <-chan bool) (err error) {
+func (e *Editor) browseTranscriptUntil(fd int, pause <-chan bool, stop <-chan struct{}, interrupt func(), initial key) (err error) {
 	if e.BrowserPolicy == nil || e.Transcript == nil {
 		return errors.New("conversation browser unavailable")
 	}
+	resumingReader := e.resumeReader != nil && e.InAltScreen
 	var viewState *transcriptView
 	defer func() {
+		if e.resumeReader != nil && e.InAltScreen {
+			return
+		}
 		if viewState != nil && e.TranscriptPosition != nil {
-			e.TranscriptPosition(viewState.top)
+			if viewState.followLatest {
+				e.TranscriptPosition(-1)
+			} else {
+				e.TranscriptPosition(viewState.top)
+			}
 		}
 		e.input.alt = false
 		e.SetReadingMode(false, "")
@@ -220,16 +238,18 @@ func (e *Editor) browseTranscriptUntil(fd int, pause <-chan bool) (err error) {
 		err = errors.Join(err, restore, show)
 	}()
 	// Hide before switching screens so the initial cursor position cannot flash.
-	enter := "\x1b[?25l\x1b[?1049h\x1b[?25l\x1b[r"
-	if e.InAltScreen {
-		enter = "\x1b[?25l\x1b[H\x1b[2J\x1b[r"
-	} else {
-		// The application may be in ordinary scrollback mode, where mouse
-		// reporting was never enabled. The reader owns it only for this screen.
-		enter += "\x1b[?1000h\x1b[?1002h\x1b[?1006h"
-	}
-	if _, err = io.WriteString(e.out, enter); err != nil {
-		return err
+	if !resumingReader {
+		enter := "\x1b[?25l\x1b[?1049h\x1b[?25l\x1b[r"
+		if e.InAltScreen {
+			enter = "\x1b[?25l\x1b[H\x1b[2J\x1b[r"
+		} else {
+			// The application may be in ordinary scrollback mode, where mouse
+			// reporting was never enabled. The reader owns it only for this screen.
+			enter += "\x1b[?1000h\x1b[?1002h\x1b[?1006h"
+		}
+		if _, err = io.WriteString(e.out, enter); err != nil {
+			return err
+		}
 	}
 	e.SetReadingMode(true, e.ReadingPlaceholder)
 	_, _ = io.WriteString(e.out, "\x1b[2 q")
@@ -237,12 +257,23 @@ func (e *Editor) browseTranscriptUntil(fd int, pause <-chan bool) (err error) {
 		e.OnBrowseMode(true)
 	}
 	v := transcriptView{row: -1, policy: *e.BrowserPolicy}
+	if e.resumeReader != nil {
+		v = *e.resumeReader
+		e.resumeReader = nil
+	}
 	viewState = &v
 	var width int
 	var previous []string
-	var deferred *inputEvent
+
+	lastTranscriptRefresh := time.Now()
 redraw:
 	for {
+		select {
+		case <-stop:
+			e.resumeReader = &v
+			return nil
+		default:
+		}
 		w, height := terminalSize(fd)
 		var footer []string
 		if e.bottom != nil && height >= 3 {
@@ -256,22 +287,45 @@ redraw:
 		visible := max(1, promptRow-1)
 		if width != w {
 			width = w
-			v.rows = transcriptRows(e.Transcript(width), width)
+			previousRows := len(v.rows)
+			v.rows = e.transcriptRows(width)
 			if v.row < 0 {
 				entry := len(v.rows) - 1
 				if e.TranscriptEntryRow != nil {
-					entry = e.TranscriptEntryRow(width, visible)
+					if anchor := e.TranscriptEntryRow(width, visible); anchor >= 0 {
+						entry = anchor
+					}
 				}
 				v.row = min(max(0, entry), len(v.rows)-1)
 				v.top = max(0, v.row-visible+1)
+				v.followLatest = v.top+visible >= len(v.rows)
+			} else if v.followLatest {
+				v.row = len(v.rows) - 1
+				v.top = max(0, v.row-visible+1)
+			} else {
+				v.row = min(v.row, len(v.rows)-1)
+				v.top = min(v.top, max(0, len(v.rows)-visible))
 			}
 			v.row = min(v.row, len(v.rows)-1)
 			v.move(keyIgnore, "", 1)
+			if initial == keyPageUp {
+				v.move(initial, "", max(1, visible-1))
+				v.followLatest = false
+				v.autoReturn = true
+			} else if initial == keyWheelUp {
+				v.scrollViewport(-3, visible)
+				v.followLatest = false
+				v.autoReturn = true
+			}
+			if !v.atLatest(visible) {
+				v.autoReturn = true
+			}
+			initial = keyIgnore
+			if previousRows > 0 && len(v.rows) > previousRows && !v.followLatest {
+				v.newRowsBelow += len(v.rows) - previousRows
+			}
 		}
-		v.top = max(0, min(v.top, len(v.rows)-visible))
-		if !v.viewportDetached {
-			v.top = max(v.row-visible+1, min(v.top, v.row))
-		}
+		clampTranscriptViewport(&v, visible)
 		var frame strings.Builder
 		frame.WriteString("\x1b[?25l")
 		lines := make([]string, height)
@@ -288,6 +342,9 @@ redraw:
 			help := ""
 			if e.TranscriptHelp != nil && width > 2 {
 				help = truncatePlain(singleLine(e.TranscriptHelp()), width-2)
+			}
+			if v.newRowsBelow > 0 && !v.followLatest && e.TranscriptLiveHint != nil {
+				help = truncatePlain(singleLine(e.TranscriptLiveHint(v.newRowsBelow)+" · "+help), width-2)
 			}
 			if e.Color {
 				pal := theme.Current()
@@ -320,9 +377,12 @@ redraw:
 		// Refresh a resized viewport before interpreting mouse coordinates.
 		// Waiting directly for a key can otherwise leave the old-sized frame
 		// on screen until the first click, making that click target stale rows.
-		if fd >= 0 && deferred == nil {
+		if fd >= 0 {
 			for e.input.r.Buffered() == 0 {
 				select {
+				case <-stop:
+					e.resumeReader = &v
+					return nil
 				case paused := <-pause:
 					if paused {
 						return errBusyBrowserPaused
@@ -340,33 +400,43 @@ redraw:
 				if ready {
 					break
 				}
+				if stop != nil && time.Since(lastTranscriptRefresh) >= 120*time.Millisecond {
+					lastTranscriptRefresh = time.Now()
+					rows := e.transcriptRows(width)
+					if !slices.Equal(rows, v.rows) {
+						previousRows := len(v.rows)
+						v.rows = rows
+						if v.followLatest {
+							v.row = len(v.rows) - 1
+							v.top = max(0, v.row-visible+1)
+							v.newRowsBelow = 0
+						} else {
+							v.row = min(v.row, len(v.rows)-1)
+							v.top = min(v.top, max(0, len(v.rows)-visible))
+							if len(v.rows) > previousRows {
+								v.newRowsBelow += len(v.rows) - previousRows
+							}
+						}
+						continue redraw
+					}
+				}
 			}
 		}
-		var k key
-		var text string
-		if deferred != nil {
-			k, text = deferred.key, deferred.text
-			deferred = nil
-		} else {
-			var readErr error
-			k, text, readErr = e.input.nextRaw()
-			if readErr != nil {
-				return readErr
-			}
+		k, text, readErr := e.input.nextRaw()
+		if readErr != nil {
+			return readErr
 		}
-		if k == 0x1b && e.wheelScrollInterrupted(k) {
-			continue
+		if k == 0x1b {
+			e.wheelScrollInterrupted(k)
 		}
 		if k != keyWheelUp && k != keyWheelDown && k != 0x1b {
 			e.wheelSuppressedUntil = time.Time{}
 		}
-		if pause != nil && k == 0x1b {
-			// While generation is active, Esc from the reader returns to the
-			// live view instead of preserving the historical scroll position.
-			v.row = max(0, len(v.rows)-1)
-			v.top = max(0, len(v.rows)-visible)
-			v.viewportDetached = false
-			return nil
+		if k == 3 {
+			if interrupt != nil {
+				interrupt()
+			}
+			continue
 		}
 		page := max(1, visible-1)
 		if k == keyMousePress || k == keyMouseDrag || k == keyMouseRelease {
@@ -381,6 +451,10 @@ redraw:
 					v.preferred = col
 					v.move(keyIgnore, "", 1)
 					v.viewportDetached = false
+					v.followLatest = v.row == len(v.rows)-1 && v.top+visible >= len(v.rows)
+					if v.followLatest {
+						v.newRowsBelow = 0
+					}
 					e.mouseStartRow, e.mouseStartCol = v.row, v.column
 					v.mouseRow, v.mouseColumn = v.row, v.column
 				}
@@ -400,36 +474,17 @@ redraw:
 			if e.wheelScrollInterrupted(k) {
 				continue
 			}
-			applyWheel := func(wheel key) {
-				lines := -3
-				if wheel == keyWheelDown {
-					lines = 3
-				}
-				v.scrollViewport(lines, visible)
+			lines := -3
+			if k == keyWheelDown {
+				lines = 3
+			} else {
+				v.autoReturn = true
 			}
-			applyWheel(k)
-			// Coalesce buffered wheel packets and look for Esc before repainting.
-			// This keeps a large mouse-event backlog from making the reader feel
-			// stuck and lets Esc stop the remainder of that burst immediately.
-			for e.input.r.Buffered() > 0 {
-				next, nextText, nextErr := e.input.nextRaw()
-				if nextErr != nil {
-					return nextErr
-				}
-				if next == 0x1b && e.wheelScrollInterrupted(next) {
-					continue
-				}
-				if next == keyWheelUp || next == keyWheelDown {
-					if !e.wheelScrollInterrupted(next) {
-						applyWheel(next)
-					}
-					continue
-				}
-				if next != 0x1b {
-					e.wheelSuppressedUntil = time.Time{}
-				}
-				deferred = &inputEvent{key: next, text: nextText}
-				break
+			v.scrollViewport(lines, visible)
+			v.followLatest = false
+			if k == keyWheelDown && !v.visual && v.autoReturn && v.atLatest(visible) {
+				v.followLatest = true
+				return nil
 			}
 			continue
 		}
@@ -488,14 +543,67 @@ redraw:
 			// Persist the same viewport that would have been painted after this
 			// key. In particular, Esc/a can arrive immediately after j/k, before
 			// the next draw iteration has clamped the viewport around the cursor.
-			v.top = max(0, min(v.top, len(v.rows)-visible))
-			if !v.viewportDetached {
-				v.top = max(v.row-visible+1, min(v.top, v.row))
-			}
+			clampTranscriptViewport(&v, visible)
 			v.top = max(0, v.top)
 			return nil
 		}
+		if isTranscriptNavigation(k, text, v.policy) {
+			clampTranscriptViewport(&v, visible)
+			v.followLatest = v.atLatest(visible)
+			if !v.followLatest {
+				v.autoReturn = true
+			}
+			if v.followLatest {
+				v.newRowsBelow = 0
+			}
+			if !v.visual && isTranscriptDownNavigation(k, text, v.policy) && v.autoReturn && v.followLatest {
+				return nil
+			}
+		}
 	}
+}
+
+func clampTranscriptViewport(v *transcriptView, visible int) {
+	v.top = max(0, min(v.top, len(v.rows)-visible))
+	if !v.viewportDetached {
+		v.top = max(v.row-visible+1, min(v.top, v.row))
+	}
+}
+
+func (e *Editor) transcriptRows(width int) []string {
+	transcript := e.Transcript(width)
+	if e.TranscriptAppend != nil {
+		appendix := strings.Trim(e.TranscriptAppend(width), "\n")
+		if appendix != "" {
+			transcript = strings.TrimRight(transcript, "\n") + "\n" + appendix
+		}
+	}
+	return transcriptRows(transcript, width)
+}
+
+func isTranscriptNavigation(k key, text string, policy BrowserPolicy) bool {
+	if k == keyUp || k == keyDown || k == keyPageUp || k == keyPageDown || k == keyLeft || k == keyRight || k == keyHome || k == keyEnd {
+		return true
+	}
+	switch policy.Bindings[text] {
+	case "up", "down", "page-up", "page-down", "top", "bottom", "left", "right", "home", "end":
+		return k == keyText
+	}
+	return false
+}
+
+func isTranscriptDownNavigation(k key, text string, policy BrowserPolicy) bool {
+	if k == keyDown || k == keyPageDown || k == keyWheelDown {
+		return true
+	}
+	if k != keyText {
+		return false
+	}
+	switch policy.Bindings[text] {
+	case "down", "page-down", "bottom":
+		return true
+	}
+	return false
 }
 
 // transcriptHighlightSeq is the reader's focus-row background sequence.
@@ -538,3 +646,6 @@ func transcriptRows(text string, width int) []string {
 	}
 	return rows
 }
+
+// TranscriptRows returns the terminal-wrapped rows a transcript occupies.
+func TranscriptRows(text string, width int) []string { return transcriptRows(text, width) }

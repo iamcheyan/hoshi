@@ -52,6 +52,30 @@ func waitForRawPTY(t *testing.T, slave *os.File) {
 	t.Fatal("terminal reader did not enter raw mode")
 }
 
+func waitForPTYSequence(t *testing.T, master int, sequence string) string {
+	t.Helper()
+	if err := unix.SetNonblock(master, true); err != nil {
+		t.Fatal(err)
+	}
+	var output strings.Builder
+	deadline := time.Now().Add(2 * time.Second)
+	buffer := make([]byte, 4096)
+	for time.Now().Before(deadline) {
+		n, err := unix.Read(master, buffer)
+		if err == nil && n > 0 {
+			output.Write(buffer[:n])
+			if strings.Contains(output.String(), sequence) {
+				return output.String()
+			}
+		} else if err != nil && err != unix.EAGAIN && err != unix.EWOULDBLOCK {
+			t.Fatal(err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("terminal did not emit %q, output=%q", sequence, output.String())
+	return output.String()
+}
+
 func TestPTYDecodesStandaloneEscapeAfterMouseWheel(t *testing.T) {
 	master, slave := openScrollPTY(t)
 	ed := New(slave, slave)
@@ -146,6 +170,317 @@ func TestBusyGenerationWatcherScrollsOnMouseWheel(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("busy generation watcher did not stop")
+	}
+}
+
+func TestBusyWheelUpOpensReaderAndBottomReturnsToGeneration(t *testing.T) {
+	master, slave := openScrollPTY(t)
+	var output bytes.Buffer
+	editor := New(slave, &output)
+	policy := DefaultBrowserPolicy()
+	editor.BrowserPolicy = &policy
+	editor.CanScrollUp = func() bool { return true }
+	var transcript strings.Builder
+	for i := 0; i < 100; i++ {
+		fmt.Fprintf(&transcript, "busy row %03d\n", i)
+	}
+	painted := make(chan struct{}, 8)
+	editor.Transcript = func(int) string {
+		select {
+		case painted <- struct{}{}:
+		default:
+		}
+		return transcript.String()
+	}
+	position := make(chan int, 2)
+	editor.TranscriptPosition = func(top int) { position <- top }
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	stop := make(chan struct{})
+	done := make(chan error, 1)
+	interrupted := make(chan struct{}, 1)
+	var saved []Part
+	go func() {
+		done <- editor.WatchBusyBrowser(ctx, stop, nil, nil, nil, func() { interrupted <- struct{}{} }, &saved, func() func() { return func() {} })
+	}()
+	waitForRawPTY(t, slave)
+	if _, err := unix.Write(master, []byte("\x1b[<64;12;8M")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-painted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("upward wheel did not enter the reader during generation")
+	}
+	if _, err := unix.Write(master, []byte(strings.Repeat("\x1b[<65;12;8M", 40))); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.After(2 * time.Second)
+	returned := false
+	for !returned {
+		select {
+		case top := <-position:
+			returned = top == -1
+		case <-deadline:
+			t.Fatal("reader did not return to the live generation at the latest row")
+		}
+	}
+	if _, err := unix.Write(master, []byte{3}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-interrupted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Ctrl+C after automatic reader exit did not interrupt generation")
+	}
+	close(stop)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("busy watcher did not stop")
+	}
+}
+
+func TestBusyGenerationEndingWhileReadingReleasesWatcher(t *testing.T) {
+	master, slave := openScrollPTY(t)
+	var output bytes.Buffer
+	editor := New(slave, &output)
+	policy := DefaultBrowserPolicy()
+	editor.BrowserPolicy = &policy
+	readerPaints := make(chan struct{}, 8)
+	editor.Transcript = func(int) string {
+		select {
+		case readerPaints <- struct{}{}:
+		default:
+		}
+		return "live answer"
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	stop := make(chan struct{})
+	done := make(chan error, 1)
+	var saved []Part
+	go func() {
+		done <- editor.WatchBusyBrowser(ctx, stop, nil, nil, nil, cancel, &saved, func() func() { return func() {} })
+	}()
+	waitForRawPTY(t, slave)
+	if _, err := unix.Write(master, []byte("\x1b")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-readerPaints:
+	case <-time.After(2 * time.Second):
+		t.Fatal("reader did not render while generation was active")
+	}
+	close(stop)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("busy watcher remained blocked after generation ended in reading mode")
+	}
+	if !strings.Contains(output.String(), "live answer") {
+		t.Fatalf("reader screen did not render: %q", output.String())
+	}
+	position := make(chan int, 2)
+	editor.TranscriptPosition = func(top int) { position <- top }
+	readDone := make(chan error, 1)
+	go func() {
+		_, err := editor.Read(nil, nil, nil)
+		readDone <- err
+	}()
+	waitForRawPTY(t, slave)
+	select {
+	case <-readerPaints:
+	case <-time.After(2 * time.Second):
+		t.Fatal("reader view was not restored after generation ended")
+	}
+	if _, err := unix.Write(master, []byte("\x1bhello\r")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-readDone:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("reader did not return to the input prompt")
+	}
+	if top := <-position; top != -1 {
+		t.Fatalf("returned to row %d, want latest", top)
+	}
+	if strings.Count(output.String(), "\x1b[?1049h") != 2 || strings.Count(output.String(), "\x1b[?1049l") != 2 {
+		t.Fatalf("resuming the reader nested the terminal alternate screen: %q", output.String())
+	}
+}
+
+func TestBusyGenerationCanAcceptInputAfterLeavingReader(t *testing.T) {
+	master, slave := openScrollPTY(t)
+	editor := New(slave, slave)
+	policy := DefaultBrowserPolicy()
+	editor.BrowserPolicy = &policy
+	editor.Transcript = func(int) string { return "live answer" }
+	editor.ComposerRows = 1
+	queued := make(chan []Part, 1)
+	editor.BusyQueue = func(parts []Part, _ bool) {
+		queued <- parts
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	stop := make(chan struct{})
+	done := make(chan error, 1)
+	var saved []Part
+	go func() {
+		done <- editor.WatchBusyBrowser(ctx, stop, nil, nil, nil, cancel, &saved, func() func() { return func() {} })
+	}()
+	waitForRawPTY(t, slave)
+	if _, err := unix.Write(master, []byte("\x1b\x1bhello\r")); err != nil {
+		t.Fatal(err)
+	}
+	waitForPTYSequence(t, master, "live answer")
+	select {
+	case parts := <-queued:
+		if len(parts) != 1 || parts[0].Text != "hello" {
+			t.Fatalf("queued input after reading = %#v", parts)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("input was not accepted after returning from reading mode")
+	}
+	close(stop)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("busy watcher did not stop after returning from reading mode")
+	}
+}
+
+func TestIdleEditorIgnoresAltVAndEscOpensReader(t *testing.T) {
+	master, slave := openScrollPTY(t)
+	var out bytes.Buffer
+	editor := New(slave, &out)
+	policy := DefaultBrowserPolicy()
+	editor.BrowserPolicy = &policy
+	entered := make(chan struct{}, 1)
+	editor.Transcript = func(int) string {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		return "conversation"
+	}
+	result := make(chan []Part, 1)
+	errResult := make(chan error, 1)
+	go func() {
+		parts, err := editor.Read(nil, nil, nil)
+		result <- parts
+		errResult <- err
+	}()
+	waitForRawPTY(t, slave)
+	if _, err := unix.Write(master, []byte("\x1bv")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-entered:
+		t.Fatal("Alt+V opened reader")
+	case <-time.After(100 * time.Millisecond):
+	}
+	if _, err := unix.Write(master, []byte{27}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Esc did not open the reader")
+	}
+	if _, err := unix.Write(master, []byte("\x1bhello\r")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case parts := <-result:
+		if len(parts) != 1 || parts[0].Text != "hello" {
+			t.Fatalf("prompt input after reader = %#v", parts)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("editor did not return to prompt after reader closed")
+	}
+	if err := <-errResult; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestIdleWheelUpEntersReaderAndWheelDownReturnsToLatest(t *testing.T) {
+	master, slave := openScrollPTY(t)
+	editor := New(slave, slave)
+	policy := DefaultBrowserPolicy()
+	editor.BrowserPolicy = &policy
+	editor.CanScrollUp = func() bool { return true }
+	var transcript strings.Builder
+	for i := 0; i < 100; i++ {
+		fmt.Fprintf(&transcript, "history row %03d\n", i)
+	}
+	enteredReader := make(chan struct{}, 1)
+	editor.Transcript = func(int) string {
+		select {
+		case enteredReader <- struct{}{}:
+		default:
+		}
+		return transcript.String()
+	}
+	editor.TranscriptEntryRow = func(int, int) int { return -1 }
+	position := make(chan int, 4)
+	editor.TranscriptPosition = func(top int) { position <- top }
+	result := make(chan []Part, 1)
+	errResult := make(chan error, 1)
+	go func() {
+		parts, err := editor.Read(nil, nil, nil)
+		result <- parts
+		errResult <- err
+	}()
+	waitForRawPTY(t, slave)
+	if _, err := unix.Write(master, []byte("\x1b[<64;12;8M")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-enteredReader:
+	case <-time.After(2 * time.Second):
+		t.Fatal("upward wheel did not open the reader")
+	}
+	// One hundred rows require fewer than thirty-three downward wheel steps
+	// from the initial three-row scroll. Extra steps must stop at the bottom.
+	if _, err := unix.Write(master, []byte(strings.Repeat("\x1b[<65;12;8M", 40))); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.After(2 * time.Second)
+	returnedToLatest := false
+	for !returnedToLatest {
+		select {
+		case top := <-position:
+			returnedToLatest = top == -1
+		case <-deadline:
+			t.Fatal("scrolling to the bottom did not return to the ordinary view at the latest row")
+		}
+	}
+	if _, err := unix.Write(master, []byte("hello\r")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case parts := <-result:
+		if len(parts) != 1 || parts[0].Text != "hello" {
+			t.Fatalf("input after automatic reader exit = %#v", parts)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("editor did not accept input after automatic reader exit")
+	}
+	if err := <-errResult; err != nil {
+		t.Fatal(err)
 	}
 }
 

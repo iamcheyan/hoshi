@@ -33,8 +33,8 @@ func withKeys(t *testing.T, keys string) (*Editor, *bytes.Buffer) {
 func TestEscapeCancelsRecentWheelBurstAndSuppressesBufferedWheels(t *testing.T) {
 	cancelled := 0
 	ed := &Editor{lastWheelEvent: time.Now(), OnCancelScroll: func() { cancelled++ }}
-	if !ed.wheelScrollInterrupted(0x1b) || cancelled != 1 {
-		t.Fatalf("Esc should cancel a recent wheel burst: cancelled=%d", cancelled)
+	if ed.wheelScrollInterrupted(0x1b) || cancelled != 1 {
+		t.Fatalf("Esc should cancel a recent wheel burst and continue to its mode action: cancelled=%d", cancelled)
 	}
 	if !ed.wheelScrollInterrupted(keyWheelUp) || !ed.lastWheelEvent.IsZero() {
 		t.Fatal("queued wheel packets should be ignored after Esc")
@@ -89,6 +89,59 @@ func TestMouseWheelScrollsTranscriptWhileCommandSuggestionsAreOpen(t *testing.T)
 	}
 }
 
+func TestFullscreenSubmittedPromptKeepsArrowMarker(t *testing.T) {
+	var out bytes.Buffer
+	s := screen{out: &out, promptOnSubmit: true}
+	if err := s.submit(cellsFor("总结一下最近的修改。"), nil, false); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := out.String(), PromptPrefix+"总结一下最近的修改。\n"; got != want {
+		t.Fatalf("submitted prompt = %q, want arrow-prefixed %q", got, want)
+	}
+}
+
+func TestSubmittedPromptContinuationStaysUnderTextColumn(t *testing.T) {
+	var out bytes.Buffer
+	s := screen{out: &out, promptOnSubmit: true}
+	if err := s.submit(cellsFor("第一行\n第二行"), nil, false); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := out.String(), PromptPrefix+"第一行\n"+ChatIndent+"第二行\n"; got != want {
+		t.Fatalf("submitted multiline prompt = %q, want %q", got, want)
+	}
+}
+
+func TestPromptTextWrapsWithContinuationIndent(t *testing.T) {
+	got := formatPromptText(PromptPrefix, PromptPrefix, "abcdefghij", 8)
+	if want := PromptPrefix + "abcdef\n" + ChatIndent + "ghij"; got != want {
+		t.Fatalf("wrapped prompt = %q, want %q", got, want)
+	}
+}
+
+func TestPromptTextDoesNotStartWrappedLineWithPunctuation(t *testing.T) {
+	got := formatPromptText(PromptPrefix, PromptPrefix, "测试文、", 8)
+	if want := PromptPrefix + "测试\n" + ChatIndent + "文、"; got != want {
+		t.Fatalf("punctuation was stranded at line start: %q, want %q", got, want)
+	}
+}
+
+func TestComposerWrapsAndNewlinesWithContinuationIndent(t *testing.T) {
+	rows, _, _ := layout(prompt, cellsFor("abcdefghij\nxyz"), len(cellsFor("abcdefghij\nxyz")), 8, nil)
+	want := []string{PromptPrefix + "abcdef", ChatIndent + "ghij", ChatIndent + "xyz"}
+	if !reflect.DeepEqual(rows, want) {
+		t.Fatalf("composer rows = %#v, want %#v", rows, want)
+	}
+}
+
+func TestComposerDoesNotStartWrappedLineWithPunctuation(t *testing.T) {
+	text := "测试文、"
+	rows, _, _ := layout(prompt, cellsFor(text), len(cellsFor(text)), 8, nil)
+	want := []string{PromptPrefix + "测试", ChatIndent + "文、"}
+	if !reflect.DeepEqual(rows, want) {
+		t.Fatalf("punctuation was stranded at line start: %#v, want %#v", rows, want)
+	}
+}
+
 func TestPlaceholderUsesMutedThemeColor(t *testing.T) {
 	theme.SetTheme(theme.Blue())
 	t.Cleanup(func() { theme.Set("default") })
@@ -99,6 +152,26 @@ func TestPlaceholderUsesMutedThemeColor(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "\x1b["+theme.Current().Muted+"mAsk a question") {
 		t.Fatalf("placeholder should use the theme's muted color: %q", out.String())
+	}
+}
+
+func TestTranscriptClickReceivesMouseReleaseCoordinates(t *testing.T) {
+	var gotRow, gotCol int
+	clicked := false
+	e := &Editor{
+		InAltScreen: true,
+		Transcript:  func(int) string { return "tool summary" },
+		anchor:      bottomAnchor{height: 10, lines: 3, composer: 1, active: true},
+		OnTranscriptClick: func(row, col int) bool {
+			gotRow, gotCol, clicked = row, col, true
+			return true
+		},
+	}
+	if !e.handleTranscriptMouse(keyMousePress, "4;3") || !e.handleTranscriptMouse(keyMouseRelease, "4;3") {
+		t.Fatal("mouse click should be consumed")
+	}
+	if !clicked || gotRow != 2 || gotCol != 3 {
+		t.Fatalf("click callback got (%d,%d), clicked=%v; want (2,3)", gotRow, gotCol, clicked)
 	}
 }
 

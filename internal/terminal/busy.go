@@ -15,7 +15,7 @@ func busyBrowserAction(policy *BrowserPolicy, k key, text string) string {
 		// navigation language and never cancels generation.
 		return "interrupt"
 	}
-	if k == keyBrowse || k == 0x1b || k == keyText && policy != nil && policy.Bindings[text] == "browse" {
+	if k == 0x1b {
 		return "browse"
 	}
 	return ""
@@ -52,6 +52,30 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 	}
 	if err := repaint(); err != nil {
 		return err
+	}
+	openReader := func(initial key) error {
+		if before != nil {
+			before()
+		}
+		previousTranscript, previousExport := e.Transcript, e.TranscriptExport
+		e.Transcript, e.TranscriptExport = previousTranscript, nil
+		browseErr := e.browseTranscriptUntil(fd, pause, stop, interrupt, initial)
+		e.Transcript, e.TranscriptExport = previousTranscript, previousExport
+		if e.resumeReader != nil && e.InAltScreen {
+			return browseErr
+		}
+		s.composerRows = nil
+		e.PaintTop()
+		if after != nil {
+			after()
+		}
+		if e.resumeReader != nil {
+			return nil
+		}
+		if err := repaint(); err != nil {
+			return errors.Join(browseErr, err)
+		}
+		return browseErr
 	}
 	for {
 		if paused {
@@ -95,8 +119,11 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 		if readErr != nil {
 			return readErr
 		}
-		if k == 0x1b && e.wheelScrollInterrupted(k) {
+		if k == keyBrowse {
 			continue
+		}
+		if k == 0x1b {
+			e.wheelScrollInterrupted(k)
 		}
 		if k != keyWheelUp && k != keyWheelDown && k != 0x1b {
 			e.wheelSuppressedUntil = time.Time{}
@@ -110,10 +137,21 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 			unlock()
 			continue
 		}
+		if (k == keyWheelUp || k == keyPageUp) && e.BrowserPolicy != nil && e.CanScrollUp != nil && e.CanScrollUp() {
+			err := openReader(k)
+			if errors.Is(err, errBusyBrowserPaused) {
+				paused = true
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			continue
+		}
 		if e.scrollChat(k) {
 			continue
 		}
-		if e.BusyQueue != nil && k != keyBrowse && k != 0x1b {
+		if e.BusyQueue != nil && k != 3 && k != 0x1b {
 			if !e.busyKeyDraft(k, text, &d) {
 				if interrupt != nil {
 					interrupt()
@@ -135,18 +173,7 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 			if e.BrowserPolicy == nil {
 				continue
 			}
-			if before != nil {
-				before()
-			}
-			previousTranscript, previousExport := e.Transcript, e.TranscriptExport
-			e.Transcript, e.TranscriptExport = previousTranscript, nil
-			browseErr := e.browseTranscriptUntil(fd, pause)
-			e.Transcript, e.TranscriptExport = previousTranscript, previousExport
-			s.composerRows = nil
-			e.PaintTop()
-			if after != nil {
-				after()
-			}
+			browseErr := openReader(keyIgnore)
 			if errors.Is(browseErr, errBusyBrowserPaused) {
 				paused = true
 				continue

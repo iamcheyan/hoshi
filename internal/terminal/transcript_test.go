@@ -68,7 +68,7 @@ func TestBusyBrowserEscBrowsesAndCtrlCInterrupts(t *testing.T) {
 	if got := busyBrowserAction(&BrowserPolicy{Bindings: map[string]string{}}, keyText, "v"); got != "" {
 		t.Fatalf("bare v without binding action=%q", got)
 	}
-	if got := busyBrowserAction(policy, keyText, "v"); got != "browse" {
+	if got := busyBrowserAction(policy, keyText, "v"); got != "" {
 		t.Fatalf("browse key action=%q", got)
 	}
 	if got := busyBrowserAction(policy, keyText, "x"); got != "" {

@@ -55,7 +55,11 @@ type Editor struct {
 	// A nil policy disables all browser entry points.
 	BrowserPolicy *BrowserPolicy
 	// Transcript renders the current conversation for the given terminal width.
-	Transcript func(width int) string
+	Transcript         func(width int) string
+	TranscriptAppend   func(width int) string
+	resumeReader       *transcriptView
+	CanScrollUp        func() bool
+	TranscriptLiveHint func(rows int) string
 	// TranscriptHelp labels the conversation browser and lists its controls.
 	TranscriptHelp     func() string
 	TranscriptEntryRow func(width, visible int) int
@@ -112,6 +116,8 @@ type Editor struct {
 	InAltScreen bool
 	// RestoreFrame restores the chat surface after a full-screen overlay closes.
 	RestoreFrame func()
+	// ApprovalNotice temporarily presents a permission request in the chat transcript.
+	ApprovalNotice func(label, prompt string)
 	// RestoreRegion repaints rows covered by a completion overlay.
 	RestoreRegion                func(top, left, width, height int)
 	PaintOverlay                 func(top, left int, rows []string)
@@ -119,6 +125,7 @@ type Editor struct {
 	OnScrollLines                func(int)
 	OnCancelScroll               func()
 	OnMouseSelection             func(bool, int, int, int, int)
+	OnTranscriptClick            func(screenRow, screenCol int) bool
 	MouseRows                    func() []string
 	ChatOutput                   io.Writer
 	PaintBody                    func()
@@ -228,9 +235,14 @@ func (e *Editor) handleTranscriptMouse(k key, text string) bool {
 			e.OnMouseSelection(true, e.mouseStartRow, e.mouseStartCol, row, col)
 		}
 	} else if k == keyMouseRelease && e.mouseSelecting {
+		click := row == e.mouseStartRow && col == e.mouseStartCol
 		e.mouseSelecting = false
 		if e.OnMouseSelection != nil {
 			e.OnMouseSelection(false, 0, 0, 0, 0)
+		}
+		if click && e.OnTranscriptClick != nil && e.OnTranscriptClick(row, col) {
+			e.mouseRows = nil
+			return true
 		}
 		row = max(top-1, min(row, bottom-1))
 		if row != e.mouseStartRow || col != e.mouseStartCol {
@@ -301,7 +313,7 @@ func (e *Editor) wheelScrollInterrupted(k key) bool {
 			if e.OnCancelScroll != nil {
 				e.OnCancelScroll()
 			}
-			return true
+			return false
 		}
 		e.wheelSuppressedUntil = time.Time{}
 	default:
@@ -600,6 +612,11 @@ func (e *Editor) Read(initial []Part, paste func() (chat.Image, error), onError 
 		onError(err)
 		return nil
 	}
+	if browse && e.resumeReader != nil {
+		if err := e.browseTranscript(fd); err != nil {
+			return nil, err
+		}
+	}
 	var cut []cell
 	cutTo := func(pos int) {
 		start, end := min(pos, d.pos), max(pos, d.pos)
@@ -662,13 +679,19 @@ func (e *Editor) Read(initial []Part, paste func() (chat.Image, error), onError 
 			}
 			return nil, err
 		}
-		if k == 0x1b && e.wheelScrollInterrupted(k) {
-			continue
+		if k == 0x1b {
+			e.wheelScrollInterrupted(k)
 		}
 		if k != keyWheelUp && k != keyWheelDown && k != 0x1b {
 			e.wheelSuppressedUntil = time.Time{}
 		}
 		if e.handleTranscriptMouse(k, text) {
+			continue
+		}
+		if browse && (k == keyWheelUp || k == keyPageUp && len(suggestions) == 0) && e.CanScrollUp != nil && e.CanScrollUp() {
+			if err := e.browseTranscriptUntil(fd, nil, nil, nil, k); err != nil {
+				return nil, errors.Join(err, s.finish())
+			}
 			continue
 		}
 		// The mouse wheel always belongs to transcript scrolling, even while a
@@ -797,7 +820,7 @@ func (e *Editor) Read(initial []Part, paste func() (chat.Image, error), onError 
 					return nil, err
 				}
 				e.OnScroll(0)
-				echo := screen{out: e.ChatOutput, color: e.Color}
+				echo := screen{out: e.ChatOutput, color: e.Color, promptOnSubmit: true}
 				err = echo.submit(d.cells, label, false)
 			} else {
 				err = s.submit(d.cells, label, interactive)

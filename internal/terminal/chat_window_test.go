@@ -38,33 +38,140 @@ func TestChatWindowAppendsStreamingRowsAndScrollsIndependently(t *testing.T) {
 	}
 }
 
+func TestAuthorizationPromptIsReplacedByOneTranscriptAuditLine(t *testing.T) {
+	var out bytes.Buffer
+	v := NewChatWindow(&out, func() (int, int, int) { return 80, 1, 12 })
+	v.SetApprovalNotice("! Permission requested\n! edit · /tmp/output.txt", "? Allow once? [y/N]")
+	if got := v.Transcript(80); !strings.Contains(got, "Permission requested") || !strings.Contains(got, "Allow once?") {
+		t.Fatalf("temporary authorization prompt missing: %q", got)
+	}
+	v.SetApprovalNotice("", "")
+	_, _ = v.Write([]byte("✓ Approved once · edit · /tmp/output.txt\n"))
+	got := v.Transcript(80)
+	if strings.Contains(got, "Permission requested") || strings.Contains(got, "Allow once?") || !strings.Contains(got, "✓ Approved once · edit · /tmp/output.txt") {
+		t.Fatalf("approval prompt was not replaced by a compact audit line: %q", got)
+	}
+}
+
 func TestToolCardsCollapseAndExpandTogether(t *testing.T) {
 	var out bytes.Buffer
 	v := NewChatWindow(&out, func() (int, int, int) { return 80, 1, 30 })
-	v.StartToolCard("read-1", "read src/main.go", `{"path":"src/main.go"}`, 10, false)
+	v.StartToolCard("read-1", "read", "read src/main.go", `{"path":"src/main.go"}`, 10, false)
 	lines := make([]string, 12)
 	for i := range lines {
 		lines[i] = fmt.Sprintf("source line %02d", i+1)
 	}
 	v.UpdateToolCard("read-1", strings.Join(lines, "\n"), 1500*time.Millisecond, false, true)
-	v.StartToolCard("grep-2", `grep "TODO"`, "{\n  \"pattern\": \"TODO\"\n}", 10, false)
+	v.StartToolCard("grep-2", "grep", `grep "TODO"`, "{\n  \"pattern\": \"TODO\"\n}", 10, false)
 	v.UpdateToolCard("grep-2", "match one\nmatch two", 250*time.Millisecond, false, true)
 
 	collapsed := v.Transcript(80)
-	if !strings.Contains(collapsed, "... (2 more lines, Ctrl+O to expand)") || strings.Contains(collapsed, "source line 11") {
+	if !strings.Contains(collapsed, "12 lines") || !strings.Contains(collapsed, "Ctrl+O") || strings.Contains(collapsed, "source line 11") {
 		t.Fatalf("tool output should be compact by default: %q", collapsed)
 	}
 	if !strings.Contains(collapsed, "read src/main.go") || !strings.Contains(collapsed, `grep "TODO"`) || !strings.Contains(collapsed, "Took 1.5s") {
 		t.Fatalf("cards should retain tool details and duration: %q", collapsed)
 	}
+	if strings.Contains(collapsed, "╭") || strings.Contains(collapsed, "╰") || strings.Contains(collapsed, "┌") || strings.Contains(collapsed, "└") {
+		t.Fatalf("single-line tool summaries should not have a frame: %q", collapsed)
+	}
 	v.ToggleToolsExpanded()
 	expanded := v.Transcript(80)
-	if !strings.Contains(expanded, "source line 12") || !strings.Contains(expanded, `"pattern": "TODO"`) || !strings.Contains(expanded, "Ctrl+O to collapse") {
+	if !strings.Contains(expanded, "source line 12") || !strings.Contains(expanded, `"pattern": "TODO"`) || !strings.Contains(expanded, "Ctrl+O to collapse") || !strings.Contains(expanded, "╭") || !strings.Contains(expanded, "╰") || strings.Contains(expanded, "┌") || strings.Contains(expanded, "└") {
 		t.Fatalf("global expansion should reveal all card details: %q", expanded)
 	}
 	v.ToggleToolsExpanded()
 	if strings.Contains(v.Transcript(80), "source line 11") {
 		t.Fatal("global collapse should apply to existing cards")
+	}
+}
+
+func TestFailedToolCardAlwaysShowsFullOutputAndArguments(t *testing.T) {
+	card := &ToolCard{
+		Title:        "shell check config",
+		Arguments:    `{"command":"check config"}`,
+		Output:       "first line\nsecond line\nthird line\nfourth line",
+		PreviewLines: 2,
+		Duration:     1500 * time.Millisecond,
+		Done:         true,
+		Failed:       true,
+	}
+	failed := ansi.Strip(strings.Join(renderToolCard(card, false, 80), "\n"))
+	for _, part := range []string{"first line", "second line", "third line", "fourth line", `{"command":"check config"}`, "Failed · 1.5s"} {
+		if !strings.Contains(failed, part) {
+			t.Errorf("collapsed failed card is missing %q: %q", part, failed)
+		}
+	}
+	if strings.Contains(failed, "more lines") || strings.Contains(failed, "Ctrl+O to collapse") {
+		t.Fatalf("failed card should not suggest hidden output: %q", failed)
+	}
+
+	card.Failed = false
+	succeeded := ansi.Strip(strings.Join(renderToolCard(card, false, 80), "\n"))
+	if strings.Contains(succeeded, "third line") || strings.Contains(succeeded, "fourth line") || strings.Contains(succeeded, `{"command":"check config"}`) || !strings.Contains(succeeded, "Ctrl+O") {
+		t.Fatalf("successful card should remain compact while collapsed: %q", succeeded)
+	}
+}
+
+func TestMultilineSuccessfulCommandStaysCompactUntilExpanded(t *testing.T) {
+	card := &ToolCard{
+		Title:        "$ python3 -c \"\nimport subprocess, shlex\nprint('done')\n\"",
+		Arguments:    `{"command":"python3 -c ..."}`,
+		Output:       "ok",
+		PreviewLines: 2,
+		Duration:     2 * time.Second,
+		Done:         true,
+	}
+	collapsed := ansi.Strip(strings.Join(renderToolCard(card, false, 80), "\n"))
+	if strings.Contains(collapsed, "import subprocess") || strings.Contains(collapsed, "print('done')") || strings.Contains(collapsed, "╭") || !strings.Contains(collapsed, "+3 command lines") || !strings.Contains(collapsed, "Ctrl+O") {
+		t.Fatalf("successful multiline command should have one compact summary row: %q", collapsed)
+	}
+
+	expanded := ansi.Strip(strings.Join(renderToolCard(card, true, 80), "\n"))
+	if !strings.Contains(expanded, "import subprocess") || !strings.Contains(expanded, "print('done')") || strings.Count(expanded, "╭─") != 1 || strings.Count(expanded, "╰─") != 1 {
+		t.Fatalf("expanded command should show details with only one rounded start/end: %q", expanded)
+	}
+}
+
+func TestToolCallsFoldIntoPerTurnSummaryAndToggleOnClick(t *testing.T) {
+	var out bytes.Buffer
+	v := NewChatWindow(&out, func() (int, int, int) { return 80, 1, 12 })
+	v.StartToolCard("cmd-1", "shell", "$ git status", `{"command":"git status"}`, 10, false)
+	v.UpdateToolCard("cmd-1", "working tree clean", 25*time.Millisecond, false, true)
+	v.StartToolCard("read-1", "read", "read README.md", `{"path":"README.md"}`, 10, false)
+	v.UpdateToolCard("read-1", "# Hoshi", 12*time.Millisecond, false, true)
+	v.BeginAssistantTurn()
+
+	collapsed := v.Transcript(80)
+	if !strings.Contains(collapsed, "ran 1 command") || !strings.Contains(collapsed, "read 1 file") || !strings.Contains(collapsed, "click to expand") || strings.Contains(collapsed, "working tree clean") || strings.Contains(collapsed, "# Hoshi") {
+		t.Fatalf("previous tool batch should become one summary: %q", collapsed)
+	}
+	row := -1
+	for i, line := range v.ScreenRows() {
+		if strings.Contains(line, "ran 1 command") {
+			row = i
+			break
+		}
+	}
+	if row < 0 || !v.ToggleToolGroupAtScreenRow(row) {
+		t.Fatalf("clicking the summary row did not expand the tool group (row=%d)", row)
+	}
+	expanded := v.Transcript(80)
+	if !strings.Contains(expanded, "working tree clean") || !strings.Contains(expanded, "# Hoshi") || !strings.Contains(expanded, "click to collapse") {
+		t.Fatalf("expanded group should reveal all tool results: %q", expanded)
+	}
+	row = -1
+	for i, line := range v.ScreenRows() {
+		if strings.Contains(line, "ran 1 command") {
+			row = i
+			break
+		}
+	}
+	if row < 0 || !v.ToggleToolGroupAtScreenRow(row) {
+		t.Fatal("clicking the expanded summary did not collapse the tool group")
+	}
+	if strings.Contains(v.Transcript(80), "working tree clean") {
+		t.Fatal("second click did not fold the tool group")
 	}
 }
 

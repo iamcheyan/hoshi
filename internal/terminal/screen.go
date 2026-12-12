@@ -13,8 +13,8 @@ import (
 	"golang.org/x/term"
 )
 
-// PromptPrefix and ChatIndent share the same terminal width so that the
-// prompt, generation status, and reply have a common text column.
+// PromptPrefix and ChatIndent share the same terminal width so prompts, status
+// and replies use a common text column without a left gutter.
 const (
 	PromptPrefix = "› "
 	ChatIndent   = "  "
@@ -33,6 +33,7 @@ type screen struct {
 	placeholder                                  string
 	readingPlaceholder                           string
 	reading                                      bool
+	promptOnSubmit                               bool
 	suggestions                                  []Completion
 	selected                                     int
 	menuRows                                     int
@@ -595,28 +596,33 @@ func (s *screen) submit(cells []cell, label func(cell) string, interactive bool)
 	}
 
 	pal := theme.Current()
-	var b strings.Builder
-	if interactive {
+	var content strings.Builder
+	var prefix string
+	if interactive || s.promptOnSubmit {
 		if s.color {
-			b.WriteString("\x1b[" + pal.Prompt + "m" + prompt + "\x1b[0m")
+			prefix = "\x1b[" + pal.Prompt + "m" + prompt + "\x1b[0m"
 		} else {
-			b.WriteString(prompt)
+			prefix = prompt
 		}
 	}
 	for _, c := range cells {
 		switch {
 		case c.File != nil:
-			b.WriteString(label(c))
+			content.WriteString(label(c))
 		case c.Paste != nil:
-			b.WriteString(*c.Paste)
+			content.WriteString(*c.Paste)
 		case c.Image != nil:
-			b.WriteString(label(c))
+			content.WriteString(label(c))
 		default:
-			b.WriteString(c.Text)
+			content.WriteString(c.Text)
 		}
 	}
-	b.WriteByte('\n')
-	output := b.String()
+	output := content.String()
+	if prefix != "" {
+		width, _ := terminalSize(s.fd)
+		output = formatPromptText(prefix, prompt, output, width)
+	}
+	output += "\n"
 	if interactive {
 		output = strings.ReplaceAll(output, "\n", "\r\n")
 	}
@@ -647,18 +653,28 @@ func moveUp(w io.Writer, count int) {
 func layout(lead string, cells []cell, cursor, width int, label func(cell) string) (rows []string, row, col int) {
 	var line strings.Builder
 	x := 0
-	newline := func() {
+	indentWidth := min(uniseg.StringWidth(lead), max(0, width-1))
+	indent := strings.Repeat(" ", indentWidth)
+	newline := func(continuation bool) {
 		rows = append(rows, line.String())
 		line.Reset()
 		x = 0
+		if continuation && indentWidth > 0 {
+			line.WriteString(indent)
+			x = indentWidth
+		}
 	}
 	write := func(text string) {
+		var graphemes []string
 		g := uniseg.NewGraphemes(text)
 		for g.Next() {
-			str, w := g.Str(), g.Width()
+			graphemes = append(graphemes, g.Str())
+		}
+		for _, str := range graphemes {
+			w := uniseg.StringWidth(str)
 			switch str {
 			case "\n":
-				newline()
+				newline(true)
 				continue
 			case "\t":
 				w = min(width, 4-x%4)
@@ -668,7 +684,7 @@ func layout(lead string, cells []cell, cursor, width int, label func(cell) strin
 				str, w = "?", 1
 			}
 			if x+w > width {
-				newline()
+				newline(true)
 			}
 			line.WriteString(str)
 			x += w
@@ -678,7 +694,7 @@ func layout(lead string, cells []cell, cursor, width int, label func(cell) strin
 	for i := 0; i <= len(cells); i++ {
 		if i == cursor {
 			if x == width && (i == len(cells) || cells[i].Text != "\n") {
-				newline()
+				newline(true)
 			}
 			row, col = len(rows), min(x, width-1)
 		}
@@ -687,12 +703,80 @@ func layout(lead string, cells []cell, cursor, width int, label func(cell) strin
 		}
 		c := cells[i]
 		if !c.atomic() {
+			if i+1 < len(cells) && isLineStartPunctuation(cells[i+1].Text) &&
+				x > indentWidth && x+uniseg.StringWidth(c.Text)+uniseg.StringWidth(cells[i+1].Text) > width {
+				// Keep closing punctuation with the preceding grapheme instead
+				// of leaving it as the first character on a wrapped line.
+				newline(true)
+			}
 			write(c.Text)
 		} else {
 			write(label(c))
 		}
 	}
 	return append(rows, line.String()), row, col
+}
+
+// formatPromptText emits a prompt and manually wraps its body so continuation
+// lines remain aligned under the text after the prompt marker.
+func formatPromptText(styledPrefix, plainPrefix, body string, width int) string {
+	if width < 1 {
+		width = 80
+	}
+	indentWidth := min(uniseg.StringWidth(plainPrefix), max(0, width-1))
+	indent := strings.Repeat(" ", indentWidth)
+	var out strings.Builder
+	out.WriteString(styledPrefix)
+	x := uniseg.StringWidth(plainPrefix)
+	newLine := func() {
+		out.WriteByte('\n')
+		out.WriteString(indent)
+		x = indentWidth
+	}
+	var graphemes []string
+	g := uniseg.NewGraphemes(body)
+	for g.Next() {
+		graphemes = append(graphemes, g.Str())
+	}
+	for i, text := range graphemes {
+		if text == "\n" {
+			newLine()
+			continue
+		}
+		glyphWidth := uniseg.StringWidth(text)
+		if text == "\t" {
+			glyphWidth = min(4, 4-x%4)
+			text = strings.Repeat(" ", glyphWidth)
+		}
+		if glyphWidth > width {
+			text, glyphWidth = "?", 1
+		}
+		if x+glyphWidth > width {
+			newLine()
+		}
+		if i+1 < len(graphemes) && isLineStartPunctuation(graphemes[i+1]) &&
+			x > indentWidth && x+glyphWidth+uniseg.StringWidth(graphemes[i+1]) > width {
+			newLine()
+		}
+		out.WriteString(text)
+		x += glyphWidth
+	}
+	return out.String()
+}
+
+func isLineStartPunctuation(text string) bool {
+	for _, r := range text {
+		if unicode.Is(unicode.Pe, r) || unicode.Is(unicode.Pf, r) {
+			return true
+		}
+		switch r {
+		case ',', '.', ';', ':', '!', '?', '%', ')', ']', '}',
+			'，', '。', '、', '；', '：', '！', '？', '％', '）', '］', '｝',
+			'】', '》', '〉', '」', '』', '〕', '〗', '〙', '〛', '…', '‥', '‼', '⁇', '⁈', '⁉':
+			return true
+		}
+	}
+	return false
 }
 
 func singleLine(text string) string {

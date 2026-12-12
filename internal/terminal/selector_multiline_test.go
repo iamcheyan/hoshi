@@ -71,9 +71,12 @@ func TestConfirmUsesDirectYesNoPrompt(t *testing.T) {
 	if strings.Contains(frame, "→ Cancel") || strings.Contains(frame, "autocomplete") {
 		t.Fatalf("confirmation was rendered as a selection menu: %q", frame)
 	}
+	if strings.Contains(frame, "┌") || strings.Contains(frame, "└") || strings.Contains(frame, "╭") || strings.Contains(frame, "╰") {
+		t.Fatalf("confirmation should be ordinary terminal text, not a floating panel: %q", frame)
+	}
 }
 
-func TestConfirmShowsLongCommandInScrollableFloatingCard(t *testing.T) {
+func TestConfirmShowsLongCommandInlineWithoutChangingComposer(t *testing.T) {
 	slave := openPTY(t, "\x1b[6~\x1b[6~\x1b[6~y")
 	var out strings.Builder
 	ed := New(slave, &out)
@@ -96,6 +99,9 @@ func TestConfirmShowsLongCommandInScrollableFloatingCard(t *testing.T) {
 		t.Fatalf("confirmation did not show the entire command: %q", plain)
 	}
 	if ed.ComposerRows != 4 || ed.anchor.composer != 4 {
-		t.Fatalf("floating confirmation changed composer layout: editor=%d anchor=%d", ed.ComposerRows, ed.anchor.composer)
+		t.Fatalf("inline confirmation changed composer layout: editor=%d anchor=%d", ed.ComposerRows, ed.anchor.composer)
+	}
+	if strings.Contains(plain, "┌") || strings.Contains(plain, "└") || strings.Contains(plain, "╭") || strings.Contains(plain, "╰") {
+		t.Fatalf("confirmation should not draw a frame: %q", plain)
 	}
 }
