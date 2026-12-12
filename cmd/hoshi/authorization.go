@@ -90,28 +90,42 @@ func (a *app) confirmFullTool(tool, target, reason string) error {
 		a.busyBrowserPause(true)
 		defer a.busyBrowserPause(false)
 	}
-	prompt := a.tr("允许一次？[y] 允许 · [N/Enter/Esc] 取消", "Allow once? [y] allow · [N/Enter/Esc] cancel", "一度だけ許可？[y] 許可 · [N/Enter/Esc] キャンセル")
+	prompt := "? " + a.tr("允许一次？[y] 允许 · [N/Enter/Esc] 取消", "Allow once? [y] allow · [N/Enter/Esc] cancel", "一度だけ許可？[y] 許可 · [N/Enter/Esc] キャンセル")
 	allowed, err := a.editor.Confirm(a.fullApprovalLabel(tool, target, reason), prompt)
 	if err != nil {
 		return err
 	}
 	if !allowed {
+		a.authorizationResult(false, tool, target)
 		return fmt.Errorf("%s was not authorized", tool)
 	}
+	a.authorizationResult(true, tool, target)
 	return nil
 }
 
-// fullApprovalLabel lays approval details out as checked lines above the action
-// list: one for the approval heading, one naming the tool and its target.
+// fullApprovalLabel shows the operation and why it needs approval as ordinary
+// transcript lines, with the label in the first column and content in the third.
 func (a *app) fullApprovalLabel(tool, target, reason string) string {
-	lines := []string{"✓ " + a.tr("完整工具权限审批", "Full harness approval", "Full harness の許可")}
-	detail := "✓ " + tool
+	lines := []string{"! " + a.tr("需要完整工具权限", "Full harness permission requested", "Full harness の許可が必要です")}
+	detail := "! " + tool
 	if target = strings.TrimSpace(target); target != "" {
 		detail += " · " + target
 	}
 	lines = append(lines, detail)
 	if reason = strings.TrimSpace(reason); reason != "" {
-		lines = append(lines, "  "+reason)
+		lines = append(lines, "! "+reason)
 	}
 	return strings.Join(lines, "\n")
+}
+
+func (a *app) authorizationResult(allowed bool, tool, target string) {
+	marker, result := "✓", a.tr("已批准一次", "Approved once", "一度だけ許可しました")
+	if !allowed {
+		marker, result = "✗", a.tr("已取消授权", "Authorization cancelled", "許可をキャンセルしました")
+	}
+	detail := tool
+	if target = strings.TrimSpace(target); target != "" {
+		detail += " · " + target
+	}
+	fmt.Fprintln(a.out, a.statusText(marker+" "+result+" · "+detail))
 }

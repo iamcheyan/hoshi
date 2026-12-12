@@ -30,6 +30,20 @@ func TestFullscreenHeaderIsMinimalAndAligned(t *testing.T) {
 	}
 }
 
+func TestFullscreenWelcomeDoesNotPrintHeaderTwice(t *testing.T) {
+	var screenOut, welcomeOut bytes.Buffer
+	fs := &terminal.FullScreen{Out: &screenOut}
+	if err := fs.Enter(); err != nil {
+		t.Fatal(err)
+	}
+	defer fs.Leave()
+	a := &app{fullScreen: fs, out: &welcomeOut}
+	a.showWelcome()
+	if welcomeOut.Len() != 0 {
+		t.Fatalf("welcome duplicated the full-screen header: %q", welcomeOut.String())
+	}
+}
+
 func TestClearKeepsSessionAndContext(t *testing.T) {
 	var out bytes.Buffer
 	h := store.Store{Root: t.TempDir(), Enabled: true}
@@ -56,10 +70,10 @@ func TestResponseSeparatesMutedStatusFromBody(t *testing.T) {
 		a.dispatch([]terminal.Part{{Text: "hello"}})
 		a.dispatch([]terminal.Part{{Text: "/show"}})
 		str := out.String()
-		for _, status := range []string{"Current model: test.model", "Estimated input:", "Request tokens:", "Output speed:", "#1 ·"} {
+		for _, status := range []string{"Current model: test.model", "Estimated input:", "complete ·", "#1 ·"} {
 			prefix := ""
 			if color {
-				prefix = "\x1b[90m"
+				prefix = "\x1b[90m▸ "
 			}
 			if !strings.Contains(str, prefix+status) {
 				t.Errorf("color=%t: missing status %q in %q", color, status, str)
@@ -68,7 +82,7 @@ func TestResponseSeparatesMutedStatusFromBody(t *testing.T) {
 		if strings.Count(str, "offline reply\n") != 2 || !strings.Contains(str, "\nhello\n") || strings.Count(str, "✦") != 2 {
 			t.Errorf("color=%t: model or user body was styled: %q", color, str)
 		}
-		if color && !strings.Contains(str, "\x1b[1;35m✦\x1b[0m offline reply\n\x1b[90mRequest tokens:") {
+		if color && !strings.Contains(str, "\x1b[1;35m✦\x1b[0m offline reply\n\x1b[90m▸ complete") {
 			t.Errorf("assistant marker was not reset before reply/status: %q", str)
 		}
 		if !color && strings.ContainsRune(str, '\x1b') {
@@ -353,5 +367,26 @@ func TestSessionInfoResumeNameAndNew(t *testing.T) {
 	loaded, err = h.Load(saved.ID)
 	if err != nil || len(loaded.Turns) != len(saved.Turns)+1 {
 		t.Fatalf("new damaged saved session: %+v %v", loaded, err)
+	}
+}
+
+func TestECOIsLocalModelOnlyAndPersistsToggle(t *testing.T) {
+	root := t.TempDir()
+	preferences := store.Store{Root: root, Enabled: true}
+	a := app{cfg: store.Settings{Provider: "openai", Endpoint: "http://127.0.0.1:8080/v1/chat/completions"}, prefs: preferences, out: io.Discard, lang: "en"}
+	if !a.isLocalModel() {
+		t.Fatal("loopback OpenAI-compatible endpoint should count as local")
+	}
+	a.cfg.Endpoint = "https://api.example.com/v1/chat/completions"
+	if a.isLocalModel() {
+		t.Fatal("remote endpoint should not count as local")
+	}
+	a.command("/eco on")
+	if !a.cfg.Eco {
+		t.Fatal("ECO command did not enable the mode")
+	}
+	got, err := preferences.RuntimePreferences()
+	if err != nil || got.Eco == nil || !*got.Eco {
+		t.Fatalf("ECO preference = %+v, %v", got.Eco, err)
 	}
 }

@@ -54,6 +54,21 @@ func (r *replyMarkdown) renderPreview(source string, width int, color bool) stri
 	return r.renderWithOptions(source, width, color, false)
 }
 
+// renderWithMarker keeps the assistant marker in the prompt column and uses
+// the same two-column margin for every continuation row.
+func (r *replyMarkdown) renderWithMarker(source string, width int, color, highlight bool, marker string) string {
+	output := r.renderWithOptions(source, width, color, highlight)
+	rows := strings.Split(output, "\n")
+	for i, row := range rows {
+		if strings.TrimSpace(ansi.Strip(row)) == "" {
+			continue
+		}
+		rows[i] = marker + strings.TrimPrefix(row, terminal.ChatIndent)
+		break
+	}
+	return strings.Join(rows, "\n")
+}
+
 func (r *replyMarkdown) renderWithOptions(source string, width int, color, highlight bool) string {
 	layout := markdownLayout{source: []byte(strings.ReplaceAll(source, "\t", "   ")), color: color, highlight: highlight}
 	doc := r.parser.Parser().Parse(text.NewReader(layout.source))

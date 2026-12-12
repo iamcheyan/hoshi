@@ -85,15 +85,24 @@ func TestApprovalCallbackCancelsBeforeMutation(t *testing.T) {
 	}
 }
 
-func TestFullApprovalLabelUsesCheckedLines(t *testing.T) {
+func TestFullApprovalLabelUsesInlineMarkedLines(t *testing.T) {
 	a := app{lang: "en"}
 	got := a.fullApprovalLabel("write", "/tmp/output.txt", "write outside the workspace")
-	want := "✓ Full harness approval\n✓ write · /tmp/output.txt\n  write outside the workspace"
+	want := "! Full harness permission requested\n! write · /tmp/output.txt\n! write outside the workspace"
 	if got != want {
 		t.Fatalf("approval label = %q, want %q", got, want)
 	}
 	zh := app{lang: "zh"}
-	if got := zh.fullApprovalLabel("edit", "/tmp/output.txt", ""); got != "✓ 完整工具权限审批\n✓ edit · /tmp/output.txt" {
+	if got := zh.fullApprovalLabel("edit", "/tmp/output.txt", ""); got != "! 需要完整工具权限\n! edit · /tmp/output.txt" {
 		t.Fatalf("approval label without reason = %q", got)
+	}
+}
+
+func TestAuthorizationResultIsOneMarkedAuditLine(t *testing.T) {
+	var out strings.Builder
+	a := app{out: &out, lang: "en"}
+	a.authorizationResult(true, "edit", "/tmp/output.txt")
+	if got, want := strings.TrimSpace(out.String()), "✓ Approved once · edit · /tmp/output.txt"; got != want {
+		t.Fatalf("authorization audit = %q, want %q", got, want)
 	}
 }

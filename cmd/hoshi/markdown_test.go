@@ -67,8 +67,8 @@ func TestStreamRendersMarkdownWithoutRepeatingFullScreenClear(t *testing.T) {
 	})
 	a.dispatch([]terminal.Part{{Text: "hello"}})
 	output := out.String()
-	if strings.Contains(output, "✦ hoshi") || !strings.Contains(output, "tok/s") {
-		t.Fatalf("unexpected assistant heading or missing usage summary: %q", output)
+	if strings.Contains(output, "✦ hoshi") || !strings.Contains(output, "complete · <0.1s · ↑0 ↓10") {
+		t.Fatalf("unexpected assistant heading or missing turn summary: %q", output)
 	}
 	if !strings.Contains(output, clearPreview) || !strings.Contains(output, "```go") || strings.Contains(output, "| --- | --- |") || !strings.Contains(output, "│") {
 		t.Fatal("expected a rendered table and code block in the final reply")

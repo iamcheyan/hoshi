@@ -173,6 +173,20 @@ func (p *replyPreview) feed(chunk string) {
 	p.rows, p.last = len(rows), now
 }
 
+func (p *replyPreview) refresh() {
+	if p.paint == nil || p.render == nil || p.text.Len() == 0 {
+		return
+	}
+	width, height := 80, 24
+	if p.size != nil {
+		width, height = p.size()
+	}
+	source := p.text.String()
+	rows := previewRows(p.render(source), width, max(height, len(source)+1))
+	p.paint(rows)
+	p.rows, p.last = len(rows), time.Now()
+}
+
 func (p *replyPreview) clear() {
 	if p.paint != nil {
 		if p.rows > 0 {
