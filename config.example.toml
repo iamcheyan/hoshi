@@ -6,6 +6,7 @@
 # model_id = "nova-lite" # 也可填实际模型 ID 或推理配置文件 ID/ARN
 
 [chat]
+# eco = false            # 本地模型节能模式，也可用 /eco on 或 /eco off 切换
 provider = "bedrock"     # "openai" 使用 OpenAI 兼容后端，"npu" 使用 Intel NPU
 system_prompt = ""       # 留空时不发送系统提示词
 # steering_mode = "one-at-a-time" # Enter: 插入，支持 all 批量发送

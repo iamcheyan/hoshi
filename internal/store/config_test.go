@@ -237,12 +237,36 @@ func TestLegacyQuery1SettingsAreIgnoredAndRemovedOnPreferenceUpdate(t *testing.T
 	if _, err := prefs.RuntimePreferences(); err != nil {
 		t.Fatalf("legacy runtime preference rejected: %v", err)
 	}
-	if err := prefs.UpdateRuntimePreferences(func(p *RuntimePreferences) error { p.LegacyEco = new(bool); return nil }); err != nil {
+	if err := prefs.UpdateRuntimePreferences(func(p *RuntimePreferences) error {
+		p.Eco = new(bool)
+		*p.Eco = true
+		return nil
+	}); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(filepath.Join(configured.StateDir, "runtime-preferences.json"))
-	if err != nil || strings.Contains(string(data), "query1_enabled") {
-		t.Fatalf("legacy setting was not removed: %s, %v", data, err)
+	if err != nil || strings.Contains(string(data), "query1_enabled") || !strings.Contains(string(data), "\"eco\":true") {
+		t.Fatalf("legacy setting removal or ECO persistence failed: %s, %v", data, err)
+	}
+}
+
+func TestEcoConfigAndRuntimePreferenceOverride(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	path := filepath.Join(t.TempDir(), "config.toml")
+	writeTestFile(t, path, "[chat]\neco = true\n")
+	configured, err := Load(Options{ConfigPath: path})
+	if err != nil || !configured.Eco {
+		t.Fatalf("configured ECO = %v, %v", configured.Eco, err)
+	}
+	prefs := Store{Root: configured.StateDir, Enabled: true}
+	falseValue := false
+	if err := prefs.UpdateRuntimePreferences(func(p *RuntimePreferences) error { p.Eco = &falseValue; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	configured, err = Load(Options{ConfigPath: path})
+	if err != nil || configured.Eco {
+		t.Fatalf("runtime ECO override = %v, %v", configured.Eco, err)
 	}
 }
 

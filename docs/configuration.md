@@ -47,3 +47,18 @@ Put Hoshi settings under the top-level `hoshi` object. Their nested names use th
 Supported Hoshi sections are `aws`, `openai`, `chat`, `history`, `images`, `index`, `search`, `models`, `ui`, `web`, and `npu`. Their field names match the legacy TOML schema after converting snake_case to camelCase. Hoshi-only options must stay under `hoshi`, which lets Pi ignore them while preserving the shared file. Never put API keys, AWS secrets, or passwords in this file.
 
 The old `~/.config/hoshi/config.toml` supplies Hoshi defaults when present. Shared JSON fields and the `hoshi` object can override their corresponding TOML fields. Copying an ordinary Pi file retains Hoshi’s separate path policy. New settings should use Pi's JSON structure. See [the Pi settings reference](https://github.com/badlogic/pi-mono/blob/main/packages/coding-agent/docs/settings.md) for the full upstream schema.
+
+## Local-model ECO mode
+
+In the terminal, use /settings → ECO or /eco on, /eco off and /eco status. ECO defaults to off. With history enabled, the terminal saves your choice across restarts. The JSON setting is hoshi.chat.eco. ECO applies to Intel NPU and OpenAI-compatible endpoints on localhost, loopback or private IP addresses, and .local hosts.
+
+Text reads return up to 120 lines with a continuation offset. Directory listings default to 60 entries, file searches to 80 results, and grep to 20 matches. These tools and shell share a text budget across each batch with a 256-byte minimum per call plus notices. For an 8K window the batch budget is 4 KiB. Shell preserves longer logs on disk. Project instructions have a combined 3 KiB prompt budget.
+
+For known windows, ECO scales the default compaction thresholds. An 8K model reserves 1,024 tokens and keeps about 2,048 recent tokens. Explicit Pi thresholds take precedence. Automatic threshold checks need a configured window.
+## Local terminal request defaults
+
+Local models use an output ceiling of one eighth of the known window, up to 2,048 tokens, or 2,048 for unknown windows. Explicit output limits, including zero, take precedence. These defaults apply with ECO off.
+
+For a known window, local sessions estimate input before sending, including the new prompt, tools and system instructions. The estimate supplements provider usage where available. Ordinary mode defaults to reserving one quarter of the window and keeping about half during compaction, capped at the corresponding Pi defaults. Explicit Pi settings still take precedence over these defaults. The output limit also counts toward the required reserve. Summarization is deferred until another model request needs space.
+
+Local workspace requests omit the changing directory listing from the system prompt. Tool schemas use a stable order and short descriptions. Prefix reuse depends on the inference server and its chat template. A standalone greeting in an empty session can skip tool schemas. Follow-ups retain the configured tools.
