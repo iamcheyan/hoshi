@@ -59,6 +59,10 @@ func fullToolHandlerWithApproval(ctx context.Context, call chat.ToolCall, approv
 }
 
 func fullToolHandlerWithProgress(ctx context.Context, call chat.ToolCall, approve func(context.Context, chat.ToolCall) error, update func(chat.ToolOutput)) (chat.ToolOutput, error) {
+	return fullToolHandlerWithLimits(ctx, call, approve, update, shellMaxBytes, shellMaxLines)
+}
+
+func fullToolHandlerWithLimits(ctx context.Context, call chat.ToolCall, approve func(context.Context, chat.ToolCall) error, update func(chat.ToolOutput), outputBytes, outputLines int) (chat.ToolOutput, error) {
 	if approve != nil {
 		if err := approve(ctx, call); err != nil {
 			return chat.ToolOutput{}, err
@@ -73,11 +77,11 @@ func fullToolHandlerWithProgress(ctx context.Context, call chat.ToolCall, approv
 	case "edit":
 		return runEditTool(ctx, call.Arguments)
 	case "shell":
-		text, err := runShellToolWithUpdates(ctx, call.Arguments, func(text string) {
+		text, err := runShellToolWithOutputLimits(ctx, call.Arguments, func(text string) {
 			if update != nil {
 				update(chat.ToolOutput{Text: text})
 			}
-		})
+		}, outputBytes, outputLines)
 		return chat.ToolOutput{Text: text}, err
 	default:
 		return chat.ToolOutput{}, fmt.Errorf("unsupported full tool: %s", call.Name)
@@ -539,6 +543,8 @@ type shellCapture struct {
 	file      *os.File
 	tail      []byte
 	truncated bool
+	maxBytes  int
+	maxLines  int
 }
 
 func (c *shellCapture) Write(p []byte) (int, error) {
@@ -548,8 +554,12 @@ func (c *shellCapture) Write(p []byte) (int, error) {
 		return 0, err
 	}
 	c.tail = append(c.tail, p...)
-	if len(c.tail) > shellMaxBytes {
-		c.tail = append([]byte(nil), c.tail[len(c.tail)-shellMaxBytes:]...)
+	maxBytes := c.maxBytes
+	if maxBytes <= 0 {
+		maxBytes = shellMaxBytes
+	}
+	if len(c.tail) > maxBytes {
+		c.tail = append([]byte(nil), c.tail[len(c.tail)-maxBytes:]...)
 		for len(c.tail) > 0 && !utf8.RuneStart(c.tail[0]) {
 			c.tail = c.tail[1:]
 		}
@@ -564,7 +574,11 @@ func (c *shellCapture) Write(p []byte) (int, error) {
 	for i := end - 1; i >= 0; i-- {
 		if c.tail[i] == '\n' {
 			lines++
-			if lines > shellMaxLines {
+			maxLines := c.maxLines
+			if maxLines <= 0 {
+				maxLines = shellMaxLines
+			}
+			if lines > maxLines {
 				c.tail = c.tail[i+1:]
 				c.truncated = true
 				break
@@ -585,6 +599,10 @@ func runShellTool(ctx context.Context, raw string) (string, error) {
 }
 
 func runShellToolWithUpdates(ctx context.Context, raw string, update func(string)) (string, error) {
+	return runShellToolWithOutputLimits(ctx, raw, update, shellMaxBytes, shellMaxLines)
+}
+
+func runShellToolWithOutputLimits(ctx context.Context, raw string, update func(string), outputBytes, outputLines int) (string, error) {
 	obj, err := fullToolObject(raw)
 	if err != nil {
 		return "", err
@@ -632,7 +650,7 @@ func runShellToolWithUpdates(ctx context.Context, raw string, update func(string
 	if err != nil {
 		return "", err
 	}
-	capture := &shellCapture{file: file}
+	capture := &shellCapture{file: file, maxBytes: outputBytes, maxLines: outputLines}
 	defer func() {
 		file.Close()
 		if !capture.truncated {

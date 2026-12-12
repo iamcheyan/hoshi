@@ -854,7 +854,7 @@ func (a *app) prependWorkspaceIndex(ctx context.Context, req *chat.Request, msg 
 		}
 		return
 	}
-	req.System = appendSystemInstruction(req.System, "The host already searched the local XERJ project index for this question. <workspace_index> is retrieval, not user text. Read the cited files before quoting lines. Call semantic_search again if these snippets miss the behavior. If the index is empty, use grep and read.\n\n<workspace_index>\n"+text+"\n</workspace_index>")
+	req.System = appendSystemInstruction(req.System, "The host already searched the local XERJ project index for this question. <workspace_index> is retrieval, not user text. Read the cited files before quoting lines. Search again only if the snippets are insufficient. If the index is empty, use grep and read.\n\n<workspace_index>\n"+text+"\n</workspace_index>")
 	if interactive {
 		if creating {
 			a.xerjLine(a.tr("项目索引已创建并完成检索", "created the project index and searched it", "プロジェクト索引を作成して検索しました"))

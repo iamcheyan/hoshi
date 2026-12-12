@@ -99,55 +99,54 @@ func appendSystemInstruction(base, extra string) string {
 var workspaceTools = []chat.ToolDefinition{
 	{
 		Name:        "ls",
-		Description: "List directory entries sorted alphabetically (directories end with '/'). Path may be workspace-relative, absolute, or start with ~/.",
+		Description: "List a directory. Directories end in /.",
 		Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"path":  map[string]any{"type": "string", "description": "Directory path (default '.')"},
-				"limit": map[string]any{"type": "number", "description": "Maximum entries (default 500)"},
+				"path":  map[string]any{"type": "string", "description": "Defaults to ."},
+				"limit": map[string]any{"type": "number", "description": "Entry cap"},
 			},
 		},
 	},
 	{
 		Name:        "find",
-		Description: "Find files by glob pattern (e.g. '*.go', 'internal/**/*.go'). Respects .gitignore. Path may be absolute or start with ~/.",
+		Description: "Find paths by glob, respecting .gitignore.",
 		Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"pattern": map[string]any{"type": "string", "description": "Glob pattern; without '/' matches file names at any depth"},
-				"path":    map[string]any{"type": "string", "description": "Directory to search (default '.')"},
-				"limit":   map[string]any{"type": "number", "description": "Maximum results (default 1000)"},
+				"pattern": map[string]any{"type": "string", "description": "Glob. A basename matches at any depth."},
+				"path":    map[string]any{"type": "string", "description": "Defaults to ."},
+				"limit":   map[string]any{"type": "number", "description": "Result cap"},
 			},
 			"required": []string{"pattern"},
 		},
 	},
 	{
 		Name:        "grep",
-		Description: "Search UTF-8 text files for a regex or literal pattern. Returns path:line:text. Respects .gitignore. Path may be absolute or start with ~/.",
+		Description: "Search UTF-8 files. Returns path:line:text. Respects .gitignore.",
 		Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"pattern":     map[string]any{"type": "string", "description": "Regex or literal search pattern"},
-				"path":        map[string]any{"type": "string", "description": "File or directory to search (default '.')"},
-				"glob":        map[string]any{"type": "string", "description": "Optional file filter glob, e.g. '*.go'"},
-				"ignore_case": map[string]any{"type": "boolean", "description": "Case-insensitive search"},
-				"ignoreCase":  map[string]any{"type": "boolean", "description": "Case-insensitive search"},
-				"literal":     map[string]any{"type": "boolean", "description": "Treat pattern as literal text"},
-				"context":     map[string]any{"type": "number", "description": "Number of context lines around matches"},
-				"limit":       map[string]any{"type": "number", "description": "Maximum matches (default 100)"},
+				"pattern":    map[string]any{"type": "string", "description": "Regex unless literal is true"},
+				"path":       map[string]any{"type": "string", "description": "File or directory. Defaults to ."},
+				"glob":       map[string]any{"type": "string", "description": "File glob"},
+				"ignoreCase": map[string]any{"type": "boolean", "description": "Ignore case"},
+				"literal":    map[string]any{"type": "boolean", "description": "Match literal text"},
+				"context":    map[string]any{"type": "number", "description": "Lines before and after"},
+				"limit":      map[string]any{"type": "number", "description": "Match cap"},
 			},
 			"required": []string{"pattern"},
 		},
 	},
 	{
 		Name:        "read",
-		Description: "Read a UTF-8 text file or a supported image. Path may be workspace-relative, absolute, or start with ~/. Use offset and limit for large text files.",
+		Description: "Read UTF-8 text or an image. For large files use offset and limit.",
 		Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"path":   map[string]any{"type": "string", "description": "Text file or PNG/JPEG path; relative, absolute, or ~/"},
-				"offset": map[string]any{"type": "number", "description": "1-based first line for text files (default 1)"},
-				"limit":  map[string]any{"type": "number", "description": "Maximum lines for text files (default 2000)"},
+				"path":   map[string]any{"type": "string", "description": "File path"},
+				"offset": map[string]any{"type": "number", "description": "First line (1-based)"},
+				"limit":  map[string]any{"type": "number", "description": "Line cap"},
 			},
 			"required": []string{"path"},
 		},
@@ -155,14 +154,20 @@ var workspaceTools = []chat.ToolDefinition{
 }
 
 func workspaceSystemPrompt(base string, availableTools []string, semantic, webSearch, readOutside bool) string {
+	return workspaceSystemPromptWithBudget(base, availableTools, semantic, webSearch, readOutside, 0, 32)
+}
+
+func workspaceSystemPromptWithBudget(base string, availableTools []string, semantic, webSearch, readOutside bool, projectBudget, topLevelLimit int) string {
 	cwd := "."
 	if dir, err := os.Getwd(); err == nil && dir != "" {
 		cwd = filepath.ToSlash(clean(dir))
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "You are a read-only local files assistant working from %s.\n", cwd)
-	if top := workspaceTopLevel(32); top != "" {
-		fmt.Fprintf(&b, "Top-level entries: %s\n", top)
+	if topLevelLimit > 0 {
+		if top := workspaceTopLevel(topLevelLimit); top != "" {
+			fmt.Fprintf(&b, "Top-level entries: %s\n", top)
+		}
 	}
 	toolSet := make(map[string]bool, len(availableTools))
 	for _, name := range availableTools {
@@ -171,7 +176,7 @@ func workspaceSystemPrompt(base string, availableTools []string, semantic, webSe
 	tools := strings.Join(availableTools, ", ")
 	fmt.Fprintf(&b, "Tools: %s.\n", tools)
 	if semantic && toolSet[semanticSearchTool.Name] {
-		b.WriteString("For questions about this workspace, call semantic_search first. Verify its results with read when that tool is available. If the user mentions XERJ or the project index, semantic_search is mandatory.")
+		b.WriteString("For workspace questions, start with the supplied <workspace_index> results when available. Otherwise use semantic_search. Verify relevant results with read when available.")
 	} else {
 		var guidance []string
 		if toolSet["ls"] || toolSet["find"] {
@@ -196,7 +201,7 @@ func workspaceSystemPrompt(base string, availableTools []string, semantic, webSe
 		b.WriteString(" You can also inspect other local directories read-only by passing an absolute path or a ~/ path. Do not claim files are unavailable without checking them.")
 	}
 	b.WriteString(" When multiple files or searches are needed, issue tool calls in parallel in a single turn. Never guess file contents. Do not claim to modify files. For general chat unrelated to files, answer directly without calling tools.")
-	if project := projectContextPrompt(); project != "" {
+	if project := projectContextPromptWithBudget(projectBudget); project != "" {
 		b.WriteString("\n\n" + project)
 	}
 	return appendSystemInstruction(base, b.String())
@@ -275,13 +280,38 @@ func discoverProjectContextFrom(start string) []projectContextFile {
 }
 
 func projectContextPrompt() string {
+	return projectContextPromptWithBudget(0)
+}
+
+func projectContextPromptWithBudget(maxBytes int) string {
 	cwd, err := os.Getwd()
 	if err != nil {
 		return ""
 	}
 	var b strings.Builder
 	for _, file := range discoverProjectContextFrom(cwd) {
-		fmt.Fprintf(&b, "\n\n<project_context path=%q>\n%s\n</project_context>", file.path, file.text)
+		opening := fmt.Sprintf("\n\n<project_context path=%q>\n", file.path)
+		closing := "\n</project_context>"
+		content := file.text
+		if maxBytes > 0 && b.Len()+len(opening)+len(content)+len(closing) > maxBytes {
+			remaining := maxBytes - b.Len() - len(opening) - len(closing)
+			const notice = "\n[remaining project instructions omitted in ECO mode]"
+			if remaining <= len(notice) {
+				break
+			}
+			content = content[:remaining-len(notice)]
+			for !utf8.ValidString(content) {
+				content = content[:len(content)-1]
+			}
+			b.WriteString(opening)
+			b.WriteString(content)
+			b.WriteString(notice)
+			b.WriteString(closing)
+			break
+		}
+		b.WriteString(opening)
+		b.WriteString(content)
+		b.WriteString(closing)
 	}
 	return strings.TrimSpace(b.String())
 }
@@ -504,9 +534,20 @@ func (a *app) workspaceRichToolHandlerWithUpdates(ctx context.Context, call chat
 	if err := ctx.Err(); err != nil {
 		return chat.ToolOutput{}, err
 	}
+	limits := normalToolLimits
+	eco := a.ecoActive()
+	if eco {
+		limits = ecoToolLimits(a.modelContextWindow())
+		share := max(256, limits.readChars/chat.ToolBatchSize(ctx))
+		limits.readChars, limits.grepChars, limits.lsChars, limits.findChars = share, share, share, share
+	}
+	limits.allowOutside = a.cfg.ReadOutside
 	if call.Name == "write" || call.Name == "edit" || call.Name == "shell" {
 		if a.cfg.Harness != store.HarnessFull {
 			return chat.ToolOutput{}, errors.New("write and shell tools require the full harness")
+		}
+		if eco && call.Name == "shell" {
+			return fullToolHandlerWithLimits(ctx, call, a.authorizeFullTool, update, limits.readChars, limits.readDefault)
 		}
 		return fullToolHandlerWithProgress(ctx, call, a.authorizeFullTool, update)
 	}
@@ -533,10 +574,17 @@ func (a *app) workspaceRichToolHandlerWithUpdates(ctx context.Context, call chat
 			}
 		}
 	}
-	limits := normalToolLimits
-	limits.allowOutside = a.cfg.ReadOutside
 	text, err := workspaceToolHandlerWithLimits(ctx, call, limits)
 	return chat.ToolOutput{Text: text}, err
+}
+
+func ecoToolLimits(window int) toolLimits {
+	budget := 4096
+	if window > 0 {
+		budget = min(8192, max(256, window/2))
+	}
+	return toolLimits{readDefault: 120, readChars: budget, lsDefault: 60, lsChars: budget,
+		findDefault: 80, findChars: budget, grepDefault: 20, grepChars: budget, grepLineChars: 240}
 }
 
 func formatToolCardArguments(call chat.ToolCall) string {
@@ -1067,7 +1115,7 @@ func grepContextLines(value float64) int { return int(min(max(value, 0), 1000)) 
 func runGrepTool(ctx context.Context, rawArgs string, limits toolLimits) (string, error) {
 	var args grepArgs
 	if err := decodeToolArgs(rawArgs, &args); err != nil {
-		return "", errors.New("grep expects pattern and optional path, glob, ignore_case, literal, and limit arguments")
+		return "", errors.New("grep expects pattern and optional path, glob, ignoreCase, literal, context, and limit arguments")
 	}
 	if args.Pattern == "" {
 		return "", errors.New("grep requires a non-empty pattern")
