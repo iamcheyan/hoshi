@@ -32,11 +32,11 @@ type Settings struct {
 	SteeringMode, FollowUpMode                                                                                     string
 	Provider, Endpoint, Region, Profile, Model, Language, Style, Harness, Theme, System, StateDir, ConversationDir string
 	MaxInput, MaxOutput, MaxEdge, MaxBytes                                                                         int
-	Stream, History, SaveImages, Tools, ReadOutside                                                                bool
+	Stream, History, SaveImages, Tools, ReadOutside, Eco                                                           bool
 	VimMode, Fullscreen                                                                                            bool
 	WebEnabled, WebPiSessions                                                                                      bool
 	WebAddr                                                                                                        string
-	ProviderConfigured                                                                                             bool
+	ProviderConfigured, MaxOutputConfigured                                                                        bool
 	PiProvider                                                                                                     string
 	NPUModelDir, NPUPython                                                                                         string
 	Models                                                                                                         map[string]ModelInfo
@@ -655,7 +655,9 @@ func parseConfig(raw map[string]any, o Options) (Settings, error) {
 		// Older releases wrote 256000 as the default ceiling.
 		configuredOutput = int64(0)
 	}
+	s.MaxOutputConfigured = conversation["max_output_tokens"] != nil || o.MaxOutputSet || o.MaxOutput != 0
 	s.MaxOutput = r.integer(configuredOutput, 0, 2147483647, "max_output_tokens")
+	s.Eco = r.boolean(fallback(conversation, "eco", false), "chat.eco")
 	s.System = r.text(fallback(conversation, "system_prompt", ""), "system_prompt", false)
 	s.SteeringMode = r.text(fallback(conversation, "steering_mode", "one-at-a-time"), "chat.steering_mode", true)
 	s.FollowUpMode = r.text(fallback(conversation, "follow_up_mode", "one-at-a-time"), "chat.follow_up_mode", true)

@@ -51,6 +51,7 @@ type Turn struct {
 	Attachments                    []Attachment
 	ToolRounds                     []ToolRound
 	Timestamp                      string
+	Elapsed                        time.Duration
 }
 
 // ToolRound preserves the model's tool requests and the corresponding local
@@ -130,6 +131,9 @@ func validateSession(s *Session) error {
 }
 
 func validateTurn(t Turn) error {
+	if t.Elapsed < 0 {
+		return errors.New("turn elapsed time cannot be negative")
+	}
 	if t.EstimatedCost != nil && (math.IsNaN(*t.EstimatedCost) || math.IsInf(*t.EstimatedCost, 0) || *t.EstimatedCost < 0) {
 		return errors.New("invalid estimated cost")
 	}

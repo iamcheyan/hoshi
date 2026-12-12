@@ -36,6 +36,7 @@ func PiSessionView(manager *pisession.Manager) Session {
 		result.Model = settings.Model.ModelID
 	}
 	var turn *Turn
+	var turnStarted time.Time
 	for _, entry := range manager.ActiveBranch() {
 		result.Updated = entry.Timestamp
 		if entry.Type != pisession.TypeMessage {
@@ -49,6 +50,7 @@ func PiSessionView(manager *pisession.Manager) Session {
 		case pimsg.RoleUser:
 			result.Turns = append(result.Turns, Turn{User: message.Text(), Timestamp: entry.Timestamp})
 			turn = &result.Turns[len(result.Turns)-1]
+			turnStarted, _ = time.Parse(time.RFC3339Nano, entry.Timestamp)
 			for _, block := range message.ContentBlocks() {
 				if block.Type == pimsg.BlockImage {
 					turn.Attachments = append(turn.Attachments, Attachment{Name: "image", Format: strings.TrimPrefix(block.MimeType, "image/")})
@@ -66,6 +68,12 @@ func PiSessionView(manager *pisession.Manager) Session {
 			}
 			if message.Model != "" {
 				turn.Model = message.Model
+			}
+			if turnStarted.IsZero() {
+				turnStarted, _ = time.Parse(time.RFC3339Nano, turn.Timestamp)
+			}
+			if finished, err := time.Parse(time.RFC3339Nano, entry.Timestamp); err == nil && !turnStarted.IsZero() && !finished.Before(turnStarted) {
+				turn.Elapsed = finished.Sub(turnStarted)
 			}
 			turn.Status = complete
 			switch message.StopReason {

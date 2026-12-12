@@ -192,10 +192,11 @@ entries:
 
 // PiConversation handles the active context for a writable Pi session.
 type PiConversation struct {
-	Session  *pisession.Manager
-	Backend  chat.Backend
-	Window   int
-	Settings PiRunSettings
+	Session         *pisession.Manager
+	Backend         chat.Backend
+	Window          int
+	Settings        PiRunSettings
+	EstimateRequest bool
 }
 
 // Bind persists messages and supplies the latest projection for each request.
@@ -238,7 +239,14 @@ func (p PiConversation) CompactIfNeeded(ctx context.Context, req chat.Request) (
 	}
 	branch := p.Session.ActiveBranch()
 	reserve, _ := p.Settings.compactionTokens(req.Provider, req.Model)
-	if PiProjectedTokens(p.Session.Project(), branch) <= max(0, p.Window-reserve) {
+	projected := p.Session.Project()
+	used := PiProjectedTokens(projected, branch)
+	if p.EstimateRequest {
+		req.Context = projected.Messages
+		used = max(used, chat.EstimateInput(req))
+		reserve = max(reserve, req.MaxOutput)
+	}
+	if used <= max(0, p.Window-reserve) {
 		return false, nil
 	}
 	return p.Compact(ctx, req)
