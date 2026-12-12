@@ -120,15 +120,16 @@ type Request struct {
 	OnPrompts                  func(Result, []Prompt)
 	Retry                      *RetryPolicy
 	// PreserveStream skips retry if text from an attempt has already been sent to an append-only output.
-	PreserveStream  bool
-	OnRetry         func(attempt, limit int, delay time.Duration) error
-	InitialSteering []Prompt
-	OnToolCall      func(ToolCall)
-	OnToolResult    func(ToolCall, time.Duration, ToolOutput, error)
-	OnToolUpdate    func(ToolCall, ToolOutput)
-	ToolTurns       []ToolTurn
-	MaxOutput       int
-	Thinking        Thinking
+	PreserveStream   bool
+	OnRetry          func(attempt, limit int, delay time.Duration) error
+	InitialSteering  []Prompt
+	OnAssistantStart func()
+	OnToolCall       func(ToolCall)
+	OnToolResult     func(ToolCall, time.Duration, ToolOutput, error)
+	OnToolUpdate     func(ToolCall, ToolOutput)
+	ToolTurns        []ToolTurn
+	MaxOutput        int
+	Thinking         Thinking
 }
 
 func (r Request) hasToolHandler() bool {

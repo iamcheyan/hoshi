@@ -17,6 +17,7 @@ import (
 func TestOpenAIToolLoopHandlesMissingIDAndContinuesThroughManyRounds(t *testing.T) {
 	t.Run("stop reason with tool call and empty id", func(t *testing.T) {
 		calls := 0
+		assistantStarts := 0
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			calls++
 			var payload struct {
@@ -50,10 +51,11 @@ func TestOpenAIToolLoopHandlesMissingIDAndContinuesThroughManyRounds(t *testing.
 			ToolHandler: func(context.Context, ToolCall) (string, error) {
 				return "README.md\n", nil
 			},
-			MaxOutput: 128,
+			OnAssistantStart: func() { assistantStarts++ },
+			MaxOutput:        128,
 		}, nil)
-		if got.Err != nil || got.StopReason != "end_turn" || got.Text != "Found README.md." || calls != 2 {
-			t.Fatalf("calls=%d result=%+v", calls, got)
+		if got.Err != nil || got.StopReason != "end_turn" || got.Text != "Found README.md." || calls != 2 || assistantStarts != 2 {
+			t.Fatalf("calls=%d assistant starts=%d result=%+v", calls, assistantStarts, got)
 		}
 		if len(got.ToolTurns) != 1 || len(got.ToolTurns[0].Calls) != 1 || got.ToolTurns[0].Calls[0].Name != "ls" || got.ToolTurns[0].Calls[0].Arguments != "{}" || got.ToolTurns[0].Results[got.ToolTurns[0].Calls[0].ID] != "README.md\n" {
 			t.Fatalf("tool trace was not returned: %+v", got.ToolTurns)

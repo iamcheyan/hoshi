@@ -1,20 +1,24 @@
 package chat
 
 import (
+	"encoding/json"
 	"math"
 	"math/bits"
 
+	"github.com/iamcheyan/hoshi/internal/pimsg"
 	"golang.org/x/text/width"
 )
 
-// EstimateInput is informational. It includes the active transcript and does
-// not modify the request or determine whether it can be sent.
+// EstimateInput approximates input tokens without a provider tokenizer.
 func EstimateInput(req Request) int {
 	total := uint64(11) + textTokens(req.Text)
 	if req.System != "" {
 		total += 8 + textTokens(req.System)
 	}
 	for _, img := range req.Images {
+		if req.BlockImages || req.ImageUnsupported {
+			break
+		}
 		if img.Width <= 0 || img.Height <= 0 {
 			continue
 		}
@@ -31,10 +35,23 @@ func EstimateInput(req Request) int {
 			total++
 		}
 	}
+	for _, tool := range req.Tools {
+		schema, _ := json.Marshal(tool.Parameters)
+		total += 8 + textTokens(tool.Name) + textTokens(tool.Description) + textTokens(string(schema))
+	}
+	if system := pimsg.CurrentSystemMessage(req.Context); system != nil {
+		total += textTokens(system.SystemPrompt())
+	}
 	for _, message := range req.Context {
+		if message.Role == pimsg.RoleSystem || (message.Role == pimsg.RoleAssistant && (message.StopReason == pimsg.StopError || message.StopReason == pimsg.StopAborted)) {
+			continue
+		}
 		size := uint64(8) + textTokens(message.Summary) + textTokens(message.Output)
 		for _, block := range message.ContentBlocks() {
-			size += textTokens(block.Text) + textTokens(block.Thinking) + textTokens(string(block.Arguments))
+			size += textTokens(block.Text) + textTokens(block.Thinking) + textTokens(block.Name) + textTokens(string(block.Arguments))
+			if block.Type == pimsg.BlockImage && !req.BlockImages && !req.ImageUnsupported {
+				size += 1200 // Pi history does not carry image dimensions.
+			}
 		}
 		for _, section := range message.Sections {
 			if section.Text != nil {

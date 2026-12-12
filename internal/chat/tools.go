@@ -11,6 +11,14 @@ import (
 	"github.com/iamcheyan/hoshi/internal/pimsg"
 )
 
+type toolBatchSizeKey struct{}
+
+// ToolBatchSize lets output-sensitive tools share their budget across parallel calls.
+func ToolBatchSize(ctx context.Context) int {
+	size, _ := ctx.Value(toolBatchSizeKey{}).(int)
+	return max(1, size)
+}
+
 func runToolLoop(ctx context.Context, req Request, onText func(string), sendOnce func(context.Context, Request, func(string)) Result) Result {
 	var total Usage
 	gotUsage := false
@@ -120,6 +128,9 @@ func runToolLoop(ctx context.Context, req Request, onText func(string), sendOnce
 		if wireRequest.BlockImages {
 			wireRequest = withoutRequestImages(wireRequest)
 		}
+		if req.OnAssistantStart != nil {
+			req.OnAssistantStart()
+		}
 		result := sendOnce(ctx, wireRequest, onText)
 		accumulate(result.Usage)
 		for i := range result.ToolCalls {
@@ -209,18 +220,19 @@ func runToolLoop(ctx context.Context, req Request, onText func(string), sendOnce
 			Results:      make(map[string]string, len(result.ToolCalls)),
 			ResultImages: make(map[string][]Image),
 		}
+		toolContext := context.WithValue(ctx, toolBatchSizeKey{}, len(result.ToolCalls))
 		execTool := func(c ToolCall) (ToolOutput, error) {
 			if req.ToolRichHandlerWithUpdates != nil {
-				return req.ToolRichHandlerWithUpdates(ctx, c, func(out ToolOutput) {
+				return req.ToolRichHandlerWithUpdates(toolContext, c, func(out ToolOutput) {
 					if req.OnToolUpdate != nil {
 						req.OnToolUpdate(c, out)
 					}
 				})
 			}
 			if req.ToolRichHandler != nil {
-				return req.ToolRichHandler(ctx, c)
+				return req.ToolRichHandler(toolContext, c)
 			}
-			text, err := req.ToolHandler(ctx, c)
+			text, err := req.ToolHandler(toolContext, c)
 			return ToolOutput{Text: text}, err
 		}
 		copy(turn.Calls, result.ToolCalls)
