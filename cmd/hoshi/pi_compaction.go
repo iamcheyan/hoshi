@@ -8,7 +8,31 @@ import (
 )
 
 func (a *app) piConversation() store.PiConversation {
-	return store.PiConversation{Session: a.session.Pi, Backend: a.backend, Window: a.modelContextWindow(), Settings: a.cfg.PiRun}
+	window := a.modelContextWindow()
+	settings := a.cfg.PiRun
+	localModel := a.isLocalModel()
+	if localModel {
+		reserve, recent := ecoCompactionBudget(window)
+		if !a.ecoActive() && window > 0 {
+			reserve, recent = min(16384, window/4), min(20000, window/2)
+		}
+		if settings.Compaction.ReserveTokens == nil {
+			settings.Compaction.ReserveTokens = &reserve
+		}
+		if settings.Compaction.KeepRecentTokens == nil {
+			settings.Compaction.KeepRecentTokens = &recent
+		}
+	}
+	return store.PiConversation{Session: a.session.Pi, Backend: a.backend, Window: window, Settings: settings, EstimateRequest: localModel}
+}
+
+func ecoCompactionBudget(window int) (reserve, recent int) {
+	if window <= 0 {
+		return 2048, 4096
+	}
+	reserve = min(16384, max(512, window/8))
+	recent = min(20000, max(512, window/4))
+	return reserve, recent
 }
 
 func (a *app) compactPiIfNeeded(ctx context.Context, p store.PiConversation, req chat.Request) error {

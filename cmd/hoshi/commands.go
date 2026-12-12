@@ -39,6 +39,7 @@ func (a *app) slashCommands() []slashCommand {
 		indexState = a.tr("开启", "on", "有効")
 	}
 	commands := []slashCommand{
+		{"/eco", a.tr("本地模型节能模式", "Local-model ECO mode", "ローカルモデル ECO モード") + " [" + a.onOff(a.cfg.Eco) + "]", []string{"on", "off", "status"}},
 		{"/harness", a.tr("工具权限", "Tool permissions", "ツール権限") + " [" + a.harnessMode() + "]", []string{store.HarnessChat, store.HarnessReadOnly, store.HarnessFull}},
 		{"/settings", a.tr("打开设置菜单", "Open settings menu", "設定メニューを開く"), nil},
 		{"/model", a.tr("选择或下载模型", "Select or download a model", "モデルを選択・ダウンロード"), nil},
@@ -222,6 +223,17 @@ func (a *app) commandOptions(command string, args []string) ([]string, bool) {
 			return nil, false
 		}
 		return []string{languages[idx]}, true
+	case "/eco":
+		modes := []string{"off", "on"}
+		current := 0
+		if a.cfg.Eco {
+			current = 1
+		}
+		idx, err := a.editor.Select("ECO", modes, current)
+		if err != nil {
+			return nil, false
+		}
+		return []string{modes[idx]}, true
 	case "/think":
 		modes := []string{"off", "on", "auto"}
 		idx, err := a.editor.Select(a.tr("选择推理模式", "Choose thinking mode", "思考モードを選択")+" · "+string(a.cfg.Thinking), []string{
@@ -632,7 +644,7 @@ func (a *app) writeTurns(out io.Writer, start int, showPrompt bool, status func(
 		if i > 0 {
 			fmt.Fprintln(out)
 		}
-		status(fmt.Sprintf("#%d · %s · %s · %s", start+i+1, turn.Timestamp, turn.Model, turn.Status))
+		status(historyTurnSummary(start+i+1, turn))
 		if showPrompt {
 			if a.color {
 				fmt.Fprint(out, "\x1b["+theme.Current().Accent+"m"+terminal.PromptPrefix+"\x1b[0m")
@@ -648,6 +660,42 @@ func (a *app) writeTurns(out io.Writer, start int, showPrompt bool, status func(
 	}
 }
 
+func (a *app) toolGroupLabel(names []string, failed int, expanded bool) string {
+	counts := make(map[string]int)
+	for _, name := range names {
+		counts[name]++
+	}
+	var parts []string
+	appendCount := func(count int, one, many string) {
+		if count == 1 {
+			parts = append(parts, one)
+		} else if count > 1 {
+			parts = append(parts, fmt.Sprintf(many, count))
+		}
+	}
+	appendCount(counts["shell"]+counts["bash"], a.tr("执行 1 条命令", "ran 1 command", "コマンド 1 件を実行"), a.tr("执行 %d 条命令", "ran %d commands", "コマンド %d 件を実行"))
+	appendCount(counts["read"]+counts["read_file"], a.tr("读取 1 个文件", "read 1 file", "ファイル 1 件を読取"), a.tr("读取 %d 个文件", "read %d files", "ファイル %d 件を読取"))
+	appendCount(counts["write"], a.tr("写入 1 个文件", "wrote 1 file", "ファイル 1 件を書込"), a.tr("写入 %d 个文件", "wrote %d files", "ファイル %d 件を書込"))
+	appendCount(counts["edit"], a.tr("编辑 1 个文件", "edited 1 file", "ファイル 1 件を編集"), a.tr("编辑 %d 个文件", "edited %d files", "ファイル %d 件を編集"))
+	appendCount(counts["grep"]+counts["find"], a.tr("搜索 1 次", "searched once", "検索 1 回"), a.tr("搜索 %d 次", "searched %d times", "検索 %d 回"))
+	appendCount(counts["ls"], a.tr("列出 1 个目录", "listed 1 directory", "ディレクトリ 1 件を一覧"), a.tr("列出 %d 个目录", "listed %d directories", "ディレクトリ %d 件を一覧"))
+	known := map[string]bool{"shell": true, "bash": true, "read": true, "read_file": true, "write": true, "edit": true, "grep": true, "find": true, "ls": true}
+	for name, count := range counts {
+		if !known[name] {
+			parts = append(parts, fmt.Sprintf("%s ×%d", name, count))
+		}
+	}
+	if failed > 0 {
+		parts = append(parts, fmt.Sprintf(a.tr("失败 %d 项", "%d failed", "%d 件失敗"), failed))
+	}
+	if expanded {
+		parts = append(parts, a.tr("点击折叠", "click to collapse", "クリックで折りたたむ"))
+	} else {
+		parts = append(parts, a.tr("点击展开", "click to expand", "クリックで展開"))
+	}
+	return strings.Join(parts, " · ")
+}
+
 func (a *app) browseTranscript(width int) string {
 	if len(a.session.Turns) == 0 {
 		return a.tr("当前会话还没有消息。", "No messages in this conversation yet.", "この会話にはまだメッセージがありません。")
@@ -657,9 +705,9 @@ func (a *app) browseTranscript(width int) string {
 		fmt.Fprintln(&transcript, a.statusText(status))
 	}, func(reply string) string {
 		if a.markdown == nil {
-			return a.assistantMarker() + clean(reply) + "\n"
+			return formatAssistantPlainText(clean(reply), a.assistantMarker())
 		}
-		return a.assistantMarker() + safeMarkdownOutput(a.markdown.render(clean(reply), width, a.color))
+		return safeMarkdownOutput(a.markdown.renderWithMarker(clean(reply), width, a.color, true, a.assistantMarker()))
 	})
 	return transcript.String()
 }
@@ -680,7 +728,7 @@ func (a *app) sessionInfo() {
 }
 
 func (a *app) settingsMenu() {
-	commands := []string{"/model", "/thinking", "/harness", "/style", "/plugins", "/web", "/lang", "/theme", "/config"}
+	commands := []string{"/model", "/eco", "/thinking", "/harness", "/style", "/plugins", "/web", "/lang", "/theme", "/config"}
 	if pluginIsInstalled("xerj") {
 		commands = slices.Insert(commands, 4, "/xerj")
 	}

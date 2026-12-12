@@ -2,6 +2,7 @@ package main
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/iamcheyan/hoshi/internal/chat"
 	"github.com/iamcheyan/hoshi/internal/store"
@@ -51,5 +52,14 @@ func (a *app) showHarness() {
 	a.line("Harness: " + mode)
 	if mode == store.HarnessFull {
 		a.line(a.tr("full：shell 命令按 Pi 的方式直接执行；工作区内写入直接执行，工作区外写入需逐次确认。确认不是沙箱。", "full: shell commands run directly like Pi; writes inside the workspace run directly, and writes outside require per-operation approval. Approval is not a sandbox.", "full：shell コマンドは Pi と同様に直接実行し、ワークスペース内の書き込みも直接実行します。外部への書き込みは都度確認します。確認はサンドボックスではありません。"))
+	}
+}
+
+func standaloneGreeting(text string) bool {
+	switch strings.ToLower(strings.TrimRight(strings.TrimSpace(text), "!！.。")) {
+	case "hi", "hello", "hey", "你好", "您好", "嗨", "こんにちは", "こんばんは":
+		return true
+	default:
+		return false
 	}
 }

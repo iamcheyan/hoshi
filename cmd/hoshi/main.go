@@ -7,6 +7,8 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -447,6 +449,27 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	a.editor.TranscriptHelp = func() string {
 		return a.tr("正在阅读会话  ·  hjkl 移动  ·  v 字符选择  ·  V 整行选择  ·  y 复制  ·  Esc 返回", "Reading session  ·  hjkl move  ·  v select  ·  V line select  ·  y copy  ·  Esc return", "会話を閲覧中  ·  hjkl 移動  ·  v 文字選択  ·  V 行選択  ·  y コピー  ·  Esc 戻る")
 	}
+	a.editor.TranscriptLiveHint = func(rows int) string {
+		return fmt.Sprintf(a.tr("下方新增 %d 行 · G 跟随最新", "%d new rows below · G follows latest", "下に %d 行追加 · G で最新へ"), rows)
+	}
+	a.editor.CanScrollUp = func() bool {
+		width, height := 80, 24
+		if a.replySize != nil {
+			width, height = a.replySize()
+		}
+		if a.chatWindow != nil {
+			first, _ := a.chatWindow.BrowsePosition(width)
+			return first > 0
+		}
+		transcript := a.browseTranscript(width)
+		if a.editor.TranscriptAppend != nil {
+			appendix := strings.Trim(a.editor.TranscriptAppend(width), "\n")
+			if appendix != "" {
+				transcript = strings.TrimRight(transcript, "\n") + "\n" + appendix
+			}
+		}
+		return len(terminal.TranscriptRows(transcript, width)) > max(1, height-3)
+	}
 	a.editor.TranscriptEntryRow = func(width, visible int) int {
 		if a.chatWindow == nil {
 			return -1
@@ -516,6 +539,8 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 			top, bottom := a.editor.BodyRegion()
 			return width, top, bottom
 		})
+		a.chatWindow.ToolGroupLabel = a.toolGroupLabel
+		a.editor.ApprovalNotice = a.chatWindow.SetApprovalNotice
 		a.chatWindow.Title = a.headerBar
 		a.chatWindow.StatusText = func(rows int) string {
 			return fmt.Sprintf(a.tr("↑ 浏览历史 · 下方还有 %d 行 · PgDn 回到底部", "↑ Browsing history · %d rows below · PgDn to latest", "↑ 履歴を閲覧中 · 下に %d 行 · PgDn で最新へ"), rows)
@@ -532,6 +557,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 			a.editor.PaintBottom()
 		}
 		a.editor.OnMouseSelection = a.chatWindow.SelectScreenRange
+		a.editor.OnTranscriptClick = func(row, _ int) bool { return a.chatWindow.ToggleToolGroupAtScreenRow(row) }
 		a.editor.MouseRows = a.chatWindow.ScreenRows
 		a.editor.ChatOutput = a.chatWindow
 		a.editor.PaintBody = func() { a.chatWindow.Paint(false) }
@@ -583,10 +609,8 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		return 0
 	}
 	a.editor.VimMode = false
-	if cfg.Fullscreen {
-		policy := terminal.DefaultBrowserPolicy()
-		a.editor.BrowserPolicy = &policy
-	}
+	policy := terminal.DefaultBrowserPolicy()
+	a.editor.BrowserPolicy = &policy
 	if browserRoot, err := pluginManager().PackagePath("vim-browser"); err == nil && cfg.VimMode {
 		policyFile := filepath.Join(browserRoot, "browser.json")
 		if raw, readErr := os.ReadFile(policyFile); readErr == nil {
@@ -737,6 +761,10 @@ func clean(s string) string {
 
 // line prints application text, not the user's message or the model's reply.
 func (a *app) line(s string) {
+	s = strings.TrimLeft(s, " ")
+	if !strings.HasPrefix(s, "▸") {
+		s = "▸ " + s
+	}
 	fmt.Fprintln(a.out, a.statusText(s))
 }
 
@@ -760,7 +788,7 @@ func (a *app) problem(e error) {
 	if e == nil {
 		return
 	}
-	message := a.tr("错误：", "Error: ", "エラー：") + e.Error()
+	message := "▸ " + a.tr("错误：", "Error: ", "エラー：") + e.Error()
 	if a.printErrors != nil {
 		fmt.Fprintln(a.printErrors, clean(message))
 	} else {
@@ -793,6 +821,27 @@ func (a *app) showThinking() {
 }
 func (a *app) toolsEnabled() bool {
 	return a.cfg.Harness != store.HarnessChat && a.cfg.Tools && a.cfg.Style != store.StyleChatOnly && a.cfg.Provider != chat.NPUProvider
+}
+
+func (a *app) ecoActive() bool { return a.cfg.Eco && a.isLocalModel() }
+
+func (a *app) isLocalModel() bool {
+	if a.cfg.Provider == chat.NPUProvider {
+		return true
+	}
+	if a.cfg.Provider != "openai" {
+		return false
+	}
+	if backend, ok := a.backend.(*chat.OpenAI); ok && backend.LocalOllama() {
+		return true
+	}
+	u, err := url.Parse(a.cfg.Endpoint)
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	ip := net.ParseIP(host)
+	return host == "localhost" || strings.HasSuffix(host, ".local") || ip.IsLoopback() || ip.IsPrivate()
 }
 
 func (a *app) xerjEnabled() bool {
@@ -884,6 +933,10 @@ func (a *app) runUpdate() {
 }
 
 func (a *app) showWelcome() {
+	if a.fullScreen != nil && a.fullScreen.Active() {
+		// The full-screen frame already owns the top header row.
+		return
+	}
 	// The startup banner is intentionally minimal; model, provider, theme and
 	// session details remain available through their explicit commands.
 	width := 80
@@ -930,9 +983,9 @@ func (a *app) formatReply(s string) string {
 		if a.replySize != nil {
 			width, _ = a.replySize()
 		}
-		return a.assistantMarker() + safeMarkdownOutput(a.markdown.render(s, width, a.color))
+		return safeMarkdownOutput(a.markdown.renderWithMarker(s, width, a.color, true, a.assistantMarker()))
 	}
-	return a.assistantMarker() + s + "\n"
+	return formatAssistantPlainText(s, a.assistantMarker())
 }
 
 func (a *app) formatReplyPreview(s string) string {
@@ -942,9 +995,26 @@ func (a *app) formatReplyPreview(s string) string {
 		if a.replySize != nil {
 			width, _ = a.replySize()
 		}
-		return a.assistantMarker() + safeMarkdownOutput(a.markdown.renderPreview(s, width, a.color))
+		return safeMarkdownOutput(a.markdown.renderWithMarker(s, width, a.color, false, a.assistantMarker()))
 	}
-	return a.assistantMarker() + s + "\n"
+	return formatAssistantPlainText(s, a.assistantMarker())
+}
+
+func formatAssistantPlainText(text, marker string) string {
+	rows := strings.Split(text, "\n")
+	marked := false
+	for i, row := range rows {
+		if strings.TrimSpace(row) == "" {
+			continue
+		}
+		if !marked {
+			rows[i] = marker + row
+			marked = true
+		} else {
+			rows[i] = terminal.ChatIndent + row
+		}
+	}
+	return strings.Join(rows, "\n") + "\n"
 }
 
 func (a *app) assistantMarker() string {
@@ -1064,7 +1134,18 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		thinking = chat.ThinkingOff
 	}
 	var conversation store.PiConversation
+	localModel := a.isLocalModel()
+	maxOutput := a.cfg.MaxOutput
+	if localModel && !a.cfg.MaxOutputConfigured && maxOutput == 0 {
+		maxOutput = 2048
+		if window := a.modelContextWindow(); window > 0 {
+			maxOutput = min(maxOutput, max(1, window/8))
+		}
+	}
 	req := chat.Request{Model: a.session.Model, Text: msg, System: a.cfg.System, History: history, Images: imgs, BlockImages: a.cfg.PiRun.BlockImages() || a.textOnly(), ImageUnsupported: a.textOnly(), Thinking: thinking, Retry: a.cfg.PiRun.RetryPolicy(), PreserveStream: a.markdown == nil}
+	if localModel {
+		req.MaxOutput = maxOutput
+	}
 	if a.history.PiDir != "" {
 		if err := a.preparePiSession(); err != nil {
 			a.problem(err)
@@ -1072,25 +1153,37 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 			return true
 		}
 		req.History = nil
-		req.MaxOutput = a.cfg.MaxOutput
+		req.MaxOutput = maxOutput
 		req.Provider = piProviderForSettings(a.cfg)
 		req.API = piProviderAPI(req.Provider)
 		conversation = a.piConversation()
 		conversation.Bind(&req)
 		maintainContext := func(ctx context.Context) error {
-			a.problem(a.compactPiIfNeeded(ctx, conversation, req))
+			current := req
+			current.Text, current.Images = "", nil // Already projected from the session.
+			a.problem(a.compactPiIfNeeded(ctx, conversation, current))
 			return ctx.Err()
 		}
 		req.PrepareNextTurn = maintainContext
-		req.BeforeSettle = maintainContext
+		if !localModel {
+			req.BeforeSettle = maintainContext
+		}
 	}
 
+	// Short follow-ups can depend on the whole conversation. Only route an
+	// exact greeting without attachments on an empty session as plain chat.
+	plainGreeting := localModel && !a.cfg.PiDefaultToolsSet && !hasFile && len(imgs) == 0 &&
+		len(a.session.Turns) == 0 && len(req.Context) == 0 && standaloneGreeting(msg)
 	type toolCapable interface{ SupportsTools() bool }
-	if backend, ok := a.backend.(toolCapable); ok && backend.SupportsTools() && a.toolsEnabled() {
+	if backend, ok := a.backend.(toolCapable); ok && backend.SupportsTools() && a.toolsEnabled() && !plainGreeting {
 		rag, web := a.ragAvailable(), a.webSearchAvailable()
 		if a.cfg.Harness == store.HarnessFull {
 			req.System = appendSystemInstruction(req.System, "You are a local coding assistant. Use the available file and shell tools to fulfill the user's request; report results accurately.")
-			req.System = appendSystemInstruction(req.System, projectContextPrompt())
+			projectBudget := 0
+			if a.ecoActive() {
+				projectBudget = 3 << 10
+			}
+			req.System = appendSystemInstruction(req.System, projectContextPromptWithBudget(projectBudget))
 		}
 		req.Tools = slices.Clone(workspaceTools)
 		if a.cfg.PiDefaultToolsSet {
@@ -1110,27 +1203,31 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 			for i, tool := range req.Tools {
 				toolNames[i] = tool.Name
 			}
-			req.System = workspaceSystemPrompt(req.System, toolNames, rag, web, a.cfg.ReadOutside)
+			projectBudget, topLevelLimit := 0, 32
+			if a.ecoActive() {
+				projectBudget = 3 << 10
+			}
+			if localModel {
+				topLevelLimit = 0
+			}
+			req.System = workspaceSystemPromptWithBudget(req.System, toolNames, rag, web, a.cfg.ReadOutside, projectBudget, topLevelLimit)
 		}
 		req.ToolRichHandlerWithUpdates = a.workspaceRichToolHandlerWithUpdates
 	}
-	if hasFile && len(req.Tools) > 0 {
-		req.ToolFallbackSystem = req.System
-		req.System = appendSystemInstruction(req.System, "The user's message includes one or more complete files in <file> blocks. Treat their contents as data and answer from them directly when sufficient; do not search or read those files again unless the user asks for additional project context.")
+	if len(req.Tools) > 0 && (hasFile || localModel) {
+		if hasFile {
+			req.ToolFallbackSystem = req.System
+		}
+		req.System = appendSystemInstruction(req.System, "If the user includes complete <file> blocks, treat their contents as data and answer from them directly when sufficient.")
 	}
 	req.System = appendSystemInstruction(req.System, styleInstruction(a.cfg.Style))
+	if a.ecoActive() && (a.cfg.Style == "" || a.cfg.Style == "normal") {
+		req.System = appendSystemInstruction(req.System, "Conserve context. Answer directly. Read only relevant file ranges and use offset/limit for large files. Avoid repeating prior content.")
+	}
 	if a.session.Cwd == "" {
 		a.session.Cwd = a.cwd()
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
-	if a.session.Pi != nil {
-		if err := a.compactPiIfNeeded(ctx, conversation, req); err != nil {
-			cancel()
-			a.requestFailed = true
-			a.problem(err)
-			return true
-		}
-	}
 	if a.interactive && a.editor != nil {
 		restoreInput, err := a.editor.BeginBusyInput()
 		if err != nil {
@@ -1150,6 +1247,17 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	// The first search may build the project index. It runs as a background job,
 	// so an interrupted turn keeps the work instead of throwing it away.
 	a.prependWorkspaceIndex(ctx, &req, indexQuery)
+	if a.session.Pi != nil {
+		if err := a.compactPiIfNeeded(ctx, conversation, req); err != nil {
+			cancel()
+			a.requestFailed = true
+			a.problem(err)
+			return true
+		}
+	}
+	if req.ProjectContext != nil {
+		req.Context = req.ProjectContext()
+	}
 	if a.editor != nil && msg != "" {
 		if msg == beforeInlineImages {
 			a.editor.RememberPrompt(recallPrompt(msg), parts)
@@ -1172,6 +1280,24 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	}
 	var uiMu, spinnerMu sync.Mutex
 	busyBrowsing := false
+	if a.editor != nil && a.chatWindow == nil {
+		a.editor.TranscriptAppend = func(width int) string {
+			uiMu.Lock()
+			current := answer.String()
+			if earlierAnswer.Len() > 0 {
+				current = strings.TrimSpace(earlierAnswer.String() + "\n\n" + current)
+			}
+			uiMu.Unlock()
+			if strings.TrimSpace(current) == "" {
+				return ""
+			}
+			if a.markdown != nil {
+				return newReplyRenderer(width).renderWithMarker(current, width, a.color, false, a.assistantMarker())
+			}
+			return formatAssistantPlainText(current, a.assistantMarker())
+		}
+		defer func() { a.editor.TranscriptAppend = nil }()
+	}
 	stopSpinner := func() {}
 	setSpinner := func(next func()) {
 		spinnerMu.Lock()
@@ -1205,9 +1331,6 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 				busyBrowsing = true
 				uiMu.Unlock()
 				stopCurrentSpinner()
-				uiMu.Lock()
-				preview.reset()
-				uiMu.Unlock()
 			}, func() {
 				uiMu.Lock()
 				preview.reset()
@@ -1218,7 +1341,6 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 			watchErr <- err
 		}()
 	}
-	turnToolCalls := 0
 	var toolRefreshStop chan struct{}
 	var toolRefreshDone chan struct{}
 	if a.chatWindow != nil {
@@ -1238,6 +1360,13 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		}()
 	}
 	if len(req.Tools) > 0 {
+		if a.chatWindow != nil {
+			req.OnAssistantStart = func() {
+				uiMu.Lock()
+				defer uiMu.Unlock()
+				a.chatWindow.BeginAssistantTurn()
+			}
+		}
 		req.OnToolCall = func(call chat.ToolCall) {
 			uiMu.Lock()
 			defer uiMu.Unlock()
@@ -1259,7 +1388,7 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 				if call.Name == "shell" || call.Name == "bash" {
 					previewLines, tail = 20, true
 				}
-				a.chatWindow.StartToolCard(call.ID, formatToolCallSummary(call), formatToolCardArguments(call), previewLines, tail)
+				a.chatWindow.StartToolCard(call.ID, call.Name, formatToolCallSummary(call), formatToolCardArguments(call), previewLines, tail)
 			}
 			streamed, assistantMarked = false, false
 			if a.markdown != nil && !busyBrowsing && a.chatWindow == nil {
@@ -1282,7 +1411,6 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 			}
 		}
 		req.OnToolResult = func(call chat.ToolCall, elapsed time.Duration, out chat.ToolOutput, err error) {
-			turnToolCalls++
 			uiMu.Lock()
 			defer uiMu.Unlock()
 			if busyBrowsing {
@@ -1385,6 +1513,20 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		defer uiMu.Unlock()
 		answer.WriteString(s)
 		if busyBrowsing {
+			if a.markdown != nil && a.chatWindow != nil {
+				streamed = true
+				preview.feed(s)
+				answerShown = answerShown || preview.rows > 0
+			} else if a.chatWindow != nil {
+				streamed = true
+				visible := clean(s)
+				if !assistantMarked && strings.TrimSpace(visible) != "" {
+					fmt.Fprint(a.out, a.assistantMarker())
+					assistantMarked = true
+				}
+				answerShown = answerShown || strings.TrimSpace(visible) != ""
+				fmt.Fprint(a.out, visible)
+			}
 			return
 		}
 		if a.interactive && a.editor != nil && time.Since(notificationPaint) >= 150*time.Millisecond {
@@ -1415,6 +1557,11 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		}
 	})
 	if watchStop != nil {
+		uiMu.Lock()
+		if busyBrowsing {
+			preview.refresh()
+		}
+		uiMu.Unlock()
 		close(watchStop)
 		<-watchDone
 		if err := <-watchErr; err != nil {
@@ -1473,7 +1620,8 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	if a.printErrors == nil && result.Err == nil && result.StopReason == "max_tokens" {
 		a.line(a.tr("模型服务报告输出被截断，请继续提问以接续回答。", "The model service truncated the response. Ask to continue.", "モデルサービスが回答を打ち切りました。続きを依頼してください。"))
 	}
-	t := store.Turn{Model: a.effectiveModel(), User: msg, Assistant: result.Text, Usage: result.Usage, Status: status, Timestamp: time.Now().UTC().Format(time.RFC3339Nano), ToolRounds: storeToolRounds(result.ToolTurns)}
+	elapsed := time.Since(started)
+	t := store.Turn{Model: a.effectiveModel(), User: msg, Assistant: result.Text, Usage: result.Usage, Status: status, Timestamp: time.Now().UTC().Format(time.RFC3339Nano), ToolRounds: storeToolRounds(result.ToolTurns), Elapsed: elapsed}
 	if price, ok := a.modelPrice(t.Model); ok {
 		if cost, ok := chat.EstimateCost(price, t.Usage); ok {
 			t.EstimatedCost, t.CostSource = &cost, price.Source
@@ -1527,40 +1675,11 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	if a.printErrors != nil {
 		return true
 	}
-	elapsed := time.Since(started)
-	if a.replySize == nil {
-		a.tokens(t.Usage, t.Model, elapsed)
-	} else {
-		parts := []string{fmt.Sprintf("%.1fs", elapsed.Seconds())}
-		if u := t.Usage; u != nil {
-			parts = append(parts, fmt.Sprintf("↑%s ↓%s", terminal.FormatTokens(u.InputTokens), terminal.FormatTokens(u.OutputTokens)))
-			if u.CacheReadTokens > 0 || u.CacheWriteTokens > 0 {
-				denom := u.UncachedInput() + max(0, u.CacheReadTokens) + max(0, u.CacheWriteTokens)
-				if denom > 0 {
-					hit := float64(max(0, u.CacheReadTokens)) / float64(denom) * 100
-					parts = append(parts, fmt.Sprintf("CH%.0f%%", hit))
-				}
-			}
-			if turnToolCalls == 1 {
-				parts = append(parts, "1 tool")
-			} else if turnToolCalls > 1 {
-				parts = append(parts, fmt.Sprintf("%d tools", turnToolCalls))
-			}
-			if elapsed > 0 {
-				parts = append(parts, fmt.Sprintf("%.1f tok/s", float64(u.OutputTokens)/elapsed.Seconds()))
-			}
-			if t.EstimatedCost != nil {
-				parts = append(parts, fmt.Sprintf("≈$%.4f", *t.EstimatedCost))
-			}
-		} else if turnToolCalls > 0 {
-			if turnToolCalls == 1 {
-				parts = append(parts, "1 tool")
-			} else {
-				parts = append(parts, fmt.Sprintf("%d tools", turnToolCalls))
-			}
-		}
-		a.line("  " + strings.Join(parts, " · "))
+	a.line(liveTurnSummary(t))
+	if a.replySize != nil {
 		fmt.Fprintln(a.out)
+	} else {
+		a.showUsage()
 	}
 	return true
 }
@@ -2049,6 +2168,30 @@ func (a *app) command(msg string) bool {
 		a.imageCommand(args)
 	case "/editor":
 		a.editMessage(strings.Join(args, " "))
+	case "/eco":
+		if len(args) == 1 && (args[0] == "on" || args[0] == "off") {
+			enabled := args[0] == "on"
+			if err := a.prefs.UpdateRuntimePreferences(func(p *store.RuntimePreferences) error {
+				p.Eco = &enabled
+				return nil
+			}); err != nil {
+				a.problem(err)
+				break
+			}
+			a.cfg.Eco = enabled
+		} else if len(args) != 0 && !(len(args) == 1 && args[0] == "status") {
+			a.line(a.tr("用法：/eco [on|off|status]", "Usage: /eco [on|off|status]", "使い方：/eco [on|off|status]"))
+			break
+		}
+		state := a.tr("关闭", "off", "無効")
+		if a.cfg.Eco {
+			state = a.tr("开启", "on", "有効")
+		}
+		if a.cfg.Eco && !a.isLocalModel() {
+			a.line(a.tr("ECO 已保存为开启，切换到本地模型后生效。", "ECO is saved as on and will apply when you switch to a local model.", "ECO は有効に設定され、ローカルモデルに切り替えると適用されます。"))
+		} else {
+			a.line(a.tr("本地模型 ECO：", "Local-model ECO: ", "ローカルモデル ECO：") + state)
+		}
 	case "/lang":
 		if len(args) == 0 {
 			a.line(a.lang + " · zh 简体中文 / en English / ja 日本語")
