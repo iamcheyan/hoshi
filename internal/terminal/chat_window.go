@@ -46,13 +46,14 @@ type ChatWindow struct {
 type chatEntry struct {
 	text  string
 	group *toolGroup
+	diff  *ToolCard
 }
 
 type toolGroup struct {
-	cards     []*ToolCard
-	collapsed bool
-	expanded  bool
-	phase     int
+	cards    []*ToolCard
+	autoDiff *ToolCard
+	expanded bool
+	phase    int
 }
 
 // ToolCard is a live tool execution shown in the transcript. Full output stays
@@ -64,6 +65,8 @@ type ToolCard struct {
 	StartedAt                          time.Time
 	Duration                           time.Duration
 	Done, Failed, Stopped              bool
+	diffAdded, diffRemoved             int
+	diffOpen                           bool
 }
 
 func (v *ChatWindow) SelectScreenRange(active bool, row1, col1, row2, col2 int) {
@@ -164,10 +167,39 @@ func (v *ChatWindow) Write(p []byte) (int, error) {
 	return len(p), v.paintLocked()
 }
 
+// toolAnchorLocked tracks the top visible entry across changes to tool heights.
+// A folded-away row falls back to its header, not an unrelated later entry.
+func (v *ChatWindow) toolAnchorLocked() func() {
+	if v.offset == 0 {
+		return func() {}
+	}
+	width, top, bottom := v.region()
+	if width < 2 || bottom < top {
+		return func() {}
+	}
+	height := bottom - top + 1
+	var starts []int
+	rows, _ := v.documentWithHeadersLocked(width, &starts)
+	start := max(0, len(rows)+len(v.live)-height-v.offset)
+	index := sort.Search(len(starts), func(i int) bool { return starts[i] > start }) - 1
+	return func() {
+		var current []int
+		updated, _ := v.documentWithHeadersLocked(width, &current)
+		if index >= 0 {
+			start += current[index] - starts[index]
+			if index+1 < len(current) && start >= current[index+1] {
+				start = current[index]
+			}
+		}
+		v.offset = max(0, len(updated)+len(v.live)-height-start)
+	}
+}
+
 // StartToolCard appends one live execution card in call order.
 func (v *ChatWindow) StartToolCard(id, name, title, args string, previewLines int, previewTail bool) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	restore := v.toolAnchorLocked()
 	if v.toolCards == nil {
 		v.toolCards = make(map[string]*ToolCard)
 	}
@@ -185,6 +217,7 @@ func (v *ChatWindow) StartToolCard(id, name, title, args string, previewLines in
 	card := &ToolCard{ID: id, Name: name, Title: title, Arguments: args, PreviewLines: previewLines, PreviewTail: previewTail, StartedAt: time.Now()}
 	v.activeToolGroup.cards = append(v.activeToolGroup.cards, card)
 	v.toolCards[id] = card
+	restore()
 	_ = v.paintLocked()
 }
 
@@ -214,8 +247,28 @@ func (v *ChatWindow) UpdateToolCard(id, output string, duration time.Duration, f
 	if card == nil {
 		return
 	}
+	restore := v.toolAnchorLocked()
 	card.Output = ansi.Strip(output)
 	card.Duration, card.Failed, card.Done = duration, failed, done
+	if done && !failed && !card.Stopped && (card.Name == "edit" || card.Name == "write") && !card.hasDiff() {
+		for line := range strings.SplitSeq(card.Output, "\n") {
+			if strings.HasPrefix(line, "+") {
+				card.diffAdded++
+			} else if strings.HasPrefix(line, "-") {
+				card.diffRemoved++
+			}
+		}
+		if card.hasDiff() {
+			group := v.activeToolGroup
+			if group.autoDiff != nil {
+				group.autoDiff.diffOpen = false
+			}
+			group.autoDiff = card
+			card.diffOpen = true
+			v.entries = append(v.entries, chatEntry{diff: card})
+		}
+	}
+	restore()
 	_ = v.paintLocked()
 }
 
@@ -238,6 +291,7 @@ func (v *ChatWindow) ToggleToolsExpanded() bool {
 }
 
 func (v *ChatWindow) setToolGroupsExpandedLocked(expanded bool) {
+	defer v.toolAnchorLocked()()
 	for _, entry := range v.entries {
 		if entry.group == nil {
 			continue
@@ -246,7 +300,7 @@ func (v *ChatWindow) setToolGroupsExpandedLocked(expanded bool) {
 	}
 }
 
-// ToggleToolGroupAtScreenRow toggles only a clickable group header under the
+// ToggleToolGroupAtScreenRow toggles a group or diff header under the
 // pointer. screenRow is zero-based, like terminal mouse coordinates.
 func (v *ChatWindow) ToggleToolGroupAtScreenRow(screenRow int) bool {
 	v.mu.Lock()
@@ -260,21 +314,50 @@ func (v *ChatWindow) ToggleToolGroupAtScreenRow(screenRow int) bool {
 	if viewportRow < 0 || viewportRow >= height {
 		return false
 	}
-	document, headers := v.documentRowsWithToolGroupsLocked(width)
-	rows := append(append([]string(nil), document...), v.live...)
-	start := max(0, len(rows)-height-v.offset)
-	documentRow := start + viewportRow
-	group := headers[documentRow]
-	if group == nil {
+	if v.reading || v.selecting || v.lastWidth != width || v.lastTop != top || len(v.previous) != height {
 		return false
 	}
-	group.expanded = !group.expanded
-	// Keep the clicked header under the pointer even when expanding a large
-	// group would otherwise push it above the viewport.
-	updated, _ := v.documentRowsWithToolGroupsLocked(width)
-	updated = append(updated, v.live...)
-	newStart := max(0, documentRow-viewportRow)
-	v.offset = max(0, len(updated)-height-newStart)
+	return v.toggleToolLocked(viewportRow, width, height, true)
+}
+
+// ToggleToolAtDocumentRow toggles a group or diff header at a zero-based
+// absolute row of Transcript(width), including while the browser owns painting.
+func (v *ChatWindow) ToggleToolAtDocumentRow(row, width int) bool {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if row < 0 || width < 2 {
+		return false
+	}
+	_, top, bottom := v.region()
+	return v.toggleToolLocked(row, width, max(1, bottom-top+1), false)
+}
+
+func (v *ChatWindow) toggleToolLocked(row, width, height int, relative bool) bool {
+	document, headers := v.documentWithHeadersLocked(width, nil)
+	start := max(0, len(document)+len(v.live)-height-v.offset)
+	if relative {
+		row += start
+	}
+	entry := headers[row]
+	switch {
+	case entry.group != nil:
+		entry.group.expanded = !entry.group.expanded
+	case entry.diff != nil:
+		entry.diff.diffOpen = !entry.diff.diffOpen
+		if group := v.activeToolGroup; group != nil && group.autoDiff == entry.diff {
+			group.autoDiff = nil
+		}
+	default:
+		return false
+	}
+	// Anchor the painted frame, not wheel packets that haven't painted yet.
+	v.pendingScrollLines = 0
+	v.flushQueuedScrollLocked()
+	updated := v.documentRowsLocked(width)
+	if row < start {
+		start = max(row, start+len(updated)-len(document))
+	}
+	v.offset = max(0, len(updated)+len(v.live)-height-start)
 	_ = v.paintLocked()
 	return true
 }
@@ -428,28 +511,40 @@ func (v *ChatWindow) DocumentRowAtViewportPosition(position int, width int) int 
 	rows := v.documentRowsLocked(width)
 	_, top, bottom := v.region()
 	height := max(1, bottom-top+1)
-	start := max(0, len(rows)-height-v.offset)
-	return min(max(0, start+position), max(0, len(rows)-1))
+	total := len(rows) + len(v.live)
+	start := max(0, total-height-v.offset)
+	return min(max(0, start+position), max(0, total-1))
 }
 
 func (v *ChatWindow) documentRowsLocked(width int) []string {
-	rows, _ := v.documentRowsWithToolGroupsLocked(width)
+	rows, _ := v.documentWithHeadersLocked(width, nil)
 	return rows
 }
 
-func (v *ChatWindow) documentRowsWithToolGroupsLocked(width int) ([]string, map[int]*toolGroup) {
+func (v *ChatWindow) documentWithHeadersLocked(width int, starts *[]int) ([]string, map[int]chatEntry) {
 	var rows []string
-	groupHeaders := make(map[int]*toolGroup)
+	headers := make(map[int]chatEntry)
 	if v.Title != nil {
 		rows = append(rows, v.Title(width), "")
 	}
 	for _, entry := range v.entries {
+		if starts != nil {
+			*starts = append(*starts, len(rows))
+		}
+		if entry.diff != nil {
+			headers[len(rows)] = entry
+			rows = append(rows, renderEditPreview(entry.diff, width, v.AnimateTools)...)
+			continue
+		}
 		if entry.group != nil {
-			groupHeaders[len(rows)] = entry.group
+			headers[len(rows)] = entry
 			rows = append(rows, v.renderToolGroupLocked(entry.group, width)...)
 			continue
 		}
 		rows = append(rows, strings.Split(ansi.Hardwrap(entry.text, width-1, true), "\n")...)
+	}
+	if starts != nil {
+		*starts = append(*starts, len(rows))
 	}
 	if v.partial != "" {
 		rows = append(rows, strings.Split(ansi.Hardwrap(v.partial, width-1, true), "\n")...)
@@ -457,7 +552,7 @@ func (v *ChatWindow) documentRowsWithToolGroupsLocked(width int) ([]string, map[
 	for _, line := range v.approvalNotice {
 		rows = append(rows, strings.Split(ansi.Hardwrap(line, width-1, true), "\n")...)
 	}
-	return rows, groupHeaders
+	return rows, headers
 }
 
 func (v *ChatWindow) renderToolGroupLocked(group *toolGroup, width int) []string {
@@ -517,28 +612,19 @@ func (v *ChatWindow) renderToolGroupLocked(group *toolGroup, width int) []string
 	}
 	rows := []string{header}
 	for _, card := range group.cards {
-		if group.expanded {
+		if group.expanded && !card.hasDiff() {
 			rows = append(rows, renderToolCard(card, true, width)...)
-		} else if card.Name == "edit" && card.Done && !card.Failed && !card.Stopped {
-			rows = append(rows, renderEditPreview(card, width, v.AnimateTools)...)
 		}
 	}
 	return rows
 }
 
+func (card *ToolCard) hasDiff() bool {
+	return card.diffAdded+card.diffRemoved > 0
+}
+
 func renderEditPreview(card *ToolCard, width int, color bool) []string {
-	lines := strings.Split(strings.TrimSuffix(card.Output, "\n"), "\n")
-	added, removed := 0, 0
-	for _, line := range lines {
-		if strings.HasPrefix(line, "+") {
-			added++
-		} else if strings.HasPrefix(line, "-") {
-			removed++
-		}
-	}
-	if added+removed == 0 {
-		return nil
-	}
+	added, removed := card.diffAdded, card.diffRemoved
 	pal := theme.Current()
 	style := func(shade, text string) string {
 		if !color || shade == "" {
@@ -552,10 +638,16 @@ func renderEditPreview(card *ToolCard, width int, color bool) []string {
 	if strings.HasSuffix(card.Output, "… diff truncated") {
 		count = fmt.Sprintf(" (+%d/-%d…)", added, removed)
 	}
-	header := ansi.Truncate("╭─ "+title, max(0, limit-visibleWidth(count)), "…") + count
+	marker := "▸ "
+	if card.diffOpen {
+		marker = "▾ "
+	}
+	header := marker + ansi.Truncate(title, max(0, limit-visibleWidth(count)-2), "…") + count
 	rows := []string{style(pal.Tool, ansi.Truncate(header, limit, "…"))}
-	const maxPreviewRows = 16
-	for _, line := range lines {
+	if !card.diffOpen {
+		return rows
+	}
+	for line := range strings.SplitSeq(strings.TrimSuffix(card.Output, "\n"), "\n") {
 		shade := pal.DiffContext
 		switch {
 		case strings.HasPrefix(line, "+"):
@@ -566,9 +658,6 @@ func renderEditPreview(card *ToolCard, width int, color bool) []string {
 		line = strings.ReplaceAll(line, "\t", "    ")
 		line = safeTopLine(line, 1<<20)
 		for _, part := range strings.Split(ansi.Hardwrap(line, max(1, limit-2), true), "\n") {
-			if len(rows) > maxPreviewRows {
-				return append(rows, style(pal.Muted, ansi.Truncate("╰─ … Ctrl+O", limit, "…")))
-			}
 			rows = append(rows, ansi.Truncate(style(pal.Tool, "│ ")+style(shade, part), limit, "…"))
 		}
 	}

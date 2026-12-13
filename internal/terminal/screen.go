@@ -31,6 +31,7 @@ type screen struct {
 	anchor                                       *bottomAnchor
 	color                                        bool
 	placeholder                                  string
+	busySuffix                                   string
 	readingPlaceholder                           string
 	reading                                      bool
 	promptOnSubmit                               bool
@@ -168,6 +169,16 @@ func (s *screen) redraw(lead string, cells []cell, cursor int, label func(cell) 
 		composerTop = s.anchor.height - s.anchor.lines - s.anchor.composer + 1
 	}
 	if fullscreen && composerTop > 0 {
+		if s.busySuffix != "" && len(rows) > 0 {
+			i := len(rows) - 1
+			if budget := width - 1 - visibleWidth(rows[i]); budget > 0 {
+				suffix := truncatePlain(s.busySuffix, budget)
+				if s.color {
+					suffix = "\x1b[" + pal.Muted + "m" + suffix + "\x1b[39m"
+				}
+				rows[i] += suffix
+			}
+		}
 		for i := 0; i < s.composer; i++ {
 			line := ""
 			if i < len(rows) {
@@ -192,12 +203,12 @@ func (s *screen) redraw(lead string, cells []cell, cursor int, label func(cell) 
 			fmt.Fprintf(&b, "\x1b[%d;1H\x1b[2K", composerTop+i)
 			if i < len(rows) {
 				rendered := rows[i]
-				if i == 0 && start == 0 && s.color && lead == prompt && strings.HasPrefix(rendered, prompt) {
-					promptText := prompt
+				if i == 0 && start == 0 && s.color && (lead == prompt || s.busySuffix != "") && strings.HasPrefix(rendered, lead) {
+					promptText := lead
 					if s.reading {
 						promptText = "‹ "
 					}
-					rendered = "\x1b[" + pal.Prompt + "m" + promptText + "\x1b[0m" + rendered[len(prompt):]
+					rendered = "\x1b[" + pal.Prompt + "m" + promptText + "\x1b[0m" + rendered[len(lead):]
 				}
 				b.WriteString(rendered)
 				if i == 0 && start == 0 && len(cells) == 0 && lead == prompt && s.placeholder != "" && width > 4 {

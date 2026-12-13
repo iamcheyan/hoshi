@@ -101,6 +101,42 @@ func TestPTYDecodesStandaloneEscapeAfterMouseWheel(t *testing.T) {
 	}
 }
 
+func TestReaderClickAfterScrollUsesDocumentRow(t *testing.T) {
+	master, slave := openScrollPTY(t)
+	var out bytes.Buffer
+	editor := New(slave, &out)
+	policy := DefaultBrowserPolicy()
+	editor.BrowserPolicy = &policy
+	var transcript strings.Builder
+	for i := range 80 {
+		fmt.Fprintf(&transcript, "row %02d\n", i)
+	}
+	editor.Transcript = func(int) string { return transcript.String() }
+	clicked := -1
+	editor.OnDocumentClick = func(row, width int) bool {
+		clicked = row
+		return true
+	}
+	result := make(chan error, 1)
+	go func() { result <- editor.BrowseTranscript(editor.Transcript) }()
+	waitForRawPTY(t, slave)
+	if _, err := unix.Write(master, []byte("\x1b[<64;1;8M\x1b[<0;1;8M\x1b[<0;1;8mq")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-result:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("reader did not exit")
+	}
+	// 80 document rows, 23 visible, a three-row scroll and row 8 on screen.
+	if clicked != 61 {
+		t.Fatalf("clicked document row = %d, want 61", clicked)
+	}
+}
+
 func TestStandaloneReaderEnablesMouseWheelAndRestoresIt(t *testing.T) {
 	master, slave := openScrollPTY(t)
 	var out bytes.Buffer
@@ -133,6 +169,34 @@ func TestStandaloneReaderEnablesMouseWheelAndRestoresIt(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "\x1b[?1000h\x1b[?1002h\x1b[?1006h") || !strings.Contains(out.String(), "\x1b[?1006l\x1b[?1002l\x1b[?1000l") {
 		t.Fatalf("standalone reader did not scope mouse reporting to its screen: %q", out.String())
+	}
+}
+
+func TestBusyPromptTicksWithoutTyping(t *testing.T) {
+	master, slave := openScrollPTY(t)
+	e := New(slave, slave)
+	e.ComposerRows = 1
+	e.BusyStarted = time.Now().Add(-21 * time.Second)
+	e.BusyLabel = "正在生成回答…"
+	e.Transcript = func(int) string { return "" }
+	e.BusyQueue = func([]Part, bool) {}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	var draft []Part
+	go func() {
+		done <- e.WatchBusyBrowser(ctx, nil, nil, nil, nil, cancel, &draft, func() func() { return func() {} })
+	}()
+	waitForPTYSequence(t, master, "正在生成回答… · 21.")
+	waitForPTYSequence(t, master, "正在生成回答… · 21.")
+	unix.Write(master, []byte("test"))
+	waitForPTYSequence(t, master, "test · 21.")
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if len(draft) != 1 || draft[0].Text != "test" {
+		t.Fatal(draft)
 	}
 }
 

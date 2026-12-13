@@ -123,6 +123,87 @@ func TestCollapsedToolGroupShowsEditDiffOnly(t *testing.T) {
 	}
 }
 
+func TestIndependentDiffEntries(t *testing.T) {
+	v := NewChatWindow(&bytes.Buffer{}, func() (int, int, int) { return 80, 1, 40 })
+	finish := func(id, name string) {
+		v.StartToolCard(id, name, name+" "+id, "", 10, false)
+		v.UpdateToolCard(id, "+1 "+id, 0, false, true)
+	}
+	finish("a", "edit")
+	v.Write([]byte("between\n"))
+	finish("b", "write")
+	if got := v.Transcript(80); !strings.Contains(got, "▸ edit a (+1/-0)\nbetween\n▾ write b (+1/-0)") || strings.Contains(got, "+1 a") || !strings.Contains(got, "+1 b") {
+		t.Fatalf("unexpected automatic folds: %s", got)
+	}
+	if !v.ToggleToolGroupAtScreenRow(1) || v.ToggleToolGroupAtScreenRow(2) {
+		t.Fatal("only the diff header should toggle")
+	}
+	finish("c", "edit")
+	v.EndToolTurn()
+	finish("d", "write")
+	v.ToggleToolsExpanded()
+	if !v.ToggleToolGroupAtScreenRow(0) {
+		t.Fatal("missing group header")
+	}
+	for range 2 {
+		got := ansi.Strip(v.Transcript(80))
+		if strings.Contains(got, "+1 b") || strings.Count(got, "+1 a") != 1 || strings.Count(got, "+1 c") != 1 || strings.Count(got, "+1 d") != 1 {
+			t.Fatalf("folds changed or duplicated: %s", got)
+		}
+		v.ToggleToolsExpanded()
+	}
+}
+
+func TestToggleToolAtDocumentRow(t *testing.T) {
+	v := NewChatWindow(&bytes.Buffer{}, func() (int, int, int) { return 80, 1, 3 })
+	v.Write([]byte(strings.Repeat("x", 30) + "\n"))
+	v.StartToolCard("a", "edit", "edit file", "", 10, false)
+	v.UpdateToolCard("a", "+1 line", 0, false, true)
+	v.SetReading(true)
+	if v.ToggleToolAtDocumentRow(4, 20) || !v.ToggleToolAtDocumentRow(3, 20) || !v.ToggleToolAtDocumentRow(2, 20) || strings.Contains(v.Transcript(20), "+1 line") {
+		t.Fatalf("wrong absolute header: %s", v.Transcript(20))
+	}
+}
+
+func TestToolUpdateKeepsTextAfterFoldAnchored(t *testing.T) {
+	v := NewChatWindow(&bytes.Buffer{}, func() (int, int, int) { return 40, 1, 3 })
+	v.StartToolCard("a", "edit", "edit file", "", 10, false)
+	v.UpdateToolCard("a", "+1 line", 0, false, true)
+	v.Write([]byte("anchor\na\nb\nc\n"))
+	v.SetTranscriptTop(4, 40)
+	v.StartToolCard("b", "write", "write file", "", 10, false)
+	v.UpdateToolCard("b", "+1 next", 0, false, true)
+	if v.ScreenRows()[0] != "anchor" {
+		t.Fatalf("lost text after fold: %v", v.ScreenRows())
+	}
+}
+
+func TestScrolledDiffClickKeepsPaintedHeader(t *testing.T) {
+	v := NewChatWindow(&bytes.Buffer{}, func() (int, int, int) { return 40, 4, 8 })
+	v.Write([]byte("before\nmore\n"))
+	v.StartToolCard("a", "edit", "edit file", "", 10, false)
+	v.UpdateToolCard("a", strings.Repeat("+1 line\n", 20)+"+21 end", 0, false, true)
+	v.Write([]byte("after\nmore\ntail\n"))
+	v.SetLive([]string{"live", "reply"})
+	v.SetTranscriptTop(2, 40)
+	if row := v.DocumentRowAtViewportPosition(1, 40); row != 3 {
+		t.Fatalf("visible header maps to row %d, want 3", row)
+	}
+	v.QueueScrollLines(1)
+	if !v.ToggleToolGroupAtScreenRow(4) || strings.Contains(v.Transcript(40), "+1 line") {
+		t.Fatal("missed visible diff header")
+	}
+	v.FlushPendingScroll()
+	if v.ScrolledTop() != 2 || !v.ToggleToolGroupAtScreenRow(4) || v.ScrolledTop() != 2 || !strings.Contains(v.Transcript(40), "+21 end") {
+		t.Fatalf("lost anchor or diff tail: %v", v.ScreenRows())
+	}
+	v.StartToolCard("b", "write", "write file", "", 10, false)
+	v.UpdateToolCard("b", "+1 next", 0, false, true)
+	if v.ScrolledTop() != 2 {
+		t.Fatalf("new diff moved viewport: %v", v.ScreenRows())
+	}
+}
+
 func TestToolCardsCollapseAndExpandTogether(t *testing.T) {
 	var out bytes.Buffer
 	v := NewChatWindow(&out, func() (int, int, int) { return 80, 1, 30 })

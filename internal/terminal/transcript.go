@@ -465,6 +465,11 @@ redraw:
 					e.mouseSelecting = false
 					if row != e.mouseStartRow || col != e.mouseStartCol {
 						e.copySelection(selectedText(v.rows, e.mouseStartRow, e.mouseStartCol, v.mouseRow, col))
+					} else if e.OnDocumentClick != nil && e.OnDocumentClick(row, width) {
+						v.rows = e.transcriptRows(width)
+						v.row = min(row, len(v.rows)-1)
+						v.followLatest = false
+						v.move(keyIgnore, "", 1)
 					}
 				}
 			}

@@ -3,6 +3,7 @@ package terminal
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"time"
 
@@ -48,7 +49,17 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 		if e.ComposerRows == 0 {
 			return nil
 		}
-		return s.redraw(prompt, d.cells, d.pos, e.draftLabel)
+		lead := prompt
+		if !e.BusyStarted.IsZero() && e.BusyLabel != "" {
+			elapsed := time.Since(e.BusyStarted)
+			frames := []rune("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏")
+			lead = string(frames[int(elapsed/(120*time.Millisecond))%len(frames)]) + " "
+			s.busySuffix = fmt.Sprintf(" · %.1fs", elapsed.Seconds())
+			if len(d.cells) == 0 {
+				s.busySuffix = e.BusyLabel + s.busySuffix
+			}
+		}
+		return s.redraw(lead, d.cells, d.pos, e.draftLabel)
 	}
 	if err := repaint(); err != nil {
 		return err
@@ -103,6 +114,11 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 				return waitErr
 			}
 			if !ready {
+				if s.busySuffix != "" {
+					if err := repaint(); err != nil {
+						return err
+					}
+				}
 				continue
 			}
 		}

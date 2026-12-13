@@ -83,7 +83,9 @@ type Editor struct {
 	// without clearing the current draft.
 	OnHotkey func(key byte) (status string, handled bool)
 	// BusyHotkey handles display-only shortcuts while the model is running.
-	BusyHotkey func(byte) bool
+	BusyHotkey  func(byte) bool
+	BusyStarted time.Time
+	BusyLabel   string
 	// OnIdle polls background work while the user is editing.
 	OnIdle func() string
 	// BusyQueue receives a submitted line while a model request is running.
@@ -126,6 +128,7 @@ type Editor struct {
 	OnCancelScroll               func()
 	OnMouseSelection             func(bool, int, int, int, int)
 	OnTranscriptClick            func(screenRow, screenCol int) bool
+	OnDocumentClick              func(row, width int) bool
 	MouseRows                    func() []string
 	ChatOutput                   io.Writer
 	PaintBody                    func()

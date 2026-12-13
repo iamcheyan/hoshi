@@ -559,6 +559,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		}
 		a.editor.OnMouseSelection = a.chatWindow.SelectScreenRange
 		a.editor.OnTranscriptClick = func(row, _ int) bool { return a.chatWindow.ToggleToolGroupAtScreenRow(row) }
+		a.editor.OnDocumentClick = a.chatWindow.ToggleToolAtDocumentRow
 		a.editor.MouseRows = a.chatWindow.ScreenRows
 		a.editor.ChatOutput = a.chatWindow
 		a.editor.PaintBody = func() { a.chatWindow.Paint(false) }
@@ -1308,15 +1309,20 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		spinnerMu.Unlock()
 	}
 	stopCurrentSpinner := func() { setSpinner(func() {}) }
-	if a.markdown != nil {
-		setSpinner(preview.showSpinner(a.tr("正在生成回答…", "Generating response…", "回答を生成中…")))
-	}
 	var busyDraft []terminal.Part
 	var watchStop chan struct{}
 	var watchDone chan struct{}
 	var watchErr chan error
 	var watchPause chan bool
-	if a.interactive && a.editor != nil && (a.editor.BrowserPolicy != nil || a.chatWindow != nil || a.editor.BusyQueue != nil) {
+	composerStatus := a.chatWindow != nil
+	if !composerStatus && a.markdown != nil {
+		setSpinner(preview.showSpinner(a.tr("正在生成回答…", "Generating response…", "回答を生成中…")))
+	}
+	if a.interactive && a.editor != nil && (a.editor.BrowserPolicy != nil || composerStatus || a.editor.BusyQueue != nil) {
+		if composerStatus {
+			a.editor.BusyStarted = started
+			a.editor.BusyLabel = a.tr("正在生成回答…", "Generating response…", "回答を生成中…")
+		}
 		watchStop, watchDone, watchErr, watchPause = make(chan struct{}), make(chan struct{}), make(chan error, 1), make(chan bool)
 		a.busyBrowserPause = func(paused bool) {
 			select {
@@ -1557,6 +1563,8 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		uiMu.Unlock()
 		close(watchStop)
 		<-watchDone
+		a.editor.BusyStarted = time.Time{}
+		a.editor.BusyLabel = ""
 		if err := <-watchErr; err != nil {
 			a.problem(err)
 		}
