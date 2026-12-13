@@ -164,7 +164,6 @@ jobs:
           done
           test "$(find . -maxdepth 1 -type f -name 'hoshi-*' ! -name 'hoshi-plugin-*' | wc -l)" -eq "${#expected[@]}"
           plugins=(
-            hoshi-plugin-vim-browser.zip
             hoshi-plugin-ollama-model-search.zip
             hoshi-plugin-xerj-linux-amd64.zip
             hoshi-plugin-xerj-linux-arm64.zip
