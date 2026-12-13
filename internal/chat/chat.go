@@ -86,6 +86,8 @@ type ToolRichHandlerWithUpdates func(context.Context, ToolCall, func(ToolOutput)
 type Prompt struct {
 	Text   string
 	Images []Image
+	// QueuedFollowUp preserves queue priority if delivery must be rolled back.
+	QueuedFollowUp bool
 }
 
 type ToolTurn struct {
@@ -125,6 +127,7 @@ type Request struct {
 	Steering                   func() []Prompt
 	FollowUp                   func() []Prompt
 	OnPrompts                  func(Result, []Prompt)
+	RestorePrompts             func([]Prompt)
 	Retry                      *RetryPolicy
 	// PreserveStream skips retry if text from an attempt has already been sent to an append-only output.
 	PreserveStream   bool

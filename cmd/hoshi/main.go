@@ -34,6 +34,9 @@ var version = "dev"
 func main() { os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)) }
 
 func run(args []string, in *os.File, out, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "auth" {
+		return runAuth(args[1:], out, stderr)
+	}
 	if len(args) > 0 && args[0] == "plugins" {
 		return runPlugins(args[1:], out, stderr)
 	}
@@ -66,7 +69,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	startup.register(flags)
 	systemSet := false
 	flags.StringVar(&opt.ConfigPath, "config", "", "Pi-format settings.json or legacy TOML config file")
-	flags.StringVar(&opt.Provider, "provider", "", "bedrock, openai, or npu")
+	flags.StringVar(&opt.Provider, "provider", "", "bedrock, openai, openai-codex, xai-oauth, or npu")
 	flags.StringVar(&opt.Endpoint, "endpoint", "", "full Chat Completions URL")
 	flags.StringVar(&opt.Region, "region", "", "AWS Region")
 	flags.StringVar(&opt.Profile, "profile", "", "AWS Profile")
@@ -98,7 +101,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	flags.BoolVar(&showVersion, "version", false, "print version and exit")
 	flags.BoolVar(&showVersion, "v", false, "print version and exit (shorthand)")
 	flags.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: hoshi [options] [--] [@files...] [messages...] | hoshi model [options] | hoshi update")
+		fmt.Fprintln(stderr, "Usage: hoshi [options] [--] [@files...] [messages...] | hoshi model [options] | hoshi auth codex|xai login|status|logout | hoshi update")
 		flags.PrintDefaults()
 	}
 	positionals, err := parseStartupFlags(flags, args)
@@ -178,7 +181,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		}
 	}
 	model := cfg.Model
-	if opt.Model == "" && !cfg.PiModelConfigured && cfg.Provider != chat.NPUProvider {
+	if opt.Model == "" && !cfg.PiModelConfigured && cfg.Provider != chat.NPUProvider && cfg.Provider != chat.CodexProvider && cfg.Provider != chat.XAIProvider {
 		if last := p.LastModel(); last != "" {
 			model = last
 		} else if last := h.LastModel(); last != "" {
@@ -207,6 +210,8 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		services := []string{
 			ui.tr("本机 Ollama · 选择或下载模型", "Local Ollama · Select or download a model", "ローカル Ollama · モデル選択・ダウンロード"),
 			ui.tr("AWS Bedrock · 使用已有配置", "AWS Bedrock · Use existing configuration", "AWS Bedrock · 既存の設定を使用"),
+			"OpenAI Codex · ChatGPT subscription",
+			"xAI · Grok subscription",
 		}
 		detected := chat.AvailableProviders()
 		for _, provider := range detected {
@@ -217,11 +222,55 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		if err != nil || idx < 0 {
 			return 0
 		}
-		if idx == 0 || idx >= 2 {
+		if idx == 2 {
+			logged, _, statusErr := chat.CodexTokenStatus(cfg.StateDir)
+			if statusErr != nil {
+				fmt.Fprintln(stderr, clean(statusErr.Error()))
+				return 1
+			}
+			if !logged {
+				ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+				loginErr := chat.CodexLogin(ctx, cfg.StateDir, nil, func(url, code string) { fmt.Fprintf(out, "Open %s and enter code: %s\n", url, clean(code)) })
+				stop()
+				if loginErr != nil {
+					fmt.Fprintln(stderr, clean(loginErr.Error()))
+					return 1
+				}
+			}
+			opt.Provider = chat.CodexProvider
+			cfg, err = store.Load(opt)
+			if err != nil {
+				fmt.Fprintln(stderr, clean(err.Error()))
+				return 1
+			}
+			model = cfg.Model
+		} else if idx == 3 {
+			logged, _, statusErr := chat.XAITokenStatus(cfg.StateDir)
+			if statusErr != nil {
+				fmt.Fprintln(stderr, clean(statusErr.Error()))
+				return 1
+			}
+			if !logged {
+				ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+				loginErr := chat.XAILogin(ctx, cfg.StateDir, nil, func(url, code string) { fmt.Fprintf(out, "Open %s and enter code: %s\n", url, clean(code)) })
+				stop()
+				if loginErr != nil {
+					fmt.Fprintln(stderr, clean(loginErr.Error()))
+					return 1
+				}
+			}
+			opt.Provider = chat.XAIProvider
+			cfg, err = store.Load(opt)
+			if err != nil {
+				fmt.Fprintln(stderr, clean(err.Error()))
+				return 1
+			}
+			model = cfg.Model
+		} else if idx == 0 || idx >= 4 {
 			opt.Provider = "openai"
 			opt.Endpoint = "http://localhost:11434/v1/chat/completions"
-			if idx >= 2 {
-				opt.Endpoint = detected[idx-2].Endpoint
+			if idx >= 4 {
+				opt.Endpoint = detected[idx-4].Endpoint
 			}
 			cfg, err = store.Load(opt)
 			if err != nil {
@@ -241,7 +290,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		cfg.Fullscreen = false
 	}
 	applyPluginAvailability(&cfg)
-	if opt.Provider == "" && opt.Endpoint == "" && cfg.Provider != chat.NPUProvider && cfg.Provider != "bedrock" {
+	if opt.Provider == "" && opt.Endpoint == "" && cfg.Provider == "openai" {
 		models, loadErr := chat.LoadPiModels()
 		if loadErr != nil {
 			fmt.Fprintln(stderr, clean(loadErr.Error()))
@@ -264,6 +313,10 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	}
 	var backend chat.Backend
 	switch cfg.Provider {
+	case chat.XAIProvider:
+		backend = chat.NewStoredXAI(cfg.StateDir, cfg.ResponseTimeout)
+	case chat.CodexProvider:
+		backend = chat.NewStoredCodex(cfg.StateDir, cfg.ResponseTimeout)
 	case chat.NPUProvider:
 		backend = chat.NewNPU(cfg.NPUModelDir, cfg.NPUPython, cfg.Stream)
 	case "bedrock":
@@ -333,6 +386,20 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		a.printErrors = stderr
 	}
 	initialID := a.session.ID
+	outputFile, outputIsFile := out.(*os.File)
+	a.editor.Suggest = a.commandSuggestions
+	if interactive && outputIsFile && term.IsTerminal(int(outputFile.Fd())) && !manageModels && !startup.selectsSession() && !startup.noSession && startup.name == "" && len(positionals) == 0 && os.Getenv("TERM") != "dumb" {
+		a.color = os.Getenv("NO_COLOR") == ""
+		a.editor.Color = a.color
+		proceed, welcomeErr := a.startupWelcome(model, opt.Model != "")
+		if welcomeErr != nil {
+			fmt.Fprintln(stderr, clean(welcomeErr.Error()))
+			return 1
+		}
+		if !proceed {
+			return 0
+		}
+	}
 	selected, err := startup.selectSession(a, model, opt.Model != "")
 	if err != nil {
 		fmt.Fprintln(stderr, clean(err.Error()))
@@ -343,7 +410,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	}
 	if !startup.noSession && a.session.Pi != nil {
 		state := a.session.Pi.ContextState()
-		if state.Model != nil && opt.Provider == "" && opt.Endpoint == "" {
+		if state.Model != nil && state.Model.Provider != chat.CodexProvider && state.Model.Provider != chat.XAIProvider && opt.Provider == "" && opt.Endpoint == "" {
 			models, loadErr := chat.LoadPiModels()
 			if loadErr != nil {
 				fmt.Fprintln(stderr, clean(loadErr.Error()))
@@ -374,7 +441,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 			_, hasPiProvider = chat.PiProviderEndpoint(state.Model.Provider)
 		}
 		if state.Model != nil && opt.Provider == "" && opt.Endpoint == "" && state.Model.Provider != piProviderForSettings(a.cfg) &&
-			(state.Model.Provider == "bedrock" || state.Model.Provider == chat.NPUProvider || hasPiProvider) {
+			(state.Model.Provider == "bedrock" || state.Model.Provider == chat.NPUProvider || state.Model.Provider == chat.CodexProvider || state.Model.Provider == chat.XAIProvider || hasPiProvider) {
 			providerOptions := opt
 			providerOptions.Provider = state.Model.Provider
 			restored, restoreErr := store.Load(providerOptions)
@@ -384,6 +451,10 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 			}
 			a.cfg = restored
 			switch restored.Provider {
+			case chat.XAIProvider:
+				a.backend = chat.NewStoredXAI(restored.StateDir, restored.ResponseTimeout)
+			case chat.CodexProvider:
+				a.backend = chat.NewStoredCodex(restored.StateDir, restored.ResponseTimeout)
 			case chat.NPUProvider:
 				a.backend = chat.NewNPU(restored.NPUModelDir, restored.NPUPython, restored.Stream)
 			case "bedrock":
@@ -496,6 +567,12 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		}
 		return a.browseTranscript(width)
 	}
+	a.editor.FocusedTranscript = func(width int) string {
+		if a.chatWindow != nil {
+			return a.chatWindow.FocusedTranscript(width)
+		}
+		return a.browseTranscript(width)
+	}
 	a.editor.TranscriptExport = func() (string, error) { return a.exportSession(nil) }
 	a.editor.TranscriptCopy = copyText
 	a.editor.TranscriptLiveHint = func(rows int) string {
@@ -535,26 +612,42 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 			a.chatWindow.SetTranscriptTop(top, width)
 		}
 	}
+	a.editor.TranscriptCursor = func(width int) (int, int, bool) {
+		if a.chatWindow == nil {
+			return 0, 0, false
+		}
+		return a.chatWindow.TranscriptCursor(width)
+	}
+	a.editor.SaveTranscriptCursor = func(width, row, column int) {
+		if a.chatWindow != nil {
+			a.chatWindow.SaveTranscriptCursor(width, row, column)
+		}
+	}
+
 	a.editor.OnBrowseMode = func(reading bool) {
 		if a.chatWindow != nil {
 			a.chatWindow.SetReading(reading)
 		}
 	}
+	a.editor.ModalEditing = true
 	a.editor.ReadFile = a.readFile
 	a.editor.Suggest = a.commandSuggestions
+	a.editor.MenuLanguage = func() string { return a.lang }
 	a.editor.OnHotkey = a.handleHotkey
 	a.editor.BusyHotkey = func(k byte) bool {
 		_, handled := a.handleHotkey(k)
 		return handled
 	}
 	a.editor.OnIdle = a.pollBackground
+	a.editor.ContextDetails = a.contextDetails
+	a.editor.ModelDetails = a.modelDetails
 	a.editor.Color = a.color
 	a.editor.BusyQueue = a.enqueueMessage
 	a.editor.BusyRestore = a.restoreQueuedParts
 	a.editor.BusyPaste = a.paste
 	a.editor.BusyError = a.problem
 	a.editor.Placeholder = a.tr("输入问题或描述任务 ↵", "Ask a question or describe a task ↵", "質問またはタスクを入力 ↵")
-	a.editor.BusyPlaceholder = a.tr("正在生成 · Enter 插话 · Alt+Enter 后续 · Ctrl+C 中断", "Generating · Enter to steer · Alt+Enter for follow-up · Ctrl+C to interrupt", "生成中 · Enter で指示 · Alt+Enter でフォローアップ · Ctrl+C で中断")
+	a.editor.BusyPlaceholder = a.tr("正在生成 · Enter 插话 · Alt+Enter 后续 · Ctrl+C 清除草稿或中断", "Generating · Enter to steer · Alt+Enter for follow-up · Ctrl+C clears draft or interrupts", "生成中 · Enter で指示 · Alt+Enter でフォローアップ · Ctrl+C で下書き消去または中断")
 	a.editor.ImageLabel = func(img chat.Image) string {
 		name := img.Name
 		if name == "" {
@@ -593,7 +686,16 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 			top, bottom := a.editor.BodyRegion()
 			return width, top, bottom
 		})
+		cleanMode, cleanErr := a.loadCleanMode()
+		if cleanErr != nil {
+			a.problem(cleanErr)
+		} else if cleanMode {
+			a.chatWindow.ToggleFocusedTools()
+		}
 		a.chatWindow.ToolGroupLabel = a.toolGroupLabel
+		a.chatWindow.FocusedToolLabel = func(calls []terminal.ActivityCall) string {
+			return terminal.FormatFocusedToolSummary(calls, a.tr("工具调用", "Tool activity", "ツール呼び出し"), a.tr("运行中", "running", "実行中"), a.tr("失败", "failed", "失敗"), a.tr("中止", "stopped", "中止"))
+		}
 		a.chatWindow.AnimateTools = a.color
 		a.editor.ApprovalNotice = a.chatWindow.SetApprovalNotice
 		a.editor.InlineSelection = a.chatWindow.SetInlineSelection
@@ -669,7 +771,6 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	policy := terminal.DefaultBrowserPolicy()
 	a.editor.BrowserPolicy = &policy
 	a.editor.PaintBottom()
-	var lastEmptyCtrlC time.Time
 	for {
 		if a.bodyOut != nil {
 			a.bodyOut.Resync()
@@ -679,26 +780,14 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 			showResumeHint = true
 			return 0
 		}
-		if errors.Is(e, terminal.ErrInterruptedEmpty) {
-			a.draft = nil
-			if !lastEmptyCtrlC.IsZero() && time.Since(lastEmptyCtrlC) < 1500*time.Millisecond {
-				showResumeHint = true
-				return 0
-			}
-			lastEmptyCtrlC = time.Now()
-			a.line(a.tr("再按一次 Ctrl+C 退出（或 Ctrl+D / /q）", "Press Ctrl+C again to exit (or Ctrl+D / /q)", "もう一度 Ctrl+C で終了（または Ctrl+D / /q）"))
-			continue
-		}
 		if errors.Is(e, terminal.ErrInterrupted) {
 			a.draft = nil
-			lastEmptyCtrlC = time.Time{}
 			continue
 		}
 		if e != nil {
 			fmt.Fprintln(stderr, clean(e.Error()))
 			return 1
 		}
-		lastEmptyCtrlC = time.Time{}
 		if !a.dispatch(parts) {
 			showResumeHint = true
 			return 0
@@ -738,6 +827,7 @@ type app struct {
 	interactive      bool
 	downloads        *backgroundManager
 	notifications    []taskNotification
+	favoriteModels   map[string]bool
 	busyBrowserPause func(bool)
 	busyGenerating   bool
 	queueMu          sync.Mutex
@@ -819,7 +909,30 @@ func (a *app) echoSupplement(text string) {
 		prefix = "\x1b[" + theme.Current().Prompt + "m" + prefix + "\x1b[0m"
 	}
 	body := strings.ReplaceAll(clean(text), "\n", "\n"+terminal.ChatIndent)
+	if a.color && theme.Current().UserMessage != "" {
+		seq := "\x1b[" + theme.Current().UserMessage + "m"
+		body = seq + strings.ReplaceAll(body, "\n", "\x1b[0m\n"+seq) + "\x1b[0m"
+	}
 	fmt.Fprintf(a.out, "\n%s%s\n\n", prefix, body)
+}
+
+// showDeliveredPrompts records delivered queue entries even while the reader
+// owns painting: ChatWindow retains them and the reader refreshes its snapshot.
+func (a *app) showDeliveredPrompts(prompts []chat.Prompt, busyBrowsing bool) {
+	if busyBrowsing && a.chatWindow == nil {
+		return
+	}
+	for _, prompt := range prompts {
+		text := prompt.Text
+		if len(prompt.Images) > 0 {
+			label := fmt.Sprintf(a.tr("[附带 %d 张图片]", "[%d image(s) attached]", "[画像 %d 枚添付]"), len(prompt.Images))
+			if strings.TrimSpace(text) != "" {
+				text += "\n"
+			}
+			text += label
+		}
+		a.echoSupplement(text)
+	}
 }
 
 // line prints application text, not the user's message or the model's reply.
@@ -828,7 +941,11 @@ func (a *app) line(s string) {
 	if !strings.HasPrefix(s, "▸") {
 		s = "▸ " + s
 	}
-	fmt.Fprintln(a.out, a.statusText(s))
+	if a.chatWindow != nil && a.out == a.chatWindow {
+		a.chatWindow.WriteStatus(a.statusText(s))
+	} else {
+		fmt.Fprintln(a.out, a.statusText(s))
+	}
 }
 
 // imageStatus places a single picture icon in the gutter, with text at column three.
@@ -1129,6 +1246,11 @@ func (a *app) paste() (chat.Image, error) {
 
 func (a *app) dispatch(parts []terminal.Part) bool {
 	a.requestFailed = false
+	if len(parts) == 1 && parts[0].FromReader && a.editor != nil {
+		a.draft = a.editor.TakeReaderDraft()
+		a.editor.RememberCommand(parts[0].Text)
+		return a.command(parts[0].Text)
+	}
 	var text, searchText strings.Builder
 	var imgs []chat.Image
 	var pending []terminal.Part
@@ -1574,6 +1696,7 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	if a.interactive {
 		req.Steering = func() []chat.Prompt { return a.takeQueuedPrompts(false) }
 		req.FollowUp = func() []chat.Prompt { return a.takeQueuedPrompts(true) }
+		req.RestorePrompts = a.restoreUndeliveredPrompts
 		req.OnPrompts = func(result chat.Result, prompts []chat.Prompt) {
 			uiMu.Lock()
 			defer uiMu.Unlock()
@@ -1587,10 +1710,8 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 				if result.Text != "" && a.markdown != nil {
 					a.renderReply(result.Text)
 				}
-				for _, prompt := range prompts {
-					a.echoSupplement(prompt.Text)
-				}
 			}
+			a.showDeliveredPrompts(prompts, busyBrowsing)
 			answer.Reset()
 			streamed, assistantMarked = false, false
 		}
@@ -1931,7 +2052,9 @@ func (a *app) browsePiSession(session store.Session) {
 	previous := a.session
 	a.session = session
 	defer func() { a.session = previous }()
-	a.problem(a.editor.BrowseTranscript(a.browseTranscript))
+	if err := a.editor.BrowseTranscript(a.browseTranscript); !errors.Is(err, io.EOF) {
+		a.problem(err)
+	}
 	a.repaintFrame()
 }
 
@@ -1952,11 +2075,15 @@ func (a *app) chooseSession(title, query string, all ...bool) (store.Session, bo
 	if a.editor == nil {
 		return store.Session{}, false
 	}
-	sessions, err := a.resumeSessions(query, len(all) > 0 && all[0])
+	sessions, err := a.resumeSessionsMode(query, len(all) > 0 && all[0], query == "")
 	if err != nil {
 		a.problem(err)
 		return store.Session{}, false
 	}
+	return a.pickSession(title, sessions)
+}
+
+func (a *app) pickSession(title string, sessions []store.Session) (store.Session, bool) {
 	if len(sessions) == 0 {
 		a.line(a.tr("没有匹配会话。", "No matching sessions.", "該当する会話はありません。"))
 		return store.Session{}, false
@@ -1967,11 +2094,30 @@ func (a *app) chooseSession(title, query string, all ...bool) (store.Session, bo
 		options = append(options, sessionChoice(s, a.session.ID, now))
 	}
 	initial := slices.IndexFunc(sessions, func(s store.Session) bool { return s.ID == a.session.ID })
-	idx, err := a.editor.SelectMenu(title, options, a.menuOptions(true), initial)
+	menu := a.menuOptions(true)
+	menu.Large = true
+	menu.SessionColumns = true
+	menu.ColumnHeaders = []string{a.tr("类型", "Type", "種類"), a.tr("会话", "Session", "会話"), a.tr("模型", "Model", "モデル"), a.tr("更新", "Updated", "更新")}
+	menu.SearchHint = a.tr("搜索会话或正文…", "Search sessions or messages...", "会話・本文を検索…")
+	idx, err := a.editor.SelectMenu(title, options, menu, initial)
 	if err != nil || idx < 0 || idx >= len(sessions) {
 		return store.Session{}, false
 	}
 	selected := sessions[idx]
+	if selected.ListPath != "" {
+		loaded, err := store.OpenPiPath(selected.ListPath)
+		if err != nil {
+			a.problem(err)
+			return store.Session{}, false
+		}
+		if selected.ExternalPi && strings.HasPrefix(selected.ID, "pi-") {
+			loaded.ID = selected.ID
+		}
+		selected = loaded
+		if !selected.ExternalPi {
+			return selected, true
+		}
+	}
 	if selected.ExternalPi {
 		if a.defaultHistory().PiDir != "" && a.defaultHistory().Enabled && selected.Pi != nil {
 			return selected, true
@@ -2018,16 +2164,34 @@ func (a *app) activateSessionHistory(s store.Session) {
 
 // resumeSessions gathers each supported history source before filtering by cwd.
 func (a *app) resumeSessions(query string, all bool) ([]store.Session, error) {
+	return a.resumeSessionsMode(query, all, false)
+}
+func (a *app) resumeSessionsMode(query string, all, summary bool) ([]store.Session, error) {
 	history := a.defaultHistory()
 	var sessions []store.Session
 	seen := make(map[string]bool)
 	want := a.cwd()
+	var accept func(string) bool
+	if !all {
+		paths := make(map[string]bool)
+		accept = func(cwd string) bool {
+			if ok, cached := paths[cwd]; cached {
+				return ok
+			}
+			ok := cwd != "" && canonicalProjectPath(cwd) == want
+			paths[cwd] = ok
+			return ok
+		}
+	}
 	add := func(part []store.Session, root string) {
 		for _, s := range part {
-			if !all && (s.Cwd == "" || canonicalProjectPath(s.Cwd) != want) {
+			if accept != nil && !accept(s.Cwd) {
 				continue
 			}
 			key := s.ID
+			if s.ListPath != "" {
+				key = canonicalProjectPath(s.ListPath)
+			}
 			if s.Pi != nil {
 				key = canonicalProjectPath(s.Pi.Path())
 			}
@@ -2039,14 +2203,20 @@ func (a *app) resumeSessions(query string, all bool) ([]store.Session, error) {
 		}
 	}
 	if history.PiDir != "" {
-		part, err := history.ListTranscripts(query)
+		var part []store.Session
+		var err error
+		if summary {
+			part, err = history.ListResumeSummaries(accept)
+		} else {
+			part, err = history.ListScopedTranscripts(query, accept)
+		}
 		if err != nil {
 			return nil, err
 		}
 		add(part, "")
 	}
 	for _, root := range legacyHistoryRoots(a.cfg.StateDir, history.Root) {
-		part, err := (store.Store{Root: root, Enabled: history.Enabled}).ListTranscripts(query)
+		part, err := (store.Store{Root: root, Enabled: history.Enabled}).ListScopedTranscripts(query, accept)
 		if err != nil {
 			if history.Enabled && root == history.Root {
 				return nil, err
@@ -2055,7 +2225,7 @@ func (a *app) resumeSessions(query string, all bool) ([]store.Session, error) {
 		}
 		add(part, root)
 	}
-	add(currentProjectPiSessions(query), "")
+	add(currentProjectPiSessionsMode(query, summary), "")
 	slices.SortStableFunc(sessions, func(left, right store.Session) int {
 		leftTime, _ := time.Parse(time.RFC3339Nano, left.Updated)
 		rightTime, _ := time.Parse(time.RFC3339Nano, right.Updated)
@@ -2134,6 +2304,9 @@ func (a *app) findWorkspaceSession(id string) (store.Session, error) {
 		}
 		return selected, err
 	}
+	if match.ListPath != "" {
+		return store.OpenPiPath(match.ListPath)
+	}
 	if match.Pi != nil && !match.ExternalPi {
 		return store.OpenPiPath(match.Pi.Path())
 	}
@@ -2181,9 +2354,16 @@ func sessionChoice(s store.Session, currentID string, now time.Time) terminal.Ch
 		source = "Pi"
 	}
 	return terminal.Choice{
+		SearchLazy: func() string {
+			if s.ListPath != "" {
+				return store.ResumeSearchText(s.ListPath)
+			}
+			return ""
+		},
 		Label:  "[" + source + "] " + s.Name,
 		Search: search.String(), Sort: s.Name + " " + s.ID,
-		Right: sessionRelativeTime(s.Updated, now), Detail: detail,
+		TableColumns: []string{source, s.Name, s.Model, sessionRelativeTime(s.Updated, now)},
+		Right:        sessionRelativeTime(s.Updated, now), Detail: detail,
 		Current: s.ID == currentID,
 	}
 }
@@ -2213,7 +2393,7 @@ func (a *app) command(msg string) bool {
 		defer func() {
 			a.editor.MenuCommand = previous
 			if previous == "" && a.editor.MenuBackRequested {
-				a.draft = []terminal.Part{{Text: "/"}}
+				a.editor.OpenCommandMenu = true
 				a.editor.MenuBackRequested = false
 			}
 		}()
@@ -2226,6 +2406,8 @@ func (a *app) command(msg string) bool {
 		}
 	}
 	switch command {
+	case "/login":
+		a.loginCodex(args)
 	case "/queue":
 		a.queueCommand(args)
 	case "/exit", "/quit", "/q":
@@ -2261,6 +2443,22 @@ func (a *app) command(msg string) bool {
 			break
 		}
 		a.openSession(s)
+	case "/clean", "/fullscreen":
+		if len(args) != 0 || a.chatWindow == nil {
+			bad()
+			break
+		}
+		enabled := !a.chatWindow.FocusedTools()
+		if err := a.saveCleanMode(enabled); err != nil {
+			a.problem(err)
+			break
+		}
+		a.chatWindow.ToggleFocusedTools()
+		if enabled {
+			a.line(a.tr("干净模式：开启", "Clean mode: on", "クリーンモード：オン"))
+		} else {
+			a.line(a.tr("干净模式：关闭", "Clean mode: off", "クリーンモード：オフ"))
+		}
 	case "/tree", "/fork", "/clone":
 		a.problem(a.piTreeCommand(command, args))
 	case "/session":

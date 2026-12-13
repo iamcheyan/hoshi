@@ -223,3 +223,14 @@ func TestInterruptDraftDependsOnVisibleAnswer(t *testing.T) {
 		}
 	}
 }
+
+func TestMarkdownWrapAvoidsClosingPunctuation(t *testing.T) {
+	for _, input := range []string{"你好世界。再见", "\x1b[31m你好世界。\x1b[0m再见"} {
+		rows := wrapMarkdown(input, 8)
+		for _, row := range rows[1:] {
+			if strings.HasPrefix(ansi.Strip(row), "。") {
+				t.Fatalf("unexpected line start: %#v", rows)
+			}
+		}
+	}
+}

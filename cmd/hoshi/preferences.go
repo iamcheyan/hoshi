@@ -1,8 +1,80 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"github.com/iamcheyan/hoshi/internal/chat"
 	"github.com/iamcheyan/hoshi/internal/store"
+	"path/filepath"
+	"slices"
 )
+
+func (a *app) modelFavoriteKey(c modelChoice) string {
+	provider := a.cfg.Provider + "\x00" + a.cfg.Endpoint + "\x00" + a.cfg.Region + "\x00" + a.cfg.Profile
+	if c.xai {
+		provider = "subscription\x00" + chat.XAIProvider
+	} else if c.codex {
+		provider = "subscription\x00" + chat.CodexProvider
+	} else if c.piModel != nil {
+		provider = "pi\x00" + c.piModel.Provider
+	} else if c.endpoint != "" {
+		provider = "endpoint\x00" + c.endpoint
+	}
+	sum := sha256.Sum256([]byte(provider + "\x00" + c.id))
+	return hex.EncodeToString(sum[:])
+}
+
+func (a *app) setFavoriteModel(key string, favorite bool) error {
+	if key == "" {
+		return errors.New("invalid favorite model")
+	}
+	if err := a.prefs.UpdateRuntimePreferences(func(p *store.RuntimePreferences) error {
+		p.FavoriteModels = slices.DeleteFunc(p.FavoriteModels, func(existing string) bool { return existing == key })
+		if favorite {
+			p.FavoriteModels = append(p.FavoriteModels, key)
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	if a.favoriteModels == nil {
+		a.favoriteModels = make(map[string]bool)
+	}
+	if favorite {
+		a.favoriteModels[key] = true
+	} else {
+		delete(a.favoriteModels, key)
+	}
+	return nil
+}
+
+// cleanModeStore keeps project-specific choices out of the shared preferences.
+func (a *app) cleanModeStore() (store.Store, error) {
+	cwd := a.cwd()
+	if cwd == "" {
+		return store.Store{}, errors.New("cannot determine workspace directory")
+	}
+	sum := sha256.Sum256([]byte(cwd))
+	return store.Store{Root: filepath.Join(a.prefs.Root, "workspace-preferences", hex.EncodeToString(sum[:])), Enabled: a.prefs.Enabled}, nil
+}
+
+func (a *app) loadCleanMode() (bool, error) {
+	st, err := a.cleanModeStore()
+	if err != nil {
+		return false, err
+	}
+	p, err := st.RuntimePreferences()
+	return p.CleanMode != nil && *p.CleanMode, err
+}
+
+func (a *app) saveCleanMode(enabled bool) error {
+	st, err := a.cleanModeStore()
+	if err != nil {
+		return err
+	}
+	return st.UpdateRuntimePreferences(func(p *store.RuntimePreferences) error { p.CleanMode = &enabled; return nil })
+}
 
 // rememberStartup saves only explicit, validated choices, not config defaults
 // or transient actions (--help, --current-model, --check-clipboard, update).
@@ -60,6 +132,12 @@ func (a *app) rememberStartup(opt store.Options) {
 	}
 	if opt.Model != "" {
 		a.problem(a.history.SaveModel(a.session.Model))
-		a.problem(a.prefs.SaveModel(a.session.Model))
+		if a.cfg.Provider == chat.XAIProvider {
+			a.problem(a.prefs.UpdateRuntimePreferences(func(p *store.RuntimePreferences) error { p.XAIModel = a.session.Model; return nil }))
+		} else if a.cfg.Provider == chat.CodexProvider {
+			a.problem(a.prefs.UpdateRuntimePreferences(func(p *store.RuntimePreferences) error { p.CodexModel = a.session.Model; return nil }))
+		} else {
+			a.problem(a.prefs.SaveModel(a.session.Model))
+		}
 	}
 }

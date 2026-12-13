@@ -24,6 +24,19 @@ func runToolLoop(ctx context.Context, req Request, onText func(string), sendOnce
 	gotUsage := false
 	var toolTurns []ToolTurn
 	var messages []pimsg.Message
+	var pending []Prompt
+	track := func(take func() []Prompt) func() []Prompt {
+		if take == nil {
+			return nil
+		}
+		return func() []Prompt { p := take(); pending = append(pending, p...); return p }
+	}
+	req.Steering, req.FollowUp = track(req.Steering), track(req.FollowUp)
+	defer func() {
+		if len(pending) > 0 && req.RestorePrompts != nil {
+			req.RestorePrompts(pending)
+		}
+	}()
 	emit := func(message pimsg.Message) error {
 		if req.OnMessage == nil {
 			return nil
@@ -39,6 +52,18 @@ func runToolLoop(ctx context.Context, req Request, onText func(string), sendOnce
 			if err := emit(PiUserMessage(prompt)); err != nil {
 				return err
 			}
+		}
+		return nil
+	}
+	emitQueued := func(prompts []Prompt) error {
+		for i, prompt := range prompts {
+			if err := emit(PiUserMessage(prompt)); err != nil {
+				if i > 0 && req.OnPrompts != nil {
+					req.OnPrompts(Result{}, prompts[:i])
+				}
+				return err
+			}
+			pending = pending[1:]
 		}
 		return nil
 	}
@@ -68,7 +93,7 @@ func runToolLoop(ctx context.Context, req Request, onText func(string), sendOnce
 	}
 	if req.Steering != nil && ctx.Err() == nil {
 		req.InitialSteering = req.Steering()
-		if err := emitPrompts(req.InitialSteering); err != nil {
+		if err := emitQueued(req.InitialSteering); err != nil {
 			return failed(err)
 		}
 		if len(req.InitialSteering) > 0 && req.OnPrompts != nil {
@@ -94,7 +119,7 @@ func runToolLoop(ctx context.Context, req Request, onText func(string), sendOnce
 			return ctx.Err()
 		}
 		prompts := req.Steering()
-		if err := emitPrompts(prompts); err != nil {
+		if err := emitQueued(prompts); err != nil {
 			return err
 		}
 		if len(prompts) > 0 && req.OnPrompts != nil {
@@ -204,7 +229,7 @@ func runToolLoop(ctx context.Context, req Request, onText func(string), sendOnce
 					return failed(err)
 				}
 			}
-			if err := emitPrompts(prompts); err != nil {
+			if err := emitQueued(prompts); err != nil {
 				return failed(err)
 			}
 			req.ToolTurns = append(req.ToolTurns, ToolTurn{Text: result.Text, AssistantBlocks: piAssistantMessage(req, result).ContentBlocks(), Following: prompts})
@@ -366,7 +391,7 @@ func runToolLoop(ctx context.Context, req Request, onText func(string), sendOnce
 				turn.Following = nextPrompts(req, true)
 			}
 		}
-		if err := emitPrompts(turn.Following); err != nil {
+		if err := emitQueued(turn.Following); err != nil {
 			return failed(err)
 		}
 		req.ToolTurns = append(req.ToolTurns, turn)

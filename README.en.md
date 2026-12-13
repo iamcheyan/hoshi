@@ -17,6 +17,14 @@ Linux · macOS · Windows
 Launches straight into an input prompt, streams Markdown in real time, and shows usage and cost in the status bar.
 Supports AWS Bedrock · OpenAI-compatible APIs (incl. local Ollama) · Anthropic native protocol · Intel NPU local inference.
 
+## Experimental Codex subscription
+
+Sign in with `hoshi auth codex login` (or `/login` in Hoshi), then select Codex in `/model` or start with `hoshi --provider openai-codex --model <model>`. Use `hoshi auth codex status` or `hoshi auth codex logout` to manage Hoshi's separate credentials. No proxy or imported CLI credentials are needed. Subscription eligibility and model availability depend on OpenAI; real-account verification is still pending. See [Codex OAuth](docs/codex-oauth.md) for limitations.
+
+## Experimental xAI subscription
+
+Run `hoshi auth xai login` or `/login xai`, then select xAI in `/model`, or start with `--provider xai-oauth --model <model>`. Use `hoshi auth xai status` and `hoshi auth xai logout` to manage local credentials. No proxy is required. Real-account verification is pending; account eligibility and model availability depend on xAI. See [xAI OAuth](docs/xai-oauth.md).
+
 ## Install
 
 ```bash
@@ -60,7 +68,7 @@ Type `/model` at any time to switch models.
 | **Tool Modes** | `chat` (conversation only) · `readonly` (default: ls / find / grep / read) · `full` (+ write / edit / shell) |
 | **Cost Tracking** | Per-token pricing, cache hit rate, context usage, cumulative cost |
 | **Streaming Markdown** | Renders as it generates, history preserves original format |
-| **Reading Mode** | Esc or scroll up to enter a Vim-style read-only view (`h/j/k/l`, `g/G`) |
+| **Reading Mode** | NORMAL is a Vim-style conversation view (`h/j/k/l`, `g/G`) |
 | **Task Queue** | Keep typing while generating; queued messages are injected at tool boundaries (steer / follow-up timing) |
 | **Plugin System** | JSON manifest, ships with `ollama-model-search` and `xerj` |
 | **Session Persistence** | Pi v3 JSONL with branching, fork, and `/history` search-and-resume |
@@ -74,7 +82,7 @@ Type `/model` at any time to switch models.
 
 | Key | Behavior |
 |-----|----------|
-| `Esc` | Toggle normal ↔ reading mode; dismiss popups; never interrupts generation |
+| `Esc` | Return from INSERT to NORMAL or dismiss the active popup; never interrupts generation |
 | `Ctrl+C` | Interrupt generation; press twice on an empty prompt to quit |
 | `Enter` | Send; queues the message while generating |
 | `/` · `@file` | Command completion · attach a local file (text / PNG / JPEG, ≤ 16 MiB) |

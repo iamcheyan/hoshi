@@ -201,6 +201,8 @@ func canonicalServiceURL(value, suffix, message string) (string, error) {
 	return u.Scheme + "://" + authority + rest[i:], nil
 }
 
+func StateDirectory() (string, error) { return xdgDir("XDG_STATE_HOME", ".local/state") }
+
 func xdgDir(key, fallback string) (string, error) {
 	base := os.Getenv(key)
 	if !filepath.IsAbs(base) {
@@ -331,6 +333,9 @@ func Load(o Options) (Settings, error) {
 	if o.Provider != "" {
 		configured.PiProvider = o.Provider
 	}
+	if configured.Provider == chat.CodexProvider || configured.Provider == chat.XAIProvider {
+		configured.PiProvider = configured.Provider
+	}
 	configured.PiSessionDir = shared.SessionDir
 	configured.PiRun = shared.PiRunSettings
 	if err != nil {
@@ -398,6 +403,10 @@ func applyPiSettings(raw map[string]any, settings piSettings, modelDefaults chat
 			set("chat", "provider", "bedrock")
 		case "npu":
 			set("chat", "provider", "npu")
+		case chat.CodexProvider:
+			set("chat", "provider", chat.CodexProvider)
+		case chat.XAIProvider:
+			set("chat", "provider", chat.XAIProvider)
 		default:
 			endpoint, ok := chat.PiProviderEndpointFromRegistry(provider)
 			if !ok {
@@ -421,6 +430,10 @@ func applyPiSettings(raw map[string]any, settings piSettings, modelDefaults chat
 		switch prefer(options.Provider, conversation["provider"]) {
 		case nil, "bedrock", "amazon-bedrock":
 			set("aws", "model_id", modelDefaults.Model)
+		case chat.CodexProvider:
+			set("codex", "model_id", modelDefaults.Model)
+		case chat.XAIProvider:
+			set("xai", "model_id", modelDefaults.Model)
 		case chat.NPUProvider:
 		default:
 			set("openai", "model_id", modelDefaults.Model)
@@ -558,13 +571,15 @@ func prefer[T comparable](override T, configured any) any {
 func parseConfig(raw map[string]any, o Options) (Settings, error) {
 	var r configReader
 	var s Settings
-	r.table(raw, "configuration", "aws", "openai", "chat", "history", "images", "index", "search", "models", "ui", "web", "npu", "query1")
+	r.table(raw, "configuration", "aws", "openai", "codex", "xai", "chat", "history", "images", "index", "search", "models", "ui", "web", "npu", "query1")
 	table := func(name string, keys ...string) map[string]any {
 		return r.table(fallback(raw, name, map[string]any{}), "["+name+"]", keys...)
 	}
 	aws := table("aws", "region", "profile", "model_id")
 	npu := table("npu", "model_dir", "python")
 	openai := table("openai", "endpoint", "model_id", "stream", "response_timeout")
+	codex := table("codex", "model_id")
+	xai := table("xai", "model_id")
 	conversation := table("chat", "provider", "max_input_tokens", "max_output_tokens", "system_prompt", "thinking", "tools", "read_outside", "eco", "style", "harness", "steering_mode", "follow_up_mode")
 	index := table("index", "enabled", "endpoint", "model", "api_key_env", "top_k", "max_chars", "max_files", "max_file_bytes")
 	search := table("search", "enabled", "provider", "endpoint", "api_key_env", "max_results", "timeout")
@@ -639,17 +654,23 @@ func parseConfig(raw map[string]any, o Options) (Settings, error) {
 	}
 	s.Provider = r.text(prefer(o.Provider, fallback(conversation, "provider", "bedrock")), "chat.provider", true)
 	s.ProviderConfigured = o.Provider != "" || conversation["provider"] != nil
-	if s.Provider != "bedrock" && s.Provider != "openai" && s.Provider != chat.NPUProvider {
-		r.reject("provider", "expected bedrock, openai, or npu")
+	if s.Provider != "bedrock" && s.Provider != "openai" && s.Provider != chat.NPUProvider && s.Provider != chat.CodexProvider && s.Provider != chat.XAIProvider {
+		r.reject("provider", "expected bedrock, openai, openai-codex, xai-oauth, or npu")
 	}
 	if o.Endpoint != "" && s.Provider != "openai" {
 		r.reject("--endpoint", "requires provider openai")
 	}
 	endpoint := r.text(prefer(o.Endpoint, fallback(openai, "endpoint", "http://localhost:11434/v1/chat/completions")), "openai.endpoint", true)
 	var err error
-	s.Endpoint, err = canonicalEndpoint(endpoint)
-	if err != nil {
-		r.reject("openai.endpoint", err.Error())
+	if s.Provider == chat.CodexProvider {
+		s.Endpoint = chat.CodexEndpoint
+	} else if s.Provider == chat.XAIProvider {
+		s.Endpoint = chat.XAIEndpoint
+	} else {
+		s.Endpoint, err = canonicalEndpoint(endpoint)
+		if err != nil {
+			r.reject("openai.endpoint", err.Error())
+		}
 	}
 	s.Stream = r.boolean(fallback(openai, "stream", true), "openai.stream")
 	if o.Stream != nil {
@@ -664,7 +685,13 @@ func parseConfig(raw map[string]any, o Options) (Settings, error) {
 		r.reject("openai.response_timeout", "expected a duration from 1s to 1h, for example 5m")
 	}
 	backend := aws
-	if s.Provider == "openai" {
+	if s.Provider == chat.CodexProvider {
+		backend = map[string]any{"model_id": prefer(o.Model, fallback(codex, "model_id", chat.DefaultCodexModel))}
+		s.Endpoint = chat.CodexEndpoint
+	} else if s.Provider == chat.XAIProvider {
+		backend = map[string]any{"model_id": fallback(xai, "model_id", chat.DefaultXAIModel)}
+		s.Endpoint = chat.XAIEndpoint
+	} else if s.Provider == "openai" {
 		backend = openai
 	}
 	if s.Provider == chat.NPUProvider {
@@ -837,7 +864,7 @@ func parseConfig(raw map[string]any, o Options) (Settings, error) {
 	if r.err != nil {
 		return Settings{}, r.err
 	}
-	s.StateDir, err = xdgDir("XDG_STATE_HOME", ".local/state")
+	s.StateDir, err = StateDirectory()
 	if err != nil {
 		return Settings{}, err
 	}

@@ -8,6 +8,69 @@ import (
 	"time"
 )
 
+func TestCodexPreferencesKeepOpenAIEndpoint(t *testing.T) {
+	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	state, err := StateDirectory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := Store{Root: state, Enabled: true}
+	if err := st.UpdateRuntimePreferences(func(p *RuntimePreferences) error {
+		p.Provider = "openai-codex"
+		p.CodexModel = "custom-codex"
+		p.Endpoint = "https://example.com/v1/chat/completions"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Provider != "openai-codex" || cfg.Model != "custom-codex" {
+		t.Fatalf("settings: %+v", cfg)
+	}
+	cfg, err = Load(Options{Provider: "openai"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Endpoint != "https://example.com/v1/chat/completions" {
+		t.Fatalf("endpoint lost: %q", cfg.Endpoint)
+	}
+}
+
+func TestXAIProviderPreferencesAreIsolated(t *testing.T) {
+	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	state, err := StateDirectory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := Store{Root: state, Enabled: true}
+	if err := st.UpdateRuntimePreferences(func(p *RuntimePreferences) error {
+		p.Provider = "xai-oauth"
+		p.XAIModel = "grok-test"
+		p.Endpoint = "https://example.com/v1/chat/completions"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Provider != "xai-oauth" || cfg.Model != "grok-test" || cfg.Endpoint != "https://api.x.ai/v1/responses" {
+		t.Fatalf("settings %+v", cfg)
+	}
+	cfg, err = Load(Options{Provider: "openai"})
+	if err != nil || cfg.Endpoint != "https://example.com/v1/chat/completions" {
+		t.Fatalf("OpenAI settings %+v %v", cfg, err)
+	}
+}
+
 func TestLoadPiSettingsJSONAndHoshiExtension(t *testing.T) {
 	agentDir := t.TempDir()
 	t.Setenv("PI_CODING_AGENT_DIR", agentDir)

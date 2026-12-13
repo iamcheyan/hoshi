@@ -17,9 +17,17 @@ Linux · macOS · Windows
 启动即进入输入框，流式渲染 Markdown，状态栏实时显示用量与费用。
 支持 AWS Bedrock · OpenAI 兼容 API（含本地 Ollama）· Anthropic 原生协议 · Intel NPU 本地推理。
 
+### Codex 订阅（实验性）
+
+运行 `hoshi auth codex login` 或在 Hoshi 中输入 `/login` 登录，再通过 `/model` 选择 Codex；也可使用 `hoshi --provider openai-codex --model <模型 ID>`。使用 `hoshi auth codex status` 查看登录状态、`hoshi auth codex logout` 删除 Hoshi 自己的凭证，无需代理或导入其他 CLI 的凭证。尚未完成真实账号联调，订阅资格及模型可用性取决于 OpenAI；限制详见 [实现文档](docs/codex-oauth.md)。
+
+### xAI 订阅（实验性）
+
+运行 `hoshi auth xai login` 或在 Hoshi 中输入 `/login xai`，再从 `/model` 选择 xAI；也可以指定 `--provider xai-oauth --model <模型 ID>`。状态和登出命令为 `hoshi auth xai status` / `hoshi auth xai logout`。无需代理；尚未进行真实账号联调，订阅资格和模型可用性由 xAI 决定。[实现与限制](docs/xai-oauth.md)。
+
 ### 阅读模式
 
-在聊天输入框按 Esc 或向上滚动即可进入阅读模式，即使会话不足一屏也能进入。全屏界面只在中间的会话区切换阅读视图，下方输入区仍显示原来的草稿。向下滚到底或按 Esc 返回输入框。PageUp/PageDown 翻页，Ctrl+↑/↓ 逐行阅读。生成期间同样可阅读；Esc 切换阅读和输入，Ctrl+C 中断生成。阅读时生成继续，贴近底部会跟随新内容，停留在历史位置则会提示新增行。`h/l` 左右移动，`j/k` 向下或向上翻页，方向键可逐行移动，`g/G` 跳到会话首尾。完整按键见 [Vim 会话浏览手册](https://hoshi.iamcheyan.com/vim.html)。
+交互式聊天默认进入 NORMAL，可用 Vim 风格按键浏览对话；按 Enter、`i` 或点击输入区进入 INSERT。按 Esc 回到 NORMAL，保留草稿。滚到末尾只恢复跟随最新内容，不切换模式。NORMAL 中按 `/` 搜索，按 Space 打开命令菜单；生成期间 `Ctrl+C` 中断。更多按键见 [模式说明](docs/modal-interaction.md)和 [Vim 会话浏览手册](https://hoshi.iamcheyan.com/vim.html)。
 
 ## HX90 实测 · Qwen4
 
@@ -101,7 +109,7 @@ hoshi --name "读书笔记" @notes.md "概括第三章"
 | **工具模式** | `chat`（纯对话）· `readonly`（默认，ls / find / grep / read）· `full`（+ write / edit / shell） |
 | **费用追踪** | 按 token 计价，缓存命中率、上下文占比、累计金额 |
 | **流式 Markdown** | 边生成边排版，历史保留原始格式 |
-| **阅读模式** | Esc 或上滚进入 Vim 风格只读视图（`h/j/k/l`、`g/G`） |
+| **阅读模式** | NORMAL 中用 Vim 风格按键浏览对话（`h/j/k/l`、`g/G`） |
 | **任务队列** | 生成中可继续输入，消息排队后在工具边界自动插入（插话 / 后续两种时机） |
 | **插件系统** | JSON manifest，提供 `ollama-model-search` 与 `xerj` |
 | **会话持久化** | Pi v3 JSONL，支持分支、fork 与 `/history` 搜索恢复 |
@@ -115,7 +123,7 @@ hoshi --name "读书笔记" @notes.md "概括第三章"
 
 | 按键 | 行为 |
 |------|------|
-| `Esc` | 普通模式 ↔ 阅读模式切换；关闭弹层；生成中**不**中断 |
+| `Esc` | 从 INSERT 返回 NORMAL，或先关闭弹层；生成中**不**中断 |
 | `Ctrl+C` | 生成中中断回复；输入框为空时连按两次退出程序 |
 | `Enter` | 发送；生成中输入则排队 |
 | `/` · `@文件` | 命令补全 · 附加本地文件（文本 / PNG / JPEG，≤ 16 MiB） |

@@ -132,12 +132,15 @@ func (b *activityBook) start(a *app, c chat.ToolCall, boundary bool) {
 	b.pending[c.ID] = g
 	g.ids[c.ID] = len(g.items)
 	g.started[c.ID] = time.Now()
-	g.items = append(g.items, terminal.Activity{Title: title, Command: c.Name == "shell" || c.Name == "bash", Body: displaySafe(formatToolCardArguments(c))})
+	g.items = append(g.items, terminal.Activity{Title: title, Command: c.Name == "shell" || c.Name == "bash", Body: displaySafe(formatToolCardArguments(c)), Calls: []terminal.ActivityCall{{Name: c.Name, Running: true}}})
 	g.targets = append(g.targets, target)
 	g.paint(a)
 }
 func (g *phaseGroup) paint(a *app) {
 	x := terminal.Activity{Marker: "󰆍 ", Title: g.label, Children: append([]terminal.Activity(nil), g.items...)}
+	for _, item := range g.items {
+		x.Calls = append(x.Calls, item.Calls...)
+	}
 	switch g.key {
 	case "browse":
 		x.Marker = "󰈔 "
@@ -164,7 +167,9 @@ func (g *phaseGroup) paint(a *app) {
 		}
 	}
 	if g.delta != nil {
+		calls := x.Calls
 		x = deltaRow(a, g.targets[0], g.delta)
+		x.Calls = calls
 		if strings.HasPrefix(g.label, "!") {
 			x.Marker = "󰑓 "
 			x.Title = strings.TrimPrefix(g.label, "! ") + " · " + x.Title
@@ -254,6 +259,10 @@ func (b *activityBook) finish(a *app, c chat.ToolCall, o chat.ToolOutput, err er
 	delete(g.started, c.ID)
 	i := g.ids[c.ID]
 	item := &g.items[i]
+	if len(item.Calls) > 0 {
+		item.Calls[0].Running = false
+		item.Calls[0].Failed = err != nil
+	}
 	var edit editResult
 	if c.Name == "edit" && json.Unmarshal(o.Details, &edit) == nil && edit.Status != "" {
 		item.Title += " · " + edit.Status
@@ -300,6 +309,10 @@ func (b *activityBook) finish(a *app, c chat.ToolCall, o chat.ToolOutput, err er
 }
 func (b *activityBook) end(a *app) {
 	for id := range b.pending {
+		g := b.pending[id]
+		if g != nil && len(g.items[g.ids[id]].Calls) > 0 {
+			g.items[g.ids[id]].Calls[0].Stopped = true
+		}
 		b.finish(a, chat.ToolCall{ID: id}, chat.ToolOutput{}, fmt.Errorf("%s", a.tr("已停止", "Stopped", "停止")), 0)
 	}
 	var paths []string

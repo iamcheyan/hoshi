@@ -22,6 +22,8 @@ type modelChoice struct {
 	ready     bool
 	endpoint  string
 	piModel   *chat.PiModel
+	codex     bool
+	xai       bool
 }
 
 type modelPicker func(string, []terminal.Choice, ...int) (int, error)
@@ -33,10 +35,22 @@ func (a *app) chooseModel() (string, bool) {
 		return "", false
 	}
 	return a.modelMenu(ctx, func(title string, choices []terminal.Choice, initial ...int) (int, error) {
+		menu := a.menuOptions(false)
 		if title == "" {
 			title = a.tr("切换模型", "Switch model", "モデルを切り替え")
+			menu.Large = true
+			menu.ColumnHeaders = []string{a.tr("模型", "Model", "モデル"), a.tr("提供商", "Provider", "プロバイダー"), a.tr("上下文", "Context", "コンテキスト"), a.tr("最大输出", "Max output", "最大出力")}
+			menu.SearchHint = a.tr("搜索模型或提供商…", "Search models or providers...", "モデル・プロバイダーを検索…")
+			menu.FavoriteTabs = [2]string{a.tr("全部", "All", "すべて"), a.tr("收藏", "Favorites", "お気に入り")}
+			menu.Controls = a.tr("↑↓ 选择 · Enter 确定 · Ctrl+F 收藏 · Esc 返回", "↑↓ Move · Enter Select · Ctrl+F Favorite · Esc Back", "↑↓ 選択 · Enter 決定 · Ctrl+F お気に入り · Esc 戻る")
+			menu.ToggleFavorite = func(index int, favorite bool) error {
+				if index < 0 || index >= len(choices) {
+					return errors.New("invalid model selection")
+				}
+				return a.setFavoriteModel(choices[index].FavoriteKey, favorite)
+			}
 		}
-		return a.editor.SelectMenu(title, choices, a.menuOptions(false), initial...)
+		return a.editor.SelectMenu(title, choices, menu, initial...)
 	})
 }
 
@@ -60,6 +74,34 @@ func (a *app) modelChoices(ctx context.Context) ([]modelChoice, error) {
 		}
 		label := m.Provider
 		choices = append(choices, modelChoice{id: m.ID, label: label, ready: true, piModel: m})
+	}
+	if a.cfg.StateDir != "" {
+		if logged, _, _ := chat.CodexTokenStatus(a.cfg.StateDir); logged {
+			listCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			models, listErr := chat.CodexModels(listCtx, a.cfg.StateDir, nil)
+			cancel()
+			label := "Codex · ChatGPT"
+			if listErr != nil {
+				model := chat.DefaultCodexModel
+				if a.cfg.Provider == chat.CodexProvider && a.cfg.Model != "" {
+					model = a.cfg.Model
+				}
+				models = []string{model}
+				label += a.tr(" · 列表获取失败（回退）", " · catalog unavailable (fallback)", " · 一覧取得失敗（代替）")
+			}
+			for _, model := range models {
+				choices = append(choices, modelChoice{id: model, label: label, ready: true, codex: true})
+			}
+		}
+	}
+	if a.cfg.StateDir != "" {
+		if logged, _, _ := chat.XAITokenStatus(a.cfg.StateDir); logged {
+			model := chat.DefaultXAIModel
+			if a.cfg.Provider == chat.XAIProvider && a.cfg.Model != "" {
+				model = a.cfg.Model
+			}
+			choices = append(choices, modelChoice{id: model, label: "xAI · Grok subscription", ready: true, xai: true})
+		}
 	}
 	if len(choices) > 0 {
 		err = nil
@@ -168,8 +210,25 @@ func (a *app) modelMenu(ctx context.Context, pick modelPicker) (string, bool) {
 		local := compatible && b.LocalOllama()
 		items := make([]terminal.Choice, 0, len(choices)+3)
 		initial := 0
+		favorites := a.favoriteModels
+		if favorites == nil {
+			prefs, prefErr := a.prefs.RuntimePreferences()
+			if prefErr != nil {
+				a.problem(prefErr)
+				return "", false
+			}
+			favorites = make(map[string]bool, len(prefs.FavoriteModels))
+			for _, key := range prefs.FavoriteModels {
+				favorites[key] = true
+			}
+			a.favoriteModels = favorites
+		}
 		for i, c := range choices {
 			item := a.modelMenuItem(c, local)
+			key := a.modelFavoriteKey(c)
+			item.Search += " " + item.Right
+			item.FavoriteKey = key
+			item.Favoritable, item.Favorite = true, favorites[key]
 			if item.Current {
 				initial = i
 			}
@@ -192,6 +251,9 @@ func (a *app) modelMenu(ctx context.Context, pick modelPicker) (string, bool) {
 		items = append(items, terminal.Choice{Label: a.tr("输入模型 ID 或别名", "Enter a model ID or alias", "モデル ID または別名を入力")},
 			terminal.Choice{Label: a.tr("返回", "Back", "戻る")})
 		idx, err := pick("", items, initial)
+		if err != nil && err.Error() != "selection canceled" {
+			a.problem(err)
+		}
 		if err != nil || idx < 0 || idx >= aliasIndex+1 {
 			return "", false
 		}
@@ -223,7 +285,17 @@ func (a *app) modelMenu(ctx context.Context, pick modelPicker) (string, bool) {
 			idx--
 		}
 		c := choices[idx]
-		if c.piModel != nil {
+		if c.xai {
+			if err := a.useXAI(c.id); err != nil {
+				a.problem(err)
+				return "", false
+			}
+		} else if c.codex {
+			if err := a.useCodex(c.id); err != nil {
+				a.problem(err)
+				return "", false
+			}
+		} else if c.piModel != nil {
 			if err := a.usePiModel(*c.piModel); err != nil {
 				a.problem(err)
 				return "", false
@@ -436,6 +508,10 @@ func (a *app) modelMenuItem(c modelChoice, local bool) terminal.Choice {
 		hint, name = c.piModel.Provider, c.piModel.Name
 		window, tokens = c.piModel.ContextWindow, c.piModel.MaxTokens
 		current = c.id == a.session.Model && c.piModel.Provider == a.cfg.PiProvider
+	case c.codex:
+		current = a.cfg.Provider == chat.CodexProvider && c.id == a.session.Model
+	case c.xai:
+		current = a.cfg.Provider == chat.XAIProvider && c.id == a.session.Model
 	case local && c.endpoint == "":
 		if c.ready {
 			hint = a.tr("Ollama · 已下载", "Ollama · Ready", "Ollama · ダウンロード済み")
@@ -464,7 +540,14 @@ func (a *app) modelMenuItem(c modelChoice, local bool) terminal.Choice {
 	if len(detail) == 0 {
 		detail = append(detail, c.id)
 	}
-	return terminal.Choice{Label: c.id, Right: hint, Detail: strings.Join(detail, " · "), Current: current}
+	contextValue, outputValue := "—", "—"
+	if window > 0 {
+		contextValue = fmt.Sprint(window)
+	}
+	if tokens > 0 {
+		outputValue = fmt.Sprint(tokens)
+	}
+	return terminal.Choice{Label: c.id, Right: hint, Detail: strings.Join(detail, " · "), Columns: []string{contextValue, outputValue}, Current: current}
 }
 
 func (a *app) loadModelMenuChoices(ctx context.Context) ([]modelChoice, error) {
@@ -498,7 +581,15 @@ func (a *app) saveSelectedModel(model string) error {
 	if err := a.history.SaveModel(model); err != nil {
 		return err
 	}
-	if err := a.prefs.SaveModel(model); err != nil {
+	if a.cfg.Provider == chat.XAIProvider {
+		if err := a.prefs.UpdateRuntimePreferences(func(p *store.RuntimePreferences) error { p.XAIModel = model; return nil }); err != nil {
+			return err
+		}
+	} else if a.cfg.Provider == chat.CodexProvider {
+		if err := a.prefs.UpdateRuntimePreferences(func(p *store.RuntimePreferences) error { p.CodexModel = model; return nil }); err != nil {
+			return err
+		}
+	} else if err := a.prefs.SaveModel(model); err != nil {
 		return err
 	}
 	a.session = next

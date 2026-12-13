@@ -3,12 +3,14 @@ package main
 import (
 	"bytes"
 	"errors"
+	"io"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/iamcheyan/hoshi/internal/chat"
 	"github.com/iamcheyan/hoshi/internal/store"
+	"github.com/iamcheyan/hoshi/internal/terminal"
 )
 
 func TestTurnSummaryIsFlushLeftAndIncludesPerTurnMetrics(t *testing.T) {
@@ -87,6 +89,53 @@ func TestShowTurnsUsesCompactFileLabelAndKeepsStoredPrompt(t *testing.T) {
 	}
 	if a.session.Turns[0].User != user {
 		t.Fatal("displaying transcript changed the stored prompt")
+	}
+}
+
+type historyFrameCounter int
+
+func (n *historyFrameCounter) Write(p []byte) (int, error) {
+	*n++
+	return len(p), nil
+}
+
+func historyReplayFixture(out io.Writer, turns int) *app {
+	window := terminal.NewChatWindow(out, func() (int, int, int) { return 100, 2, 30 })
+	a := app{out: window, chatWindow: window, lang: "en"}
+	for i := range turns {
+		a.session.Turns = append(a.session.Turns, store.Turn{
+			User: "old-question", Assistant: strings.Repeat("historical answer with a little text\n", 4),
+			Status: "complete",
+		})
+		if i == turns-1 {
+			a.session.Turns[i].Assistant = "latest-answer"
+			a.session.Turns[i].ToolRounds = []store.ToolRound{{Calls: []store.ToolCallTrace{{ID: "test", Name: "read", Arguments: `{"path":"fixture.txt"}`, Result: "file contents"}}}}
+		}
+	}
+	return &a
+}
+
+func TestHistoryReplayPaintsOnceAndKeepsTranscript(t *testing.T) {
+	var frames historyFrameCounter
+	a := historyReplayFixture(&frames, 60)
+	a.showRestoredSession()
+	if frames != 1 {
+		t.Fatalf("historical replay painted %d frames, want 1", frames)
+	}
+	if got := a.chatWindow.Transcript(100); !strings.Contains(got, "old-question") || !strings.Contains(got, "latest-answer") || !strings.Contains(got, "fixture.txt") {
+		t.Fatalf("restored transcript is incomplete")
+	}
+	if got := strings.Join(a.chatWindow.ScreenRows(), "\n"); !strings.Contains(got, "latest-answer") {
+		t.Fatal("restored viewport did not start at the latest reply")
+	}
+}
+
+func BenchmarkHistoryReplay(b *testing.B) {
+	a := historyReplayFixture(io.Discard, 300)
+	a.markdown = newReplyRenderer(100)
+	for b.Loop() {
+		a.chatWindow.Reset()
+		a.showRestoredSession()
 	}
 }
 

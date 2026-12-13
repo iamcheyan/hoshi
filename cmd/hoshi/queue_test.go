@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/iamcheyan/hoshi/internal/chat"
 	"github.com/iamcheyan/hoshi/internal/terminal"
 	"github.com/iamcheyan/hoshi/internal/theme"
 )
@@ -20,8 +21,14 @@ func TestDeliveredQueueMessagesColorOnlyPromptMarker(t *testing.T) {
 		if color {
 			prefix = "\x1b[" + theme.Current().Prompt + "m" + prefix + "\x1b[0m"
 		}
-		want := "\n" + prefix + "first message\n" + terminal.ChatIndent + "continued\n\n" +
-			"\n" + prefix + "second message\n" + terminal.ChatIndent + "continued again\n\n"
+		body := "first message\n" + terminal.ChatIndent + "continued"
+		body2 := "second message\n" + terminal.ChatIndent + "continued again"
+		if color {
+			seq := "\x1b[" + theme.Current().UserMessage + "m"
+			body = seq + strings.ReplaceAll(body, "\n", "\x1b[0m\n"+seq) + "\x1b[0m"
+			body2 = seq + strings.ReplaceAll(body2, "\n", "\x1b[0m\n"+seq) + "\x1b[0m"
+		}
+		want := "\n" + prefix + body + "\n\n" + "\n" + prefix + body2 + "\n\n"
 		if got := out.String(); got != want {
 			t.Errorf("color=%t: got %q, want %q", color, got, want)
 		}
@@ -97,5 +104,41 @@ func TestQueueConsumesSteeringBeforeEarlierFollowUp(t *testing.T) {
 	}
 	if rows := a.queueRows(80); len(rows) != 0 {
 		t.Fatalf("delivered follow-up remains pinned: %#v", rows)
+	}
+}
+
+func TestDeliveredQueueVisibleWhileBrowsingInBothModes(t *testing.T) {
+	for _, cleanMode := range []bool{false, true} {
+		var output bytes.Buffer
+		v := terminal.NewChatWindow(&output, func() (int, int, int) { return 80, 1, 20 })
+		if cleanMode {
+			v.ToggleFocusedTools()
+		}
+		v.SetReading(true)
+		a := app{out: v, chatWindow: v}
+		a.enqueueMessage([]terminal.Part{{Text: "补充消息"}}, false)
+		if rows := a.queueRows(80); len(rows) == 0 || !strings.Contains(rows[0], "补充消息") {
+			t.Fatalf("queue: %v", rows)
+		}
+		prompts := a.takeQueuedPrompts(false)
+		a.showDeliveredPrompts(prompts, true)
+		if len(a.queueRows(80)) != 0 {
+			t.Fatal("delivered item still queued")
+		}
+		if got := ansi.Strip(v.Transcript(80)); !strings.Contains(got, "› 补充消息") {
+			t.Fatalf("clean=%v: %q", cleanMode, got)
+		}
+	}
+}
+
+func TestDeliveredQueuedImagesAreVisible(t *testing.T) {
+	for _, text := range []string{"", "请看"} {
+		var out bytes.Buffer
+		a := app{out: &out, lang: "en"}
+		a.showDeliveredPrompts([]chat.Prompt{{Text: text, Images: []chat.Image{{}, {}}}}, false)
+		got := ansi.Strip(out.String())
+		if !strings.Contains(got, "[2 image(s) attached]") || (text != "" && !strings.Contains(got, text)) {
+			t.Fatalf("text=%q output=%q", text, got)
+		}
 	}
 }

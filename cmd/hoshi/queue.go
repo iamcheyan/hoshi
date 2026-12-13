@@ -85,7 +85,7 @@ func (a *app) takeQueuedPrompts(followUp bool) []chat.Prompt {
 	remaining := a.queued[:0]
 	for _, message := range a.queued {
 		if message.FollowUp == followUp && (mode == "all" || len(prompts) == 0) {
-			prompts = append(prompts, chat.Prompt{Text: message.Text, Images: message.Images})
+			prompts = append(prompts, chat.Prompt{Text: message.Text, Images: message.Images, QueuedFollowUp: message.FollowUp})
 		} else {
 			remaining = append(remaining, message)
 		}
@@ -97,6 +97,17 @@ func (a *app) takeQueuedPrompts(followUp bool) []chat.Prompt {
 		a.refreshQueueDisplay()
 	}
 	return prompts
+}
+
+func (a *app) restoreUndeliveredPrompts(prompts []chat.Prompt) {
+	messages := make([]queuedMessage, 0, len(prompts))
+	for _, p := range prompts {
+		messages = append(messages, queuedMessage{Text: p.Text, Images: p.Images, FollowUp: p.QueuedFollowUp})
+	}
+	a.queueMu.Lock()
+	a.queued = append(messages, a.queued...)
+	a.queueMu.Unlock()
+	a.refreshQueueDisplay()
 }
 
 func (a *app) dropQueued(index int) {

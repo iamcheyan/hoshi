@@ -102,6 +102,38 @@ func TestResumeListsOnlyCurrentDirectoryHistory(t *testing.T) {
 	}
 }
 
+func TestResumeNativePiSkipsOtherWorkspacesAndKeepsContentSearch(t *testing.T) {
+	cwd := chdirProject(t)
+	dir := t.TempDir()
+	history := store.Store{PiDir: dir, Enabled: true}
+	here := newScopedPiSession(t, history)
+	other := here
+	func() {
+		previous, err := os.Getwd()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chdir(t.TempDir()); err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if err := os.Chdir(previous); err != nil {
+				t.Error(err)
+			}
+		}()
+		other = newScopedPiSession(t, history)
+	}()
+	a := app{history: history}
+	local, err := a.resumeSessions("saved prompt", false)
+	if err != nil || len(local) != 1 || local[0].ID != here.ID || local[0].Cwd != cwd || len(local[0].Turns) == 0 {
+		t.Fatalf("local content results = %+v, %v", local, err)
+	}
+	all, err := a.resumeSessions("saved prompt", true)
+	if err != nil || !containsSession(all, here.ID) || !containsSession(all, other.ID) {
+		t.Fatalf("global content results = %+v, %v", all, err)
+	}
+}
+
 func containsSession(sessions []store.Session, id string) bool {
 	for _, s := range sessions {
 		if s.ID == id {

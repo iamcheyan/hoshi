@@ -42,6 +42,7 @@ func (a *app) slashCommands() []slashCommand {
 		{"/eco", a.tr("本地模型节能模式", "Local-model ECO mode", "ローカルモデル ECO モード") + " [" + a.onOff(a.cfg.Eco) + "]", []string{"on", "off", "status"}},
 		{"/harness", a.tr("工具权限", "Tool permissions", "ツール権限") + " [" + a.harnessMode() + "]", []string{store.HarnessChat, store.HarnessReadOnly, store.HarnessFull}},
 		{"/settings", a.tr("打开设置菜单", "Open settings menu", "設定メニューを開く"), nil},
+		{"/login", a.tr("登录订阅服务", "Sign in to a subscription", "サブスクリプションにログイン"), nil},
 		{"/model", a.tr("选择或下载模型", "Select or download a model", "モデルを選択・ダウンロード"), nil},
 		{"/thinking", a.tr("切换推理模式", "Change thinking mode", "思考モードを変更") + " [" + thinkState + "]", []string{"off", "on", "auto"}},
 		{"/export", a.tr("导出会话", "Export a session", "会話を書き出す"), nil},
@@ -55,6 +56,7 @@ func (a *app) slashCommands() []slashCommand {
 		{"/resume", a.tr("恢复历史会话", "Resume a different session", "過去の会話を再開"), nil},
 		{"/queue", a.tr("查看或管理任务队列", "View or manage queued prompts", "キューの確認・管理"), []string{"restore", "drop", "steer", "later", "clear"}},
 		{"/style", a.tr("回答风格", "Response style", "回答スタイル") + " [" + styleState + "]", []string{"brief", "normal", "detailed"}},
+		{"/clean", a.tr("干净模式（收缩工具调用）", "Clean mode (collapse tool calls)", "クリーンモード（ツール呼び出しを折りたたむ）") + " [" + a.onOff(a.chatWindow != nil && a.chatWindow.FocusedTools()) + "]", nil},
 		{"/index", a.tr("工作区检索", "Workspace search", "ワークスペース検索") + " [" + indexState + "]", []string{"enable", "disable", "status", "build", "clear"}},
 		{"/plugins", a.tr("安装、启用或停用插件", "Install, enable or disable plugins", "プラグインの導入・有効化・無効化"), nil},
 		{"/web", a.tr("本地网页聊天服务", "Local web chat service", "ローカルWebチャット") + " [" + a.onOff(a.cfg.WebEnabled) + "]", []string{"on", "off"}},
@@ -150,7 +152,7 @@ func (a *app) suggestCommands(unknown string) []string {
 
 func (a *app) promptText(label string) (string, bool) {
 	a.line(label + " · " + a.tr("Ctrl+C 取消", "Ctrl+C cancels", "Ctrl+C で取消"))
-	parts, err := a.editor.Read(nil, nil, nil)
+	parts, err := a.editor.ReadText()
 	if err != nil {
 		if !errors.Is(err, terminal.ErrInterrupted) && !errors.Is(err, io.EOF) {
 			a.problem(err)
@@ -186,16 +188,35 @@ func (a *app) restoreSession(s store.Session) {
 	}
 }
 
-func (a *app) openSession(s store.Session) {
+func (a *app) openSession(s store.Session) bool {
+	if s.Pi != nil {
+		state := s.Pi.ContextState()
+		if state.Model != nil && state.Model.Provider == chat.XAIProvider && a.cfg.Provider != chat.XAIProvider {
+			a.cfg.Provider, a.cfg.PiProvider, a.cfg.Endpoint = chat.XAIProvider, chat.XAIProvider, chat.XAIEndpoint
+			a.backend = chat.NewStoredXAI(a.cfg.StateDir, a.cfg.ResponseTimeout)
+		} else if state.Model != nil && state.Model.Provider == chat.CodexProvider && a.cfg.Provider != chat.CodexProvider {
+			a.cfg.Provider, a.cfg.PiProvider, a.cfg.Endpoint = chat.CodexProvider, chat.CodexProvider, chat.CodexEndpoint
+			a.backend = chat.NewStoredCodex(a.cfg.StateDir, a.cfg.ResponseTimeout)
+		} else if state.Model != nil && state.Model.Provider != a.cfg.Provider && (a.cfg.Provider == chat.CodexProvider || a.cfg.Provider == chat.XAIProvider) {
+			a.problem(errors.New("select the session's provider with /model before resuming this session"))
+			return false
+		}
+	}
 	a.restoreSession(s)
 	if a.chatWindow != nil {
-		a.chatWindow.Reset()
+		a.chatWindow.Batch(func() {
+			a.chatWindow.Reset()
+			a.showTurns(0)
+			a.repaintFrame()
+		})
+		return true
 	}
 	if f, ok := a.out.(*os.File); ok && term.IsTerminal(int(f.Fd())) && os.Getenv("TERM") != "dumb" {
 		fmt.Fprint(a.out, "\x1b[2J\x1b[H")
 	}
 	a.showRestoredSession()
 	a.repaintFrame()
+	return true
 }
 
 func (a *app) resumeSession(s store.Session) {
@@ -204,11 +225,17 @@ func (a *app) resumeSession(s store.Session) {
 		a.browsePiSession(s)
 		return
 	}
-	a.openSession(s)
+	if !a.openSession(s) {
+		return
+	}
 	a.line(a.tr("已切换会话：", "Resumed session: ", "会話を再開しました：") + oneLine(s.Name))
 }
 
 func (a *app) showRestoredSession() {
+	if a.chatWindow != nil {
+		a.chatWindow.Batch(func() { a.showTurns(0) })
+		return
+	}
 	a.showTurns(0)
 }
 
@@ -227,6 +254,24 @@ func (a *app) commandOptions(command string, args []string) ([]string, bool) {
 		return args, true
 	}
 	switch command {
+	case "/login":
+		label := a.codexLoginLabel()
+		idx, err := a.editor.SelectSetting(a.tr("选择登录服务", "Choose sign-in service", "ログイン先を選択"), []string{label, "xAI · Grok"})
+		if err != nil || idx < 0 || idx > 1 {
+			return nil, false
+		}
+		if idx == 0 {
+			logged, _, statusErr := chat.CodexAccountLabel(a.cfg.StateDir)
+			if statusErr != nil {
+				a.problem(statusErr)
+				return nil, false
+			}
+			if logged {
+				a.codexAccountMenu()
+				return nil, false
+			}
+		}
+		return []string{[]string{"codex", "xai"}[idx]}, true
 	case "/lang":
 		languages := []string{"zh", "en", "ja"}
 		idx, err := a.editor.SelectSetting(a.tr("选择界面语言", "Choose interface language", "表示言語を選択")+" · "+a.lang,
@@ -664,7 +709,12 @@ func (a *app) writeTurns(out io.Writer, start int, showPrompt bool, status func(
 				fmt.Fprint(out, terminal.PromptPrefix)
 			}
 		}
-		fmt.Fprintln(out, strings.ReplaceAll(clean(historyPrompt(turn.User)), "\n", "\n"+terminal.ChatIndent))
+		body := strings.ReplaceAll(clean(historyPrompt(turn.User)), "\n", "\n"+terminal.ChatIndent)
+		if a.color && showPrompt && theme.Current().UserMessage != "" {
+			seq := "\x1b[" + theme.Current().UserMessage + "m"
+			body = seq + strings.ReplaceAll(body, "\n", "\x1b[0m\n"+seq) + "\x1b[0m"
+		}
+		fmt.Fprintln(out, body)
 		for j, img := range turn.Attachments {
 			status(fmt.Sprintf("  #%d %s · %d×%d · %d B", j+1, img.Name, img.Width, img.Height, img.Size))
 		}
@@ -732,11 +782,29 @@ func (a *app) sessionInfo() {
 	if a.history.Enabled && len(a.session.Turns) > 0 {
 		rows = append(rows, infoRow{tr("记录文件", "Transcript", "記録ファイル"), filepath.Join(a.history.Root, a.session.ID, "turns.jsonl")})
 	}
-	a.info(tr("会话信息", "Session Info", "会話情報"), rows...)
 	active := len(a.session.Turns) - min(a.session.ContextStart, len(a.session.Turns))
-	a.info(tr("消息", "Messages", "メッセージ"),
-		infoRow{tr("总轮次", "Turns", "ターン数"), fmt.Sprint(len(a.session.Turns))},
-		infoRow{tr("上下文轮次", "In context", "文脈内"), fmt.Sprint(active)})
+	messages := []infoRow{
+		{tr("总轮次", "Turns", "ターン数"), fmt.Sprint(len(a.session.Turns))},
+		{tr("上下文轮次", "In context", "文脈内"), fmt.Sprint(active)},
+	}
+	if a.editor != nil && a.editor.MenuCommand != "" {
+		usage, total, unknown, unpriced := a.sessionUsage()
+		rows = append(rows, messages...)
+		rows = append(rows,
+			infoRow{tr("输入 / 输出 / 总计", "Input / Output / Total", "入力 / 出力 / 合計"), fmt.Sprintf("%d / %d / %d", usage.InputTokens, usage.OutputTokens, usage.TotalTokens)},
+			infoRow{tr("缓存读 / 写 / 1h 写入", "Cache read / write / 1h", "キャッシュ読込 / 書込 / 1h"), fmt.Sprintf("%d / %d / %d", usage.CacheReadTokens, usage.CacheWriteTokens, usage.CacheWrite1hTokens)},
+			infoRow{tr("未知用量", "Unknown usage", "使用量不明"), fmt.Sprint(unknown)},
+			infoRow{tr("预估费用", "Estimated cost", "推定費用"), fmt.Sprintf(tr("≈US$%.8f · %d 次费用未知", "≈US$%.8f · %d unpriced", "≈US$%.8f · 料金不明 %d 件"), total, unpriced)},
+		)
+		items := make([]terminal.Choice, 0, len(rows))
+		for _, row := range rows {
+			items = append(items, terminal.Choice{Label: row.label, Right: row.value, Detail: row.value})
+		}
+		_, _ = a.editor.SelectMenu(tr("会话信息", "Session Info", "会話情報"), items, a.menuOptions(false))
+		return
+	}
+	a.info(tr("会话信息", "Session Info", "会話情報"), rows...)
+	a.info(tr("消息", "Messages", "メッセージ"), messages...)
 	a.showUsage()
 }
 
