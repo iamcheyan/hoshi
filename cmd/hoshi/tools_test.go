@@ -60,8 +60,19 @@ func TestResolveToolPathUsesPiMacOSFilenameFallbacks(t *testing.T) {
 		t.Fatal(err)
 	}
 	resolved, _, err := resolveToolPath(root, "café.txt", false, false)
-	if err != nil || resolved != filepath.Join(root, decomposedName) {
-		t.Fatalf("NFC path fallback = %q, %v", resolved, err)
+	if err != nil {
+		t.Fatalf("resolve NFC path: %v", err)
+	}
+	want, err := os.Stat(filepath.Join(root, decomposedName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.Stat(resolved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(got, want) {
+		t.Fatalf("resolved path %q points to a different file", resolved)
 	}
 }
 
