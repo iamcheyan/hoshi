@@ -37,8 +37,8 @@ func TestSetSwitchesCurrentTheme(t *testing.T) {
 }
 
 func TestThemesFillEveryRole(t *testing.T) {
-	for _, factory := range []func() Theme{Default, Blue} {
-		pal := factory()
+	for _, name := range Names() {
+		pal, _ := Lookup(name)
 		check := func(name, value string) {
 			if value == "" {
 				t.Errorf("%s: %s is empty", pal.Name, name)
@@ -63,6 +63,11 @@ func TestThemesFillEveryRole(t *testing.T) {
 		check("DiffRemoved", pal.DiffRemoved)
 		check("DiffContext", pal.DiffContext)
 		check("FocusBG", pal.FocusBG)
+		check("ScrollbarTrackBG", pal.ScrollbarTrackBG)
+		check("ScrollbarThumbBG", pal.ScrollbarThumbBG)
+		if pal.ScrollbarTrackBG == pal.ScrollbarThumbBG {
+			t.Errorf("%s: scrollbar track and thumb must differ", pal.Name)
+		}
 		check("NoticeFG", pal.NoticeFG)
 		check("NoticeBG", pal.NoticeBG)
 	}
@@ -70,6 +75,9 @@ func TestThemesFillEveryRole(t *testing.T) {
 
 func TestBlueIsBlueAndKeepsDefaultIntact(t *testing.T) {
 	blue := Blue()
+	if blue.MenuBG != blue.Background {
+		t.Fatalf("blue menus must match the background: %q != %q", blue.MenuBG, blue.Background)
+	}
 	if blue.Prompt == Default().Prompt || blue.Accent == Default().Accent || blue.FooterBG == "" {
 		t.Fatalf("blue must differ from the default chrome: %+v", blue)
 	}
@@ -78,5 +86,14 @@ func TestBlueIsBlueAndKeepsDefaultIntact(t *testing.T) {
 	}
 	if blue.DiffAdded == "" || blue.DiffAdded == Default().DiffAdded {
 		t.Fatal("blue should use its own diff colors")
+	}
+}
+
+func TestScrollbarUsesThemeSpecificColors(t *testing.T) {
+	if Default().ScrollbarTrackBG != "48;2;18;18;18" || Default().ScrollbarThumbBG != "48;2;255;255;0" {
+		t.Fatal("default scrollbar palette changed unexpectedly")
+	}
+	if Blue().ScrollbarTrackBG != "48;2;0;0;170" || Blue().ScrollbarThumbBG != "48;2;95;255;255" {
+		t.Fatal("blue scrollbar no longer matches blue palette")
 	}
 }

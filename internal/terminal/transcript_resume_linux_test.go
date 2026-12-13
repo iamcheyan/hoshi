@@ -5,12 +5,15 @@ package terminal
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/iamcheyan/hoshi/internal/chat"
 	"golang.org/x/sys/unix"
 	"golang.org/x/term"
@@ -65,7 +68,7 @@ func waitForPTYSequence(t *testing.T, master int, sequence string) string {
 		n, err := unix.Read(master, buffer)
 		if err == nil && n > 0 {
 			output.Write(buffer[:n])
-			if strings.Contains(output.String(), sequence) {
+			if strings.Contains(output.String(), sequence) || strings.Contains(ansi.Strip(output.String()), sequence) {
 				return output.String()
 			}
 		} else if err != nil && err != unix.EAGAIN && err != unix.EWOULDBLOCK {
@@ -145,6 +148,31 @@ func TestFullscreenReaderKeepsImageDraft(t *testing.T) {
 	}
 }
 
+func TestReaderLeaderQuit(t *testing.T) {
+	master, slave := openScrollPTY(t)
+	var out lockedOutput
+	editor := New(slave, &out)
+	policy := DefaultBrowserPolicy()
+	editor.BrowserPolicy = &policy
+	editor.Suggest = func(string) []Completion { return []Completion{{Value: "/quit", Label: "/quit Quit Hoshi"}} }
+	done := make(chan error, 1)
+	go func() { done <- editor.BrowseTranscript(func(int) string { return "hello" }) }()
+	waitForRawPTY(t, slave)
+	if _, err := unix.Write(master, []byte(" qq")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if !errors.Is(err, io.EOF) {
+			t.Fatalf("quit = %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("reader did not quit")
+	}
+	if !strings.Contains(out.String(), "Quit Hoshi") {
+		t.Fatal("leader menu missing")
+	}
+}
 func TestReaderClickAfterScrollUsesDocumentRow(t *testing.T) {
 	master, slave := openScrollPTY(t)
 	var out bytes.Buffer

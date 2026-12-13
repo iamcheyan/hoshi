@@ -16,12 +16,18 @@ import (
 
 // Choice keeps searchable session text out of the rendered label.
 type Choice struct {
-	Label   string
-	Search  string
-	Sort    string
-	Right   string
-	Detail  string
-	Current bool
+	Label        string
+	Search       string
+	Sort         string
+	Right        string
+	Detail       string
+	TableColumns []string // Optional complete row for a multi-column picker.
+	Columns      []string
+	Current      bool
+	Favorite     bool
+	Favoritable  bool
+	SearchLazy   func() string
+	FavoriteKey  string
 }
 
 // MenuOptions describes the controls shown in a temporary picker.
@@ -29,6 +35,11 @@ type MenuOptions struct {
 	SearchHint, Empty, Controls, SortHint string
 	SortLabels                            [3]string
 	Sortable                              bool
+	Large                                 bool // Centered, spacious picker with a fixed details area.
+	ColumnHeaders                         []string
+	SessionColumns                        bool // Prioritize type, title, model and time.
+	ToggleFavorite                        func(index int, favorite bool) error
+	FavoriteTabs                          [2]string
 	Refresh                               func() bool // Refreshes live row values on the terminal input thread.
 }
 
@@ -82,31 +93,10 @@ func (e *Editor) SelectSessions(title string, items []Choice, initial ...int) (i
 }
 
 func (e *Editor) selectItemsInlineMode(title string, items []Choice, wrap, quiet bool, menu MenuOptions, initial ...int) (int, error) {
-	withBack := quiet && e.anchor.active && e.MenuCommand != ""
-	e.MenuBackRequested = false
-	if withBack {
-		original := items
-		label := e.MenuBackLabel
-		if label == "" {
-			label = "Back"
-		}
-		items = append([]Choice{{Label: "‹ " + label}}, items...)
-		if len(initial) > 0 {
-			initial = []int{max(0, initial[0]) + 1}
-		} else {
-			initial = []int{1}
-		}
-		if menu.Refresh != nil {
-			refresh := menu.Refresh
-			menu.Refresh = func() bool {
-				changed := refresh()
-				if changed {
-					copy(items[1:], original)
-				}
-				return changed
-			}
-		}
+	if quiet && e.anchor.active && e.MenuCommand != "" {
+		menu.Large = true
 	}
+	e.MenuBackRequested = false
 	options := make([]string, len(items))
 	searchText := make([]string, len(items))
 	for i, item := range items {
@@ -128,28 +118,32 @@ func (e *Editor) selectItemsInlineMode(title string, items []Choice, wrap, quiet
 	if wrap {
 		filter = filterLabels
 	}
+	lazyLoaded := false
 	baseFilter := filter
-	if withBack {
-		filter = func(labels []string, query string) []int {
-			filtered := baseFilter(labels[1:], query)
-			result := []int{0}
-			for _, i := range filtered {
-				result = append(result, i+1)
+	filter = func(labels []string, query string) []int {
+		if query != "" && !lazyLoaded {
+			for i, item := range items {
+				if item.SearchLazy != nil {
+					searchText[i] += " " + item.SearchLazy()
+				}
 			}
-			return result
+			lazyLoaded = true
 		}
+		return baseFilter(labels, query)
 	}
 	filtered := filter(searchText, "")
 	sortMode := 0
 	applySort := func(indices []int, sortMode int) []int {
 		result := append([]int(nil), indices...)
+		if menu.ToggleFavorite != nil {
+			sort.SliceStable(result, func(i, j int) bool {
+				return items[result[i]].Favorite && !items[result[j]].Favorite
+			})
+		}
 		if !menu.Sortable || sortMode == 0 {
 			return result
 		}
 		sort.SliceStable(result, func(i, j int) bool {
-			if withBack && (result[i] == 0 || result[j] == 0) {
-				return result[i] == 0 && result[j] != 0
-			}
 			left, right := items[result[i]].Sort, items[result[j]].Sort
 			if left == "" {
 				left = options[result[i]]
@@ -165,6 +159,7 @@ func (e *Editor) selectItemsInlineMode(title string, items []Choice, wrap, quiet
 		})
 		return result
 	}
+	filtered = applySort(filtered, sortMode)
 	selected := 0
 	for i, index := range filtered {
 		if index == initialIdx {
@@ -172,15 +167,7 @@ func (e *Editor) selectItemsInlineMode(title string, items []Choice, wrap, quiet
 			break
 		}
 	}
-	choice, err := e.selectItemsInline(title, items, options, searchText, filtered, selected, wrap, quiet, menu, sortMode, applySort, filter)
-	if withBack && err == nil {
-		if choice == 0 {
-			e.MenuBackRequested = true
-			return -1, errors.New("selection canceled")
-		}
-		return choice - 1, nil
-	}
-	return choice, err
+	return e.selectItemsInline(title, items, options, searchText, filtered, selected, wrap, quiet, menu, sortMode, applySort, filter)
 }
 
 func (e *Editor) selectItemsInline(title string, items []Choice, options, searchText []string, filtered []int, selected int, wrap, quiet bool, menu MenuOptions, sortMode int, applySort func([]int, int) []int, filter func([]string, string) []int) (int, error) {
@@ -218,6 +205,23 @@ func (e *Editor) selectItemsInline(title string, items []Choice, options, search
 	if popup {
 		_, height = terminalSize(fd)
 	}
+	favoritesOnly := false
+	if menu.ToggleFavorite != nil {
+		baseFilter := filter
+		filter = func(labels []string, query string) []int {
+			indices := baseFilter(labels, query)
+			if !favoritesOnly {
+				return indices
+			}
+			result := indices[:0]
+			for _, i := range indices {
+				if items[i].Favoritable && items[i].Favorite {
+					result = append(result, i)
+				}
+			}
+			return result
+		}
+	}
 	chrome := min(len(titleLines), max(1, height-3)) + 1
 	if panel {
 		chrome = 3 // heading, search, keyboard help
@@ -230,20 +234,56 @@ func (e *Editor) selectItemsInline(title string, items []Choice, options, search
 	var rows []string
 	rendered := false
 	var popupScreen screen
+	if !e.InAltScreen && !e.readerMouse {
+		_, _ = io.WriteString(e.out, "\x1b[?1000h\x1b[?1006h")
+		defer io.WriteString(e.out, "\x1b[?1006l\x1b[?1000l")
+	}
 	if popup {
-		defer e.enableReaderMouse()()
-		popupScreen = screen{out: e.out, fd: fd, anchor: &e.anchor, color: e.Color, popupPinFirst: true, composer: e.ComposerRows, restore: e.RestoreFrame, restoreRegion: e.RestoreRegion, paintOverlay: e.PaintOverlay}
-		defer func() { _ = popupScreen.clearPopup(); e.PaintBottom() }()
+		popupScreen = screen{out: e.out, fd: fd, anchor: &e.anchor, color: e.Color, composer: e.ComposerRows, restore: e.RestoreFrame, restoreRegion: e.RestoreRegion, paintOverlay: e.PaintOverlay}
+		popupScreen.popupLarge = menu.Large
+		popupScreen.popupTitle = title
+		popupScreen.popupControls = menu.Controls
+		if popupScreen.popupControls == "" {
+			popupScreen.popupControls = "↑↓ Move · Enter Select · Esc Back"
+		}
+		if menu.Sortable && menu.SortHint != "" {
+			popupScreen.popupControls += " · " + menu.SortHint
+		}
+		popupScreen.popupHeaders = menu.ColumnHeaders
+		popupScreen.popupSessionColumns = menu.SessionColumns
+		popupScreen.popupSearchHint = menu.SearchHint
+		if popupScreen.popupSearchHint == "" {
+			popupScreen.popupSearchHint = "Type to filter"
+		}
+		defer func() {
+			_, _ = io.WriteString(e.out, "\x1b[?25l\x1b[0 q")
+			_ = popupScreen.clearPopup()
+			e.PaintBottom()
+		}()
 	} else if docked {
 		defer e.closeCommandMenu()
 	} else if e.InlineSelection != nil {
 		defer func() { _ = e.InlineSelection(nil, "") }()
 	}
+	for _, item := range items {
+		if item.Current {
+			popupScreen.popupCurrent = "✓ " + singleLine(ansi.Strip(item.Label))
+			break
+		}
+	}
+	var previousCommand string
+	var previousCommandPosition [2]int
 	writeRows := func() error {
 		if popup {
+			if menu.ToggleFavorite != nil {
+				popupScreen.popupTabs = menu.FavoriteTabs
+				popupScreen.popupFavoriteTab = favoritesOnly
+			}
 			popupScreen.suggestions = make([]Completion, len(filtered))
+			popupScreen.popupChoices = make([]Choice, len(filtered))
 			for i, index := range filtered {
 				item := items[index]
+				popupScreen.popupChoices[i] = item
 				label, hint, _ := strings.Cut(item.Label, "\x00")
 				if item.Right != "" {
 					hint = item.Right
@@ -254,12 +294,16 @@ func (e *Editor) selectItemsInline(title string, items []Choice, options, search
 				if hint != "" {
 					label += " (" + hint + ")"
 				}
+				if menu.Large && item.Detail != "" && item.Detail != item.Label {
+					label += "  ·  " + item.Detail
+				}
 				popupScreen.suggestions[i] = Completion{Label: singleLine(ansi.Strip(label))}
 			}
 			if len(filtered) == 0 {
 				popupScreen.suggestions = []Completion{{Label: "No matches"}}
 			}
 			popupScreen.selected = selected
+			popupScreen.popupQuery = query
 			popupScreen.popupDetail = ""
 			if len(filtered) > 0 {
 				popupScreen.popupDetail = singleLine(ansi.Strip(items[filtered[selected]].Detail))
@@ -270,10 +314,29 @@ func (e *Editor) selectItemsInline(title string, items []Choice, options, search
 				command += " " + singleLine(ansi.Strip(query))
 			}
 			row := e.anchor.height - e.anchor.lines - max(1, e.anchor.composer) + 1
-			if _, err := fmt.Fprintf(e.out, "\x1b7\x1b[%d;1H\x1b[2K%s\x1b8", row, ansi.Truncate(command, max(0, w-1), "…")); err != nil {
+			if command != previousCommand || previousCommandPosition != [2]int{row, w} {
+				var frame strings.Builder
+				fmt.Fprintf(&frame, "\x1b7\x1b[%d;1H", row)
+				writeVisibleRow(&frame, ansi.Truncate(command, max(0, w-1), "…"), w, themeBackgroundSeq())
+				frame.WriteString("\x1b8")
+				if err := writeSynchronizedFrame(e.out, frame.String()); err != nil {
+					return err
+				}
+				previousCommand, previousCommandPosition = command, [2]int{row, w}
+			}
+			if err := popupScreen.drawPopup(nil, w, h); err != nil {
 				return err
 			}
-			return popupScreen.drawPopup(nil, w, h)
+			if popupScreen.popupLargeDrawn {
+				queryWidth := visibleWidth(ansi.Truncate(singleLine(ansi.Strip(query)), max(0, popupScreen.popupWidth-5), "…"))
+				searchRow := popupScreen.popupTop + 2
+				if popupScreen.popupHeight >= 12 {
+					searchRow++
+				}
+				_, err := fmt.Fprintf(e.out, "\x1b[%d;%dH\x1b[5 q\x1b[?25h", searchRow, popupScreen.popupLeft+2+queryWidth)
+				return err
+			}
+			return nil
 		}
 		if docked {
 			return e.drawCommandMenu(query, rows)
@@ -302,6 +365,16 @@ func (e *Editor) selectItemsInline(title string, items []Choice, options, search
 			}
 		}
 		rows = rows[:0]
+		displayTitle := title
+		if menu.ToggleFavorite != nil {
+			all, favorite := menu.FavoriteTabs[0], menu.FavoriteTabs[1]
+			if favoritesOnly {
+				favorite = "[" + favorite + "]"
+			} else {
+				all = "[" + all + "]"
+			}
+			displayTitle += " · " + all + "  " + favorite + " ←→"
+		}
 		if panel {
 			if popup {
 				return writeRows()
@@ -315,7 +388,7 @@ func (e *Editor) selectItemsInline(title string, items []Choice, options, search
 			if docked {
 				rows = renderCommandMenu(items, filtered, selected, start, listRows, width-1, menu, sortMode, e.Color)
 			} else {
-				rows = renderMenuPanel(items, filtered, selected, start, listRows, min(112, width-1), title, query, menu, sortMode, details, e.Color)
+				rows = renderMenuPanel(items, filtered, selected, start, listRows, min(112, width-1), displayTitle, query, menu, sortMode, details, e.Color)
 			}
 			return writeRows()
 		}
@@ -388,17 +461,29 @@ func (e *Editor) selectItemsInline(title string, items []Choice, options, search
 			return -1, err
 		}
 		switch k {
+		case keyWheelUp, keyWheelDown:
+			if len(filtered) == 0 {
+				continue
+			}
+			if k == keyWheelUp {
+				selected = max(0, selected-1)
+			} else {
+				selected = min(len(filtered)-1, selected+1)
+			}
 		case keyMousePress:
 			if !popup {
 				continue
 			}
 			col, row, ok := mousePosition(text)
 			index := row - popupScreen.popupTop
+			if popupScreen.popupLargeDrawn {
+				index -= popupScreen.popupListOffset
+			}
 			if !ok || col < popupScreen.popupLeft-1 || col >= popupScreen.popupLeft-1+popupScreen.popupWidth || index < 0 || index >= popupScreen.popupContentHeight {
 				continue
 			}
 			selected = popupScreen.popupScroll + index
-			if index == 0 {
+			if index == 0 && popupScreen.popupPinFirst {
 				selected = 0
 			}
 			if selected >= len(filtered) {
@@ -410,6 +495,35 @@ func (e *Editor) selectItemsInline(title string, items []Choice, options, search
 				return -1, err
 			}
 			return choice, nil
+		case 6: // Ctrl+F toggles the highlighted favorite without leaving the picker.
+			if menu.ToggleFavorite == nil || len(filtered) == 0 {
+				continue
+			}
+			index := filtered[selected]
+			if !items[index].Favoritable {
+				continue
+			}
+			favorite := !items[index].Favorite
+			if err := menu.ToggleFavorite(index, favorite); err != nil {
+				return -1, err
+			}
+			items[index].Favorite = favorite
+			filtered = applySort(filter(searchText, query), sortMode)
+			for i, candidate := range filtered {
+				if candidate == index {
+					selected = i
+					break
+				}
+			}
+			selected = min(selected, max(0, len(filtered)-1))
+		case keyLeft, keyRight:
+			if menu.ToggleFavorite == nil {
+				continue
+			}
+			favoritesOnly = k == keyRight
+			filtered = applySort(filter(searchText, query), sortMode)
+			selected, start = 0, 0
+			popupScreen.popupScroll = 0
 		case 19:
 			if !menu.Sortable {
 				continue
@@ -457,18 +571,12 @@ func (e *Editor) selectItemsInline(title string, items []Choice, options, search
 				query = query[:len(query)-size]
 				filtered = applySort(filter(searchText, query), sortMode)
 				selected, start = 0, 0
-				if quiet && e.anchor.active && e.MenuCommand != "" && len(filtered) > 1 {
-					selected = 1
-				}
 			}
 		case keyText, keyPaste:
 			if text != "" {
 				query += singleLine(text)
 				filtered = applySort(filter(searchText, query), sortMode)
 				selected, start = 0, 0
-				if quiet && e.anchor.active && e.MenuCommand != "" && len(filtered) > 1 {
-					selected = 1
-				}
 			}
 		}
 		if err := draw(); err != nil {
@@ -582,6 +690,13 @@ func renderMenuPanel(items []Choice, filtered []int, selected, start, visible, w
 		case idx < len(filtered):
 			item := items[filtered[idx]]
 			label, hint, _ := strings.Cut(item.Label, "\x00")
+			if item.Favoritable {
+				if item.Favorite {
+					label = "★ " + label
+				} else {
+					label = "  " + label
+				}
+			}
 			if item.Right != "" {
 				hint = item.Right
 			}

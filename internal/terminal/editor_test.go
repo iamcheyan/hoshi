@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/iamcheyan/hoshi/internal/chat"
 	"github.com/iamcheyan/hoshi/internal/theme"
 )
@@ -136,6 +137,21 @@ func TestSubmittedPromptContinuationStaysUnderTextColumn(t *testing.T) {
 	}
 }
 
+func TestSubmittedMultilineUserColorSurvivesTranscriptRows(t *testing.T) {
+	var out bytes.Buffer
+	v := NewChatWindow(&out, func() (int, int, int) { return 18, 1, 10 })
+	s := screen{out: v, color: true, promptOnSubmit: true, transcriptOutput: true}
+	if err := s.submit(cellsFor("第一行长内容长内容长内容\n第二行中文"), nil, false); err != nil {
+		t.Fatal(err)
+	}
+	seq := "\x1b[" + theme.Current().UserMessage + "m"
+	for _, row := range strings.Split(v.Transcript(18), "\n") {
+		if strings.TrimSpace(ansi.Strip(row)) != "" && !strings.Contains(row, seq) {
+			t.Errorf("row missing user color: %q", row)
+		}
+	}
+}
+
 func TestChatOutputKeepsSoftWrappedPromptLogical(t *testing.T) {
 	var out bytes.Buffer
 	s := screen{out: &out, promptOnSubmit: true, transcriptOutput: true}
@@ -221,6 +237,29 @@ func TestPlaceholderUsesCompactPromptWithoutPrintingCursorGlyph(t *testing.T) {
 	got := out.String()
 	if !strings.Contains(got, PromptPrefix) || !strings.Contains(got, s.placeholder) || strings.Contains(got, "│") {
 		t.Fatalf("prompt/placeholder output = %q", got)
+	}
+}
+
+func TestComposerPromptRemainsVisibleWhenScrolled(t *testing.T) {
+	var out bytes.Buffer
+	anchor := bottomAnchor{active: true, width: 80, height: 24, lines: 1, composer: 1}
+	s := screen{out: &out, fd: -1, composer: 1, anchor: &anchor, color: true}
+	text := "第一行\n二\n三\n四\n五\n六\n七\n末尾"
+	cells := cellsFor(text)
+	if err := s.redraw(prompt, cells, len(cells), nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.composerRows) == 0 || !strings.HasPrefix(s.composerRows[0], prompt) {
+		t.Fatalf("missing prompt: %#v", s.composerRows)
+	}
+	if !strings.Contains(ansi.Strip(strings.Join(s.composerRows, "\n")), "末尾") {
+		t.Fatalf("missing cursor row: %#v", s.composerRows)
+	}
+	if err := s.redraw(prompt, cells, 0, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(s.composerRows[0], prompt+"第一行") {
+		t.Fatalf("scroll to start: %#v", s.composerRows)
 	}
 }
 

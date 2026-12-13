@@ -2,10 +2,11 @@ package terminal
 
 import (
 	"bytes"
-	"golang.org/x/sys/unix"
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestKeyboardReadingReturnsToDraft(t *testing.T) {
@@ -26,7 +27,7 @@ func TestKeyboardReadingReturnsToDraft(t *testing.T) {
 			done := make(chan []Part, 1)
 			go func() { parts, _ := e.Read(nil, nil, nil); done <- parts }()
 			waitForRawPTY(t, slave)
-			if _, err := unix.Write(master, []byte("draft"+tc.keys+"!\r")); err != nil {
+			if _, err := unix.Write(master, []byte("draft"+tc.keys+"i!\r")); err != nil {
 				t.Fatal(err)
 			}
 			select {

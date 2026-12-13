@@ -30,6 +30,7 @@ theme = "default"
 | 角色 | 影响区域 |
 | --- | --- |
 | `Prompt` / `Accent` | 输入提示符 `❯`、标题、强调文字 |
+| `UserMessage` | 已发送的用户问题正文；不改变 AI 回答和输入框草稿的颜色 |
 | `Info` | 斜杠命令选中项、复选清单焦点、阅读模式帮助行 |
 | `Muted` | 状态文字、耗时、占位提示、代码围栏、diff 上下文 |
 | `Success` / `Error` / `Warning` | 工具成功标记、错误文本、上下文用量告警 |
@@ -37,6 +38,7 @@ theme = "default"
 | `MarkdownMuted` / `MarkdownMarker` / `MarkdownHeading` / `MarkdownLink` / `MarkdownCode` / `MarkdownString` | 回复中的引用、列表符号、标题、链接、代码 |
 | `DiffAdded` / `DiffRemoved` / `DiffContext` | `write`/`edit` 的差异预览 |
 | `FocusBG` | 阅读模式当前行整行背景 |
+| `ScrollbarTrackBG` / `ScrollbarThumbBG` | 阅读视口滚动条轨道与滑块背景；各主题分别设置 |
 | `NoticeFG` / `NoticeBG` | 右上角浮动通知 |
 | `FooterFG` / `FooterBG` | 固定状态栏（为空表示不填充背景） |
 

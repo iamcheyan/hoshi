@@ -7,7 +7,15 @@ import (
 	"time"
 )
 
+// ActivityCall is structured tool metadata for local, lossless summaries.
+// Names are tool identifiers only; arguments and results are never included.
+type ActivityCall struct {
+	Name                     string
+	Running, Failed, Stopped bool
+}
+
 type Activity struct {
+	Calls             []ActivityCall
 	Title, Note, Body string
 	Children          []Activity
 	Start             time.Time

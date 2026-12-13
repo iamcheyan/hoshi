@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"golang.org/x/term"
@@ -17,8 +18,8 @@ func busyBrowserAction(policy *BrowserPolicy, k key, text string) string {
 	return ""
 }
 
-// WatchBusyBrowser listens for interruption, busy queue submission, and the
-// plugin's browse binding while a model is running.
+// WatchBusyBrowser handles transcript navigation, draft edits, queue submission,
+// and interruption while a model is running.
 func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pause <-chan bool, before, after func(), interrupt func(), saved *[]Part, uiLock func() func()) error {
 	if e == nil || e.in == nil || (e.BrowserPolicy == nil && e.OnScroll == nil && e.OnScrollLines == nil && e.BusyQueue == nil) || e.Transcript == nil || !term.IsTerminal(int(e.in.Fd())) {
 		return nil
@@ -38,7 +39,7 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 		s.placeholder = e.BusyPlaceholder
 	}
 	e.activeScreen = &s
-	defer func() { e.activeScreen = nil }()
+	defer func() { e.closeContextPopup(); e.activeScreen = nil }()
 	paused := false
 	d := newDraft(*saved)
 	defer func() { *saved = d.parts() }()
@@ -51,7 +52,7 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 			return nil
 		}
 		s.suggestions = nil
-		if complete && e.Suggest != nil && d.plainSingleLine() && d.pos == len(d.cells) {
+		if complete && !e.ModalEditing && e.Suggest != nil && d.plainSingleLine() && d.pos == len(d.cells) {
 			current := d.plainText()
 			if current != dismissed {
 				s.suggestions = e.Suggest(current)
@@ -69,11 +70,24 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 				s.busySuffix = e.BusyLabel + s.busySuffix
 			}
 		}
+		s.passiveCursor = e.ModalEditing && !s.composerFocus
+		s.steadyCursor = true
 		return s.redraw(lead, d.cells, d.pos, e.draftLabel)
 	}
 	repaint := func() error { return drawDraft(true) }
 	if err := repaint(); err != nil {
 		return err
+	}
+	interruptOrClear := func() {
+		if len(d.cells) > 0 {
+			d = draft{}
+			s.composerRows = nil
+			_ = drawDraft(false)
+			return
+		}
+		if interrupt != nil {
+			interrupt()
+		}
 	}
 	openReader := func(initial key) error {
 		if before != nil {
@@ -81,7 +95,7 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 		}
 		previousTranscript, previousExport := e.Transcript, e.TranscriptExport
 		e.Transcript, e.TranscriptExport = previousTranscript, nil
-		browseErr := e.browseTranscriptUntil(fd, pause, stop, interrupt, initial, func() error { return drawDraft(false) })
+		browseErr := e.browseTranscriptUntil(fd, pause, stop, interruptOrClear, initial, func() error { return drawDraft(false) })
 		e.Transcript, e.TranscriptExport = previousTranscript, previousExport
 		if e.resumeReader != nil && e.InAltScreen {
 			return browseErr
@@ -98,11 +112,10 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 		if e.resumeReader != nil {
 			return nil
 		}
-		if err := repaint(); err != nil {
-			return errors.Join(browseErr, err)
-		}
 		return browseErr
 	}
+	modal := e.ModalEditing && e.BrowserPolicy != nil
+	normal, initial := modal, keyIgnore
 	for {
 		if paused {
 			select {
@@ -122,6 +135,31 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 		case paused = <-pause:
 			continue
 		default:
+		}
+		if normal {
+			s.composerFocus = false
+			s.composerRows = nil
+			if err := drawDraft(false); err != nil {
+				return err
+			}
+			err := openReader(initial)
+			initial = keyIgnore
+			if errors.Is(err, errBusyBrowserPaused) {
+				paused = true
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			if e.resumeReader != nil {
+				return nil
+			}
+			normal = false
+			s.composerFocus = true
+			s.composerRows = nil
+			if err := repaint(); err != nil {
+				return err
+			}
 		}
 		if e.input.r.Buffered() == 0 {
 			ready, waitErr := waitTerminalInput(fd, 75*time.Millisecond)
@@ -163,6 +201,25 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 		if k == keyBrowse {
 			continue
 		}
+		if e.contextPopupHeight > 0 && (k == keyWheelUp || k == keyWheelDown) {
+			unlock := uiLock()
+			handled := e.scrollContextPopup(k, text)
+			unlock()
+			if handled {
+				continue
+			}
+		}
+		if k == 0x1b && e.contextPopupHeight > 0 {
+			unlock := uiLock()
+			e.closeContextPopup()
+			unlock()
+			continue
+		}
+		if k != keyMousePress && k != keyMouseRelease && k != keyMouseDrag && e.contextPopupHeight > 0 {
+			unlock := uiLock()
+			e.closeContextPopup()
+			unlock()
+		}
 		if k == 0x1b {
 			e.wheelScrollInterrupted(k)
 		}
@@ -179,12 +236,19 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 			continue
 		}
 		if e.BrowserPolicy != nil && e.startsReading(k, len(s.suggestions) > 0) {
+			if modal {
+				normal, initial = true, k
+				continue
+			}
 			err := openReader(k)
 			if errors.Is(err, errBusyBrowserPaused) {
 				paused = true
 				continue
 			}
-			if err != nil {
+			if err != nil || e.resumeReader != nil {
+				return err
+			}
+			if err := repaint(); err != nil {
 				return err
 			}
 			continue
@@ -241,8 +305,10 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 				continue
 			}
 			preferredColumn = -1
-			if k == '\r' || k == '\n' {
-				if d.plainSingleLine() && len(d.plainText()) > 0 && d.plainText()[0] == '/' && d.plainText() != "/queue restore" {
+			if (k == '\r' || k == '\n' || k == keyFollowUp) && d.plainSingleLine() {
+				command := d.plainText()
+				name, _, _ := strings.Cut(command, " ")
+				if strings.HasPrefix(name, "/") && !strings.Contains(name[1:], "/") && command != "/queue restore" {
 					// Commands belong to the idle editor; preserve them as its draft.
 					if err := repaint(); err != nil {
 						return err
@@ -254,11 +320,12 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 				dismissed = ""
 				selected = 0
 			}
-			if !e.busyKeyDraft(k, text, &d) {
-				if interrupt != nil {
-					interrupt()
-				}
-			} else if err := repaint(); err != nil {
+			e.busyKeyDraft(k, text, &d)
+			if modal && (k == '\r' || k == '\n' || k == keyFollowUp) && len(d.cells) == 0 {
+				normal = true
+				continue
+			}
+			if err := repaint(); err != nil {
 				return err
 			}
 			continue
@@ -267,9 +334,7 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 		switch busyBrowserAction(e.BrowserPolicy, k, text) {
 		case "interrupt":
 			e.input.alt = false
-			if interrupt != nil {
-				interrupt()
-			}
+			interruptOrClear()
 			continue
 		}
 		if k == 0x1b {

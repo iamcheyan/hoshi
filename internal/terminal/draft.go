@@ -286,6 +286,16 @@ func (d *draft) parts() []Part {
 	return result
 }
 
+// hasMessageContent treats pasted text like typed text, while preserving attachments.
+func hasMessageContent(parts []Part) bool {
+	for _, p := range parts {
+		if p.Image != nil || p.File != nil || strings.TrimSpace(p.Text) != "" || (p.Paste != nil && strings.TrimSpace(*p.Paste) != "") {
+			return true
+		}
+	}
+	return false
+}
+
 func (d *draft) atBoundary() bool {
 	return d.pos == 0 || d.cells[d.pos-1].atomic() || strings.TrimSpace(d.cells[d.pos-1].Text) == ""
 }

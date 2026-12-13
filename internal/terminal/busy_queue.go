@@ -18,8 +18,11 @@ func (e *Editor) busyKeyDraft(k key, text string, d *draft) bool {
 			*d = draft{}
 			return e.busyKeyDraft(keyDequeue, "", d)
 		}
-		if len(d.cells) > 0 && e.BusyQueue != nil {
-			e.BusyQueue(d.parts(), k == keyFollowUp)
+		parts := d.parts()
+		if hasMessageContent(parts) && e.BusyQueue != nil {
+			e.BusyQueue(parts, k == keyFollowUp)
+		}
+		if !hasMessageContent(parts) || e.BusyQueue != nil {
 			*d = draft{}
 		}
 	case keyDequeue:

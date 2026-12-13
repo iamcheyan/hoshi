@@ -12,6 +12,9 @@ import (
 	"sync"
 )
 
+// SearchHighlight is the black-on-gold treatment shared by all search results.
+const SearchHighlight = "30;48;2;255;215;0"
+
 // Theme is one complete UI palette. Every field is an SGR parameter string
 // without the surrounding escape sequence; an empty value means "terminal
 // default".
@@ -19,13 +22,14 @@ type Theme struct {
 	Name string
 
 	// Chrome: prompts, headings, hints and status text.
-	Prompt  string
-	Accent  string
-	Info    string
-	Muted   string
-	Success string
-	Error   string
-	Warning string
+	Prompt      string
+	UserMessage string
+	Accent      string
+	Info        string
+	Muted       string
+	Success     string
+	Error       string
+	Warning     string
 
 	// Tool output: ordinary tool names and the XERJ/semantic-search accent.
 	Tool       string
@@ -48,30 +52,36 @@ type Theme struct {
 	// floating notification; FooterFG/FooterBG paint the pinned status bar.
 	// Background fills the full-screen surface; empty leaves the terminal
 	// default. Only full-screen themes set it.
-	Foreground     string
-	MenuFG         string
-	MenuBG         string
-	MenuSelectedFG string
-	MenuSelectedBG string
-	Background     string
-	FocusBG        string
-	NoticeFG       string
-	NoticeBG       string
-	FooterFG       string
-	FooterBG       string
+	Foreground      string
+	MenuFG          string
+	MenuBG          string
+	MenuSelectedFG  string
+	MenuSelectedBG  string
+	Background      string
+	FocusBG         string
+	ComposerBG      string
+	ComposerFocusBG string
+	// Scrollbar colors are background SGR roles, selected independently by each theme.
+	ScrollbarTrackBG string
+	ScrollbarThumbBG string
+	NoticeFG         string
+	NoticeBG         string
+	FooterFG         string
+	FooterBG         string
 }
 
 // Default reproduces Hoshi's original palette.
 func Default() Theme {
 	return Theme{
 		Name:   "default",
-		Prompt: "1;35", Accent: "1;35", Info: "36", Muted: "90",
+		Prompt: "1;35", UserMessage: "38;5;153", Accent: "1;35", Info: "36", Muted: "90",
 		Success: "32", Error: "31", Warning: "33",
 		Tool: "36", ToolAccent: "35",
 		MarkdownMuted: "38;5;248", MarkdownMarker: "38;5;141", MarkdownHeading: "38;5;221",
 		MarkdownLink: "38;5;111", MarkdownCode: "38;5;114", MarkdownString: "38;5;186",
 		DiffAdded: "32", DiffRemoved: "31", DiffContext: "90",
-		FocusBG: "48;2;48;64;52", NoticeFG: "38;2;230;236;230", NoticeBG: "48;2;48;64;52",
+		FocusBG: "48;2;48;48;48", ComposerBG: "48;2;32;32;32", ComposerFocusBG: "48;2;60;60;60", NoticeFG: "38;2;230;236;230", NoticeBG: "48;2;48;64;52",
+		ScrollbarTrackBG: "48;2;18;18;18", ScrollbarThumbBG: "48;2;255;255;0",
 	}
 }
 
@@ -81,16 +91,17 @@ func Default() Theme {
 func Blue() Theme {
 	return Theme{
 		Name:   "blue",
-		Prompt: "1;38;5;39", Accent: "1;38;5;39", Info: "38;5;51", Muted: "38;5;110",
+		Prompt: "1;38;5;39", UserMessage: "38;5;153", Accent: "1;38;5;39", Info: "38;5;51", Muted: "38;5;110",
 		Success: "38;5;84", Error: "38;5;203", Warning: "38;5;226",
 		Tool: "38;5;45", ToolAccent: "38;5;33",
 		MarkdownMuted: "38;5;110", MarkdownMarker: "38;5;33", MarkdownHeading: "38;5;226",
 		MarkdownLink: "38;5;45", MarkdownCode: "38;5;87", MarkdownString: "38;5;117",
 		DiffAdded: "38;5;231;48;5;19", DiffRemoved: "38;5;231;48;5;53", DiffContext: "38;5;110",
 		Foreground: "38;2;255;215;0", Background: "48;2;0;0;135",
-		MenuFG: "38;2;255;255;255", MenuBG: "48;2;0;135;135",
-		MenuSelectedFG: "38;2;0;135;135", MenuSelectedBG: "48;2;255;255;255",
-		FocusBG: "48;2;0;95;175", NoticeFG: "38;2;255;255;255", NoticeBG: "48;2;0;135;135",
+		MenuFG: "38;2;255;255;255", MenuBG: "48;2;0;0;135",
+		MenuSelectedFG: "38;2;0;0;135", MenuSelectedBG: "48;2;255;255;255",
+		FocusBG: "48;2;0;95;175", ComposerBG: "48;2;0;35;125", ComposerFocusBG: "48;2;0;95;175", NoticeFG: "38;2;255;255;255", NoticeBG: "48;2;0;135;135",
+		ScrollbarTrackBG: "48;2;0;0;170", ScrollbarThumbBG: "48;2;95;255;255",
 		FooterFG: "38;2;255;215;0", FooterBG: "48;2;0;0;135",
 	}
 }

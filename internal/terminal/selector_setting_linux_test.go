@@ -130,6 +130,7 @@ func TestSessionPickerClearsOnAcceptAndCancel(t *testing.T) {
 					t.Fatal("picker did not return")
 				}
 				frame := out.String()
+				frame = strings.TrimSuffix(frame, "\x1b[?1006l\x1b[?1000l")
 				if strings.ContainsAny(frame, "✓×") {
 					t.Fatalf("unexpected committed result: %q", frame)
 				}
@@ -142,6 +143,48 @@ func TestSessionPickerClearsOnAcceptAndCancel(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestPickerWheelMovesFocus(t *testing.T) {
+	master, err := unix.Open("/dev/ptmx", unix.O_RDWR|unix.O_NOCTTY, 0)
+	if err != nil {
+		t.Skip(err)
+	}
+	defer unix.Close(master)
+	if err := unix.IoctlSetPointerInt(master, unix.TIOCSPTLCK, 0); err != nil {
+		t.Fatal(err)
+	}
+	n, err := unix.IoctlGetInt(master, unix.TIOCGPTN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slave, err := os.OpenFile("/dev/pts/"+itoa(n), os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer slave.Close()
+	var out lockedOutput
+	e := New(slave, &out)
+	done := make(chan int, 1)
+	go func() {
+		index, _ := e.SelectSessions("Wheel picker", []Choice{{Label: "One"}, {Label: "Two"}, {Label: "Three"}})
+		done <- index
+	}()
+	for stop := time.Now().Add(time.Second); !strings.Contains(out.String(), "Wheel picker"); {
+		if time.Now().After(stop) {
+			t.Fatal("picker not drawn")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	_, _ = unix.Write(master, []byte("\x1b[<65;5;5M\r"))
+	select {
+	case index := <-done:
+		if index != 1 {
+			t.Fatalf("wheel selected %d", index)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("picker did not finish")
 	}
 }
 
@@ -195,8 +238,8 @@ func TestCommandPickerPopupFiltersAndCloses(t *testing.T) {
 	}
 }
 
-func TestPopupBackReturnsOnEscapeAndRowSelection(t *testing.T) {
-	for _, tc := range []struct{ name, input string }{{"escape", "\x1b"}, {"row", "\x1b[A\r"}, {"mouse", "\x1b[<0;4;19M"}} {
+func TestPopupEscapeReturnsAndFirstItemIsSelectable(t *testing.T) {
+	for _, tc := range []struct{ name, input string }{{"escape", "\x1b"}, {"first", "\r"}} {
 		t.Run(tc.name, func(t *testing.T) {
 			master, err := unix.Open("/dev/ptmx", unix.O_RDWR|unix.O_NOCTTY, 0)
 			if err != nil {
@@ -221,21 +264,34 @@ func TestPopupBackReturnsOnEscapeAndRowSelection(t *testing.T) {
 			e.MenuBackLabel = "Back to parent"
 			e.anchor = bottomAnchor{active: true, width: 80, height: 24, lines: 1, composer: 1}
 			e.ComposerRows = 1
-			done := make(chan error, 1)
-			go func() { _, err := e.SelectItems("Models", []Choice{{Label: "first"}, {Label: "second"}}); done <- err }()
-			for stop := time.Now().Add(time.Second); !strings.Contains(out.String(), "Back to parent"); {
+			type result struct {
+				choice int
+				err    error
+			}
+			done := make(chan result, 1)
+			go func() {
+				choice, err := e.SelectItems("Models", []Choice{{Label: "first"}, {Label: "second"}})
+				done <- result{choice, err}
+			}()
+			for stop := time.Now().Add(time.Second); !strings.Contains(out.String(), "first"); {
 				if time.Now().After(stop) {
-					t.Fatal("back row not drawn")
+					t.Fatal("choices not drawn")
 				}
 				time.Sleep(time.Millisecond)
+			}
+			if strings.Contains(out.String(), "Back to parent") {
+				t.Fatal("unexpected back row")
 			}
 			if _, err := unix.Write(master, []byte(tc.input)); err != nil {
 				t.Fatal(err)
 			}
 			select {
-			case err := <-done:
-				if err == nil || !e.MenuBackRequested {
-					t.Fatalf("back not requested: %v", err)
+			case got := <-done:
+				if tc.name == "escape" && (got.err == nil || !e.MenuBackRequested) {
+					t.Fatalf("escape: %+v", got)
+				}
+				if tc.name == "first" && (got.err != nil || got.choice != 0) {
+					t.Fatalf("first choice: %+v", got)
 				}
 			case <-time.After(time.Second):
 				t.Fatal("picker did not return")

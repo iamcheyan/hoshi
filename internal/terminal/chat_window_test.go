@@ -25,6 +25,43 @@ func TestEnsureBlankLine(t *testing.T) {
 		}
 	}
 }
+
+func TestSubmittedPromptSeparatedFromAnswer(t *testing.T) {
+	for _, tail := range []string{"回答", "回答\n", "回答\n\n", "回答\n\x1b[0m"} {
+		var out bytes.Buffer
+		v := NewChatWindow(&out, func() (int, int, int) { return 80, 1, 20 })
+		_, _ = v.Write([]byte(tail))
+		v.EnsureBlankLine()
+		_, _ = v.Write([]byte(PromptPrefix + "问题\n"))
+		got := ansi.Strip(v.Transcript(80))
+		if got != "回答\n\n"+PromptPrefix+"问题" {
+			t.Errorf("tail %q: %q", tail, got)
+		}
+	}
+	var out bytes.Buffer
+	v := NewChatWindow(&out, func() (int, int, int) { return 80, 1, 20 })
+	v.EnsureBlankLine()
+	_, _ = v.Write([]byte(PromptPrefix + "first\n"))
+	if got := ansi.Strip(v.Transcript(80)); got != PromptPrefix+"first" {
+		t.Fatalf("leading blank: %q", got)
+	}
+}
+
+func TestChatWindowHidesDocumentCursorWhenComposerFocused(t *testing.T) {
+	var out bytes.Buffer
+	v := NewChatWindow(&out, func() (int, int, int) { return 40, 1, 8 })
+	_, _ = v.Write([]byte("document"))
+	v.SetReading(true)
+	v.SaveTranscriptCursor(40, 0, 0)
+	out.Reset()
+	v.SetReading(false)
+	if strings.Contains(out.String(), "\x1b[30;47m") || strings.Contains(out.String(), transcriptHighlightSeq()) {
+		t.Fatalf("document cursor or line highlight remained: %q", out.String())
+	}
+	if row, col, ok := v.TranscriptCursor(40); !ok || row != 0 || col != 0 {
+		t.Fatalf("cursor position not retained: %d,%d,%v", row, col, ok)
+	}
+}
 func TestChatWindowAppendsStreamingRowsAndScrollsIndependently(t *testing.T) {
 	var out bytes.Buffer
 	w, h, top := 80, 5, 2
@@ -415,6 +452,84 @@ func TestDragSelectionKeepsLiveViewportStableUntilRelease(t *testing.T) {
 	v.SelectScreenRange(false, 0, 0, 0, 0)
 	if got := v.ScreenRows(); got[0] != "new second" {
 		t.Fatalf("release did not refresh: %q", got)
+	}
+}
+
+func TestFocusedTranscriptCollapsesToolsWithoutMutation(t *testing.T) {
+	var out bytes.Buffer
+	v := NewChatWindow(&out, func() (int, int, int) { return 80, 1, 20 })
+	_, _ = v.Write([]byte("question\n"))
+	x := v.PutActivity(nil, Activity{Title: "read private file", Open: true, Body: "tool output", Calls: []ActivityCall{{Name: "read"}, {Name: "read"}}})
+	v.PutActivity(nil, Activity{Title: "run command", Body: "result", Calls: []ActivityCall{{Name: "shell", Failed: true}}})
+	_, _ = v.Write([]byte("answer\n"))
+	original := v.Transcript(80)
+	focused := v.FocusedTranscript(80)
+	if !strings.Contains(focused, "question") || !strings.Contains(focused, "answer") || strings.Contains(focused, "private file") || strings.Contains(focused, "tool output") || strings.Contains(focused, "result") || strings.Count(focused, "Tool activity") != 1 || !strings.Contains(focused, "read ×2") || !strings.Contains(focused, "shell ×1") || !strings.Contains(focused, "failed 1") || !strings.Contains(focused, "\n\n  ✗ Tool activity") {
+		t.Fatalf("focused transcript: %q", focused)
+	}
+	if !x.Open || v.Transcript(80) != original {
+		t.Fatal("focus mode mutated original activity")
+	}
+}
+
+func TestFocusedToolsSharedBetweenChatAndReader(t *testing.T) {
+	var out bytes.Buffer
+	v := NewChatWindow(&out, func() (int, int, int) { return 80, 1, 20 })
+	v.PutActivity(nil, Activity{Title: "private tool details", Calls: []ActivityCall{{Name: "read"}}})
+	if !v.ToggleFocusedTools() {
+		t.Fatal("focus not enabled")
+	}
+	if text := v.Transcript(80); strings.Contains(text, "private tool details") || !strings.Contains(text, "read") {
+		t.Fatalf("reader: %q", text)
+	}
+	out.Reset()
+	v.SetReading(true)
+	v.SetReading(false)
+	if strings.Contains(out.String(), "private tool details") || !strings.Contains(out.String(), "read") {
+		t.Fatalf("chat: %q", out.String())
+	}
+	if v.ToggleFocusedTools() {
+		t.Fatal("focus not disabled")
+	}
+	if !strings.Contains(v.Transcript(80), "private tool details") {
+		t.Fatal("original tool detail was not restored")
+	}
+}
+
+func TestFocusedToolSummariesUseCheckAndCrossWithBlankSeparation(t *testing.T) {
+	var out bytes.Buffer
+	v := NewChatWindow(&out, func() (int, int, int) { return 100, 1, 20 })
+	_, _ = v.Write([]byte("question\n"))
+	v.PutActivity(nil, Activity{Title: "read ok", Calls: []ActivityCall{{Name: "read"}, {Name: "grep"}}})
+	_, _ = v.Write([]byte("middle\n"))
+	v.PutActivity(nil, Activity{Title: "bash failed", Body: "secret failure detail", Calls: []ActivityCall{{Name: "bash", Failed: true}}})
+	_, _ = v.Write([]byte("answer\n"))
+	got := ansi.Strip(v.FocusedTranscript(100))
+	if !strings.Contains(got, "\n\n  ✓ Tool activity · 2 · read ×1 · grep ×1") {
+		t.Fatalf("success summary: %q", got)
+	}
+	if !strings.Contains(got, "\n\n  ✗ Tool activity · 1 · bash ×1 · failed 1") {
+		t.Fatalf("failure summary: %q", got)
+	}
+	if strings.Contains(got, "secret failure detail") || strings.Contains(got, "bash failed") {
+		t.Fatalf("failure detail not folded: %q", got)
+	}
+}
+
+func TestFocusedToolSummaryDoesNotDoubleCountDiffAndWraps(t *testing.T) {
+	var out bytes.Buffer
+	v := NewChatWindow(&out, func() (int, int, int) { return 80, 1, 20 })
+	v.StartToolCard("1", "edit", "edit file", "{}", 3, false)
+	v.UpdateToolCard("1", "+line", time.Second, false, true)
+	v.StartToolCard("2", "shell", "run", "{}", 3, false)
+	got := v.FocusedTranscript(80)
+	if !strings.Contains(got, "Tool activity · 2 · edit ×1 · shell ×1 · running 1") {
+		t.Fatalf("summary: %q", got)
+	}
+	for _, row := range strings.Split(v.FocusedTranscript(16), "\n") {
+		if ansi.StringWidth(row) >= 16 {
+			t.Fatalf("row too wide: %q", row)
+		}
 	}
 }
 

@@ -19,6 +19,7 @@ type ChatWindow struct {
 	Title                                                      func(int) string
 	StatusText                                                 func(remainingRows int) string
 	ToolGroupLabel                                             func(names []string, failed, stopped int) string
+	FocusedToolLabel                                           func(calls []ActivityCall) string
 	AnimateTools                                               bool
 	mu                                                         sync.Mutex
 	out                                                        io.Writer
@@ -27,6 +28,7 @@ type ChatWindow struct {
 	toolCards                                                  map[string]*ToolCard
 	activeToolGroup                                            *toolGroup
 	toolsExpanded                                              bool
+	focusedTools                                               bool
 	pendingScrollLines                                         int
 	pendingScrollTimer                                         *time.Timer
 	pendingScrollEpoch                                         uint64
@@ -37,6 +39,8 @@ type ChatWindow struct {
 	live                                                       []string
 	offset                                                     int
 	reading                                                    bool
+	paintHolds                                                 int
+	cursorWidth, cursorRow, cursorColumn                       int
 	previous                                                   []string
 	lastTop, lastWidth                                         int
 	selecting                                                  bool
@@ -50,6 +54,7 @@ type chatEntry struct {
 	text     string
 	group    *toolGroup
 	diff     *ToolCard
+	status   bool
 }
 
 type toolGroup struct {
@@ -170,10 +175,42 @@ func (v *ChatWindow) Write(p []byte) (int, error) {
 	return len(p), v.paintLocked()
 }
 
+// WriteStatus records an application notice as a distinct block, without
+// inferring message type from visible text or terminal color.
+func (v *ChatWindow) WriteStatus(text string) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.partial != "" {
+		v.entries = append(v.entries, chatEntry{text: v.partial})
+		v.partial = ""
+	}
+	for _, line := range strings.Split(strings.TrimSuffix(text, "\n"), "\n") {
+		v.entries = append(v.entries, chatEntry{text: line, status: true})
+	}
+	if v.offset > 0 {
+		width, _, _ := v.region()
+		v.offset += len(wrapTranscriptText(text, width))
+	}
+	v.previous = nil
+	_ = v.paintLocked()
+}
+
 // EnsureBlankLine separates subsequent output from the last document entry.
 func (v *ChatWindow) EnsureBlankLine() {
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	if v.partial == "" && len(v.entries) == 0 {
+		return
+	}
+	if v.partial != "" && strings.TrimSpace(ansi.Strip(v.partial)) == "" {
+		v.entries = append(v.entries, chatEntry{text: v.partial})
+		v.partial = ""
+		if v.offset > 0 {
+			v.offset++
+		}
+		_ = v.paintLocked()
+		return
+	}
 	if v.partial != "" {
 		if v.offset > 0 {
 			width, _, _ := v.region()
@@ -523,13 +560,55 @@ func (v *ChatWindow) BrowsePosition(width int) (firstRow, totalRows int) {
 }
 
 func (v *ChatWindow) Transcript(width int) string {
+	return v.transcript(width, false)
+}
+
+// FocusedTranscript collapses tool activity into local, deterministic summaries
+// without changing the stored entries or their expansion state.
+func (v *ChatWindow) FocusedTranscript(width int) string {
+	return v.transcript(width, true)
+}
+
+// ToggleFocusedTools switches the shared compact projection without changing tool expansion state.
+func (v *ChatWindow) ToggleFocusedTools() bool {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	rows := v.documentRowsLocked(width)
+	restore := v.toolAnchorLocked()
+	v.focusedTools = !v.focusedTools
+	restore()
+	v.cursorWidth = 0
+	v.previous = nil
+	_ = v.paintLocked()
+	return v.focusedTools
+}
+
+func (v *ChatWindow) FocusedTools() bool {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.focusedTools
+}
+
+func (v *ChatWindow) transcript(width int, focused bool) string {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	rows, _ := v.documentWithOptionsLocked(width, nil, focused || v.focusedTools)
 	if n := len(v.inlineSelection); n > 0 && n <= len(rows) {
 		rows = rows[:len(rows)-n]
 	}
 	return strings.Join(append(rows, v.live...), "\n")
+}
+
+// TranscriptCursor is the last document position, independent of the draft.
+func (v *ChatWindow) TranscriptCursor(width int) (row, column int, ok bool) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.cursorRow, v.cursorColumn, width > 0 && width == v.cursorWidth
+}
+
+func (v *ChatWindow) SaveTranscriptCursor(width, row, column int) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.cursorWidth, v.cursorRow, v.cursorColumn = width, row, column
 }
 
 func (v *ChatWindow) SetTranscriptTop(row, width int) {
@@ -583,11 +662,11 @@ func (v *ChatWindow) DocumentRowAtViewportPosition(position int, width int) int 
 func wrapTranscriptText(line string, width int) []string {
 	plain := ansi.Strip(line)
 	if width < 5 || (!strings.HasPrefix(plain, PromptPrefix) && !strings.HasPrefix(plain, ChatIndent) && !strings.HasPrefix(plain, " ")) {
-		return strings.Split(ansi.Hardwrap(line, max(1, width-1), true), "\n")
+		return transcriptRows(line, max(1, width-1))
 	}
 	prefix := ansi.Cut(line, 0, 2)
 	body := ansi.Cut(line, 2, ansi.StringWidth(line))
-	parts := strings.Split(ansi.Hardwrap(body, width-3, true), "\n")
+	parts := transcriptRows(body, width-3)
 	for i := range parts {
 		if i == 0 {
 			parts[i] = prefix + parts[i]
@@ -604,21 +683,86 @@ func (v *ChatWindow) documentRowsLocked(width int) []string {
 }
 
 func (v *ChatWindow) documentWithHeadersLocked(width int, starts *[]int) ([]string, map[int]chatEntry) {
+	return v.documentWithOptionsLocked(width, starts, v.focusedTools)
+}
+
+func (v *ChatWindow) documentWithOptionsLocked(width int, starts *[]int, focused bool) ([]string, map[int]chatEntry) {
 	var rows []string
 	headers := make(map[int]chatEntry)
 	if v.Title != nil {
 		rows = append(rows, v.Title(width), "")
 	}
 	previousActivity := false
+	previousStatus := false
+	collapsed := false
+	summaryRow, summaryHeight := -1, 0
+	var calls []ActivityCall
+	updateSummary := func() {
+		if summaryRow < 0 {
+			return
+		}
+		label := focusedToolSummary(calls)
+		if v.FocusedToolLabel != nil {
+			label = v.FocusedToolLabel(calls)
+		}
+		marker := focusedToolMarker(calls)
+		line := marker + " " + singleLine(label)
+		if v.AnimateTools {
+			pal := theme.Current()
+			color := pal.Muted
+			switch marker {
+			case "✓":
+				color = pal.Success
+			case "✗":
+				color = pal.Error
+			}
+			line = "\x1b[" + color + "m" + marker + "\x1b[0m \x1b[" + pal.Muted + "m" + singleLine(label) + "\x1b[0m"
+		}
+		wrapped := strings.Split(ansi.Hardwrap("  "+line, max(1, width-1), true), "\n")
+		rows = append(rows[:summaryRow], append(wrapped, rows[summaryRow+summaryHeight:]...)...)
+		summaryHeight = len(wrapped)
+	}
 	for _, entry := range v.entries {
+		if starts != nil {
+			*starts = append(*starts, len(rows))
+		}
+		if entry.status != previousStatus && len(rows) > 0 && strings.TrimSpace(ansi.Strip(rows[len(rows)-1])) != "" && (entry.status || entry.activity != nil || entry.group != nil || entry.diff != nil || strings.TrimSpace(ansi.Strip(entry.text)) != "") {
+			rows = append(rows, "")
+		}
+		previousStatus = entry.status
+		isTool := entry.activity != nil || entry.group != nil || entry.diff != nil
+		if focused && isTool {
+			if !collapsed {
+				if len(rows) > 0 && rows[len(rows)-1] != "" {
+					rows = append(rows, "")
+				}
+				summaryRow = len(rows)
+				summaryHeight = 0
+				calls = nil
+			}
+			if entry.activity != nil {
+				calls = append(calls, entry.activity.Calls...)
+			}
+			if entry.group != nil {
+				for _, card := range entry.group.cards {
+					calls = append(calls, ActivityCall{Name: card.Name, Running: !card.Done, Failed: card.Failed, Stopped: card.Stopped})
+				}
+			}
+			// diff is a preview of a card already counted in its tool group.
+			updateSummary()
+			collapsed = true
+			previousActivity = true
+			continue
+		}
+		if strings.TrimSpace(ansi.Strip(entry.text)) != "" || !focused {
+			collapsed = false
+			summaryRow = -1
+		}
 		currentActivity := entry.activity != nil
 		if currentActivity != previousActivity && len(rows) > 0 && rows[len(rows)-1] != "" && (currentActivity || entry.text != "") {
 			rows = append(rows, "")
 		}
 		previousActivity = currentActivity
-		if starts != nil {
-			*starts = append(*starts, len(rows))
-		}
 		if entry.activity != nil {
 			entry.activity.render(&rows, headers, width, v.AnimateTools)
 			continue
@@ -643,6 +787,9 @@ func (v *ChatWindow) documentWithHeadersLocked(width int, starts *[]int) ([]stri
 		*starts = append(*starts, len(rows))
 	}
 	if v.partial != "" {
+		if previousStatus && len(rows) > 0 && strings.TrimSpace(ansi.Strip(rows[len(rows)-1])) != "" && strings.TrimSpace(ansi.Strip(v.partial)) != "" {
+			rows = append(rows, "")
+		}
 		if previousActivity && len(rows) > 0 && rows[len(rows)-1] != "" {
 			rows = append(rows, "")
 		}
@@ -664,6 +811,73 @@ func (v *ChatWindow) documentWithHeadersLocked(width int, starts *[]int) ([]stri
 		rows = append(rows, ansi.Truncate(line, width-1, "…"))
 	}
 	return rows, headers
+}
+
+// FormatFocusedToolSummary counts explicit call metadata, preserving first-use
+// order. A file-diff preview or change summary is not another tool invocation.
+func FormatFocusedToolSummary(calls []ActivityCall, label, runningLabel, failedLabel, stoppedLabel string) string {
+	counts := map[string]int{}
+	var names []string
+	running, failed, stopped := 0, 0, 0
+	for _, call := range calls {
+		name := singleLine(stripTerminalControls(call.Name))
+		if name == "" {
+			name = "?"
+		}
+		if counts[name] == 0 {
+			names = append(names, name)
+		}
+		counts[name]++
+		if call.Running {
+			running++
+		}
+		if call.Stopped {
+			stopped++
+		} else if call.Failed {
+			failed++
+		}
+	}
+	if len(calls) == 0 {
+		return label
+	}
+	parts := []string{fmt.Sprintf("%s · %d", label, len(calls))}
+	for _, name := range names {
+		parts = append(parts, fmt.Sprintf("%s ×%d", name, counts[name]))
+	}
+	if running > 0 {
+		parts = append(parts, fmt.Sprintf("%s %d", runningLabel, running))
+	}
+	if failed > 0 {
+		parts = append(parts, fmt.Sprintf("%s %d", failedLabel, failed))
+	}
+	if stopped > 0 {
+		parts = append(parts, fmt.Sprintf("%s %d", stoppedLabel, stopped))
+	}
+	return strings.Join(parts, " · ")
+}
+
+func focusedToolMarker(calls []ActivityCall) string {
+	running, failed := false, false
+	for _, call := range calls {
+		if call.Running {
+			running = true
+		}
+		if call.Failed || call.Stopped {
+			failed = true
+		}
+	}
+	switch {
+	case running:
+		return "▸"
+	case failed:
+		return "✗"
+	default:
+		return "✓"
+	}
+}
+
+func focusedToolSummary(calls []ActivityCall) string {
+	return FormatFocusedToolSummary(calls, "Tool activity", "running", "failed", "stopped")
 }
 
 func (v *ChatWindow) renderToolGroupLocked(group *toolGroup, width int) []string {
@@ -1069,16 +1283,22 @@ func (v *ChatWindow) paintOverlayLocked(top, left int, rows []string) {
 		if i < 0 || i >= len(v.previous) {
 			continue
 		}
-		original := v.previous[i]
-		line := screenCellSlice(original, 0, width-1)
-		if overlay != "" {
-			end := left - 1 + ansi.StringWidth(overlay)
-			line = screenCellSlice(original, 0, left-1) + "[0m" + themeBackgroundSeq() + overlay + "[0m" + themeBackgroundSeq() + screenCellSlice(original, end, width-1)
-		}
+		line := composeOverlayRow(v.previous[i], overlay, left, width-1, themeBackgroundSeq())
 		fmt.Fprintf(&frame, "[%d;1H[0m%s%s", y, themeBackgroundSeq(), line)
 	}
 	frame.WriteString("[0m8")
-	_, _ = io.WriteString(v.out, frame.String())
+	_ = writeSynchronizedFrame(v.out, frame.String())
+}
+
+// Compose a rectangle into a complete row, keeping wide glyphs intact.
+func composeOverlayRow(original, overlay string, left, width int, background string) string {
+	if overlay == "" {
+		return screenCellSlice(original, 0, width)
+	}
+	start := left - 1
+	end := start + ansi.StringWidth(overlay)
+	return screenCellSlice(original, 0, start) + "\x1b[0m" + background + overlay +
+		"\x1b[0m" + background + screenCellSlice(original, end, width)
 }
 
 // screenCellSlice preserves cell positions, styles and grapheme boundaries.
@@ -1126,6 +1346,7 @@ func (v *ChatWindow) Reset() {
 	}
 	v.pendingScrollLines = 0
 	v.entries = nil
+	v.cursorWidth = 0
 	v.toolCards = nil
 	v.activeToolGroup = nil
 	v.toolsExpanded = false
@@ -1137,8 +1358,23 @@ func (v *ChatWindow) Reset() {
 	_ = v.paintLocked()
 }
 
+// Batch groups a synchronous document update into one paint. The callback
+// can use the regular ChatWindow methods, including nested batches.
+func (v *ChatWindow) Batch(update func()) {
+	v.mu.Lock()
+	v.paintHolds++
+	v.mu.Unlock()
+	defer func() {
+		v.mu.Lock()
+		defer v.mu.Unlock()
+		v.paintHolds--
+		_ = v.paintLocked()
+	}()
+	update()
+}
+
 func (v *ChatWindow) paintLocked() error {
-	if v.reading {
+	if v.reading || v.paintHolds > 0 {
 		return nil
 	}
 	width, top, bottom := v.region()
@@ -1168,11 +1404,15 @@ func (v *ChatWindow) paintLocked() error {
 	frame.WriteString("\x1b7")
 	for i, row := range rows {
 		if v.lastTop != top || v.lastWidth != width || len(v.previous) != height || v.previous[i] != row {
-			fmt.Fprintf(&frame, "\x1b[%d;1H\x1b[0m\x1b[2K%s", top+i, ansi.Truncate(row, width-1, ""))
+			fmt.Fprintf(&frame, "\x1b[%d;1H\x1b[0m%s", top+i, themeBackgroundSeq())
+			writeVisibleRow(&frame, ansi.Truncate(row, width-1, ""), width, themeBackgroundSeq())
 		}
 	}
-	frame.WriteString("\x1b[0m\x1b8")
-	_, err := io.WriteString(v.out, frame.String())
+	var err error
+	if frame.Len() > len("\x1b7") {
+		frame.WriteString("\x1b[0m\x1b8")
+		err = writeSynchronizedFrame(v.out, frame.String())
+	}
 	v.previous = rows
 	v.lastTop = top
 	v.lastWidth = width
