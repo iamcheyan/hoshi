@@ -53,6 +53,43 @@ func TestAuthorizationPromptIsReplacedByOneTranscriptAuditLine(t *testing.T) {
 	}
 }
 
+func TestToolProgressUpdatesOneRowAndStopsAnimating(t *testing.T) {
+	var out bytes.Buffer
+	v := NewChatWindow(&out, func() (int, int, int) { return 32, 1, 12 })
+	v.AnimateTools = true
+	v.StartToolCard("one", "grep", "grep 工具状态 with a long search target", "", 10, false)
+	first := v.ScreenRows()[0]
+	v.RefreshToolCards()
+	second := v.ScreenRows()[0]
+	if first == second || ansi.Strip(first) != ansi.Strip(second) || !strings.Contains(ansi.Strip(second), "0/1") {
+		t.Fatalf("expected color motion on the same status text with a visible counter: %q → %q", first, second)
+	}
+	v.UpdateToolCard("one", "first result", time.Second, false, true)
+	out.Reset()
+	v.RefreshToolCards()
+	if out.Len() != 0 {
+		t.Fatal("idle interval between tool batches still repaints")
+	}
+	v.StartToolCard("two", "read", "read chat_window.go", "", 10, false)
+	if got := ansi.Strip(v.ScreenRows()[0]); !strings.Contains(got, "1/2") || !strings.Contains(got, "read chat_window.go") {
+		t.Fatalf("next call did not update the existing row: %q", got)
+	}
+	v.EndToolTurn()
+	got := ansi.Strip(v.Transcript(80))
+	if strings.Count(got, "▸") != 1 || !strings.Contains(got, "searched once") || !strings.Contains(got, "read 1 file") || !strings.Contains(got, "1 stopped") {
+		t.Fatalf("expected one final summary with both batches and the unfinished call: %q", got)
+	}
+	out.Reset()
+	v.RefreshToolCards()
+	if out.Len() != 0 {
+		t.Fatal("final summary still animates")
+	}
+	v.StartToolCard("three", "read", "read next.go", "", 10, false)
+	if got := ansi.Strip(v.Transcript(80)); strings.Count(got, "▸") != 2 || !strings.Contains(got, "read next.go") {
+		t.Fatalf("the next user turn should get its own summary: %q", got)
+	}
+}
+
 func TestToolCardsCollapseAndExpandTogether(t *testing.T) {
 	var out bytes.Buffer
 	v := NewChatWindow(&out, func() (int, int, int) { return 80, 1, 30 })
@@ -66,11 +103,8 @@ func TestToolCardsCollapseAndExpandTogether(t *testing.T) {
 	v.UpdateToolCard("grep-2", "match one\nmatch two", 250*time.Millisecond, false, true)
 
 	collapsed := v.Transcript(80)
-	if !strings.Contains(collapsed, "12 lines") || !strings.Contains(collapsed, "Ctrl+O") || strings.Contains(collapsed, "source line 11") {
-		t.Fatalf("tool output should be compact by default: %q", collapsed)
-	}
-	if !strings.Contains(collapsed, "read src/main.go") || !strings.Contains(collapsed, `grep "TODO"`) || !strings.Contains(collapsed, "Took 1.5s") {
-		t.Fatalf("cards should retain tool details and duration: %q", collapsed)
+	if !strings.Contains(collapsed, "read 1 file") || !strings.Contains(collapsed, "searched once") || strings.Contains(collapsed, "source line") {
+		t.Fatalf("only the summary should be visible by default: %q", collapsed)
 	}
 	if strings.Contains(collapsed, "╭") || strings.Contains(collapsed, "╰") || strings.Contains(collapsed, "┌") || strings.Contains(collapsed, "└") {
 		t.Fatalf("single-line tool summaries should not have a frame: %q", collapsed)
@@ -140,10 +174,10 @@ func TestToolCallsFoldIntoPerTurnSummaryAndToggleOnClick(t *testing.T) {
 	v.UpdateToolCard("cmd-1", "working tree clean", 25*time.Millisecond, false, true)
 	v.StartToolCard("read-1", "read", "read README.md", `{"path":"README.md"}`, 10, false)
 	v.UpdateToolCard("read-1", "# Hoshi", 12*time.Millisecond, false, true)
-	v.BeginAssistantTurn()
+	v.EndToolTurn()
 
 	collapsed := v.Transcript(80)
-	if !strings.Contains(collapsed, "ran 1 command") || !strings.Contains(collapsed, "read 1 file") || !strings.Contains(collapsed, "click to expand") || strings.Contains(collapsed, "working tree clean") || strings.Contains(collapsed, "# Hoshi") {
+	if !strings.Contains(collapsed, "ran 1 command") || !strings.Contains(collapsed, "read 1 file") || !strings.Contains(collapsed, "▸") || strings.Contains(collapsed, "working tree clean") || strings.Contains(collapsed, "# Hoshi") {
 		t.Fatalf("previous tool batch should become one summary: %q", collapsed)
 	}
 	row := -1
@@ -157,7 +191,7 @@ func TestToolCallsFoldIntoPerTurnSummaryAndToggleOnClick(t *testing.T) {
 		t.Fatalf("clicking the summary row did not expand the tool group (row=%d)", row)
 	}
 	expanded := v.Transcript(80)
-	if !strings.Contains(expanded, "working tree clean") || !strings.Contains(expanded, "# Hoshi") || !strings.Contains(expanded, "click to collapse") {
+	if !strings.Contains(expanded, "working tree clean") || !strings.Contains(expanded, "# Hoshi") || !strings.Contains(expanded, "▾") {
 		t.Fatalf("expanded group should reveal all tool results: %q", expanded)
 	}
 	row = -1

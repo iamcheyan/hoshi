@@ -660,7 +660,7 @@ func (a *app) writeTurns(out io.Writer, start int, showPrompt bool, status func(
 	}
 }
 
-func (a *app) toolGroupLabel(names []string, failed int, expanded bool) string {
+func (a *app) toolGroupLabel(names []string, failed, stopped int) string {
 	counts := make(map[string]int)
 	for _, name := range names {
 		counts[name]++
@@ -688,10 +688,8 @@ func (a *app) toolGroupLabel(names []string, failed int, expanded bool) string {
 	if failed > 0 {
 		parts = append(parts, fmt.Sprintf(a.tr("失败 %d 项", "%d failed", "%d 件失敗"), failed))
 	}
-	if expanded {
-		parts = append(parts, a.tr("点击折叠", "click to collapse", "クリックで折りたたむ"))
-	} else {
-		parts = append(parts, a.tr("点击展开", "click to expand", "クリックで展開"))
+	if stopped > 0 {
+		parts = append(parts, fmt.Sprintf(a.tr("中断 %d 项", "%d stopped", "%d 件中断"), stopped))
 	}
 	return strings.Join(parts, " · ")
 }

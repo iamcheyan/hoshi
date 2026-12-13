@@ -3,12 +3,14 @@ package terminal
 import (
 	"fmt"
 	"io"
+	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/iamcheyan/hoshi/internal/theme"
+	"github.com/rivo/uniseg"
 )
 
 // ChatWindow owns the document, live reply and viewport independently of the
@@ -16,7 +18,8 @@ import (
 type ChatWindow struct {
 	Title                                                      func(int) string
 	StatusText                                                 func(remainingRows int) string
-	ToolGroupLabel                                             func(names []string, failed int, expanded bool) string
+	ToolGroupLabel                                             func(names []string, failed, stopped int) string
+	AnimateTools                                               bool
 	mu                                                         sync.Mutex
 	out                                                        io.Writer
 	region                                                     func() (int, int, int)
@@ -49,6 +52,7 @@ type toolGroup struct {
 	cards     []*ToolCard
 	collapsed bool
 	expanded  bool
+	phase     int
 }
 
 // ToolCard is a live tool execution shown in the transcript. Full output stays
@@ -59,7 +63,7 @@ type ToolCard struct {
 	PreviewTail                        bool
 	StartedAt                          time.Time
 	Duration                           time.Duration
-	Done, Failed                       bool
+	Done, Failed, Stopped              bool
 }
 
 func (v *ChatWindow) SelectScreenRange(active bool, row1, col1, row2, col2 int) {
@@ -175,7 +179,7 @@ func (v *ChatWindow) StartToolCard(id, name, title, args string, previewLines in
 		previewLines = 10
 	}
 	if v.activeToolGroup == nil {
-		v.activeToolGroup = &toolGroup{}
+		v.activeToolGroup = &toolGroup{expanded: v.toolsExpanded}
 		v.entries = append(v.entries, chatEntry{group: v.activeToolGroup})
 	}
 	card := &ToolCard{ID: id, Name: name, Title: title, Arguments: args, PreviewLines: previewLines, PreviewTail: previewTail, StartedAt: time.Now()}
@@ -184,17 +188,21 @@ func (v *ChatWindow) StartToolCard(id, name, title, args string, previewLines in
 	_ = v.paintLocked()
 }
 
-// BeginAssistantTurn closes the previous tool batch and folds it into one
-// summary row before the next assistant response is shown.
-func (v *ChatWindow) BeginAssistantTurn() {
+// EndToolTurn finalizes the summary at the user-turn boundary.
+func (v *ChatWindow) EndToolTurn() {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if v.activeToolGroup == nil {
 		return
 	}
-	v.activeToolGroup.collapsed = true
-	v.activeToolGroup.expanded = false
+	for _, card := range v.activeToolGroup.cards {
+		if !card.Done {
+			card.Done, card.Stopped = true, true
+			card.Duration = time.Since(card.StartedAt)
+		}
+	}
 	v.activeToolGroup = nil
+	v.toolCards = nil
 	_ = v.paintLocked()
 }
 
@@ -234,7 +242,6 @@ func (v *ChatWindow) setToolGroupsExpandedLocked(expanded bool) {
 		if entry.group == nil {
 			continue
 		}
-		entry.group.collapsed = !expanded
 		entry.group.expanded = expanded
 	}
 }
@@ -261,8 +268,7 @@ func (v *ChatWindow) ToggleToolGroupAtScreenRow(screenRow int) bool {
 	if group == nil {
 		return false
 	}
-	group.collapsed = !group.collapsed
-	group.expanded = !group.collapsed
+	group.expanded = !group.expanded
 	// Keep the clicked header under the pointer even when expanding a large
 	// group would otherwise push it above the viewport.
 	updated, _ := v.documentRowsWithToolGroupsLocked(width)
@@ -273,12 +279,17 @@ func (v *ChatWindow) ToggleToolGroupAtScreenRow(screenRow int) bool {
 	return true
 }
 
-// RefreshToolCards repaints elapsed times while a tool is still running.
+// RefreshToolCards advances the highlight and refreshes running elapsed times.
 func (v *ChatWindow) RefreshToolCards() {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	for _, card := range v.toolCards {
-		if !card.Done {
+	group := v.activeToolGroup
+	if group == nil || v.reading || v.selecting || v.offset > 0 || len(v.approvalNotice) > 0 {
+		return
+	}
+	for _, card := range group.cards {
+		if !card.Done && (v.AnimateTools || group.expanded) {
+			group.phase++
 			_ = v.paintLocked()
 			return
 		}
@@ -451,36 +462,96 @@ func (v *ChatWindow) documentRowsWithToolGroupsLocked(width int) ([]string, map[
 
 func (v *ChatWindow) renderToolGroupLocked(group *toolGroup, width int) []string {
 	names := make([]string, 0, len(group.cards))
-	failed := 0
+	failed, stopped, done := 0, 0, 0
+	var running *ToolCard
 	for _, card := range group.cards {
 		names = append(names, card.Name)
+		if card.Done {
+			done++
+		} else {
+			running = card
+		}
 		if card.Failed {
 			failed++
 		}
+		if card.Stopped {
+			stopped++
+		}
 	}
-	expanded := !group.collapsed
-	label := defaultToolGroupLabel(names, failed, expanded)
-	if v.ToolGroupLabel != nil {
-		label = v.ToolGroupLabel(names, failed, expanded)
+	marker := "▸"
+	if group.expanded {
+		marker = "▾"
 	}
-	marker := "▾"
-	if group.collapsed {
-		marker = "▸"
+	var header string
+	if running != nil {
+		prefix := fmt.Sprintf("%s %d/%d · ", marker, done, len(group.cards))
+		if failed > 0 {
+			prefix = fmt.Sprintf("%s %d/%d · ✗ %d · ", marker, done, len(group.cards), failed)
+		}
+		if remaining := width - 1 - visibleWidth(prefix); remaining > 0 {
+			title := ansi.Truncate(strings.Join(strings.Fields(ansi.Strip(running.Title)), " "), remaining, "…")
+			if v.AnimateTools {
+				title = toolShimmer(title, group.phase)
+			}
+			header = prefix + title
+		} else {
+			header = ansi.Truncate(strings.TrimSuffix(prefix, " · "), width-1, "…")
+		}
+	} else {
+		label := v.ToolGroupLabel
+		if label == nil {
+			label = defaultToolGroupLabel
+		}
+		prefix := fmt.Sprintf("%s %d · ", marker, len(group.cards))
+		if failed > 0 || stopped > 0 {
+			prefix = fmt.Sprintf("%s %d", marker, len(group.cards))
+			if failed > 0 {
+				prefix += fmt.Sprintf(" · ✗ %d", failed)
+			}
+			if stopped > 0 {
+				prefix += fmt.Sprintf(" · ■ %d", stopped)
+			}
+			prefix += " · "
+		}
+		header = ansi.Truncate(prefix+label(names, failed, stopped), width-1, "…")
 	}
-	pal := theme.Current()
-	header := "\x1b[" + pal.Info + "m" + marker + " " + label + "\x1b[0m"
-	rows := []string{ansi.Truncate(header, width-1, "…")}
-	if group.collapsed {
-		return rows
-	}
-	showCardsExpanded := group.expanded || v.toolsExpanded
-	for _, card := range group.cards {
-		rows = append(rows, renderToolCard(card, showCardsExpanded, width)...)
+	rows := []string{header}
+	if group.expanded {
+		for _, card := range group.cards {
+			rows = append(rows, renderToolCard(card, true, width)...)
+		}
 	}
 	return rows
 }
 
-func defaultToolGroupLabel(names []string, failed int, expanded bool) string {
+// toolShimmer moves a two-cell highlight across the title without splitting graphemes.
+func toolShimmer(title string, phase int) string {
+	pal := theme.Current()
+	highlight := pal.Foreground
+	if highlight == "" {
+		highlight = "39"
+	}
+	head := phase%(visibleWidth(title)+4) - 1
+	var b strings.Builder
+	b.WriteString("\x1b[" + pal.Info + "m")
+	cells := uniseg.NewGraphemes(title)
+	column := 0
+	for cells.Next() {
+		end := column + cells.Width()
+		if end > head && column < head+2 {
+			b.WriteString("\x1b[1;" + highlight + "m")
+			b.WriteString(cells.Str())
+			b.WriteString("\x1b[22;" + pal.Info + "m")
+		} else {
+			b.WriteString(cells.Str())
+		}
+		column = end
+	}
+	b.WriteString("\x1b[0m")
+	return b.String()
+}
+
+func defaultToolGroupLabel(names []string, failed, stopped int) string {
 	counts := make(map[string]int)
 	for _, name := range names {
 		counts[name]++
@@ -500,18 +571,19 @@ func defaultToolGroupLabel(names []string, failed int, expanded bool) string {
 	appendCount(counts["grep"]+counts["find"], "searched once", "searched %d times")
 	appendCount(counts["ls"], "listed 1 directory", "listed %d directories")
 	known := map[string]bool{"shell": true, "bash": true, "read": true, "read_file": true, "write": true, "edit": true, "grep": true, "find": true, "ls": true}
+	var other []string
 	for name, count := range counts {
 		if !known[name] {
-			parts = append(parts, fmt.Sprintf("%s ×%d", name, count))
+			other = append(other, fmt.Sprintf("%s ×%d", name, count))
 		}
 	}
+	sort.Strings(other)
+	parts = append(parts, other...)
 	if failed > 0 {
 		parts = append(parts, fmt.Sprintf("%d failed", failed))
 	}
-	if expanded {
-		parts = append(parts, "click to collapse")
-	} else {
-		parts = append(parts, "click to expand")
+	if stopped > 0 {
+		parts = append(parts, fmt.Sprintf("%d stopped", stopped))
 	}
 	return strings.Join(parts, " · ")
 }
@@ -610,7 +682,9 @@ func renderToolCard(card *ToolCard, expanded bool, width int) []string {
 	status := "Running"
 	if card.Done {
 		status = "Took " + formatCardDuration(card.Duration)
-		if card.Failed {
+		if card.Stopped {
+			status = style(pal.Muted, "Stopped · "+formatCardDuration(card.Duration))
+		} else if card.Failed {
 			status = style(pal.Error, "Failed · ") + style(pal.Muted, formatCardDuration(card.Duration))
 		} else {
 			status = style(pal.Muted, status)

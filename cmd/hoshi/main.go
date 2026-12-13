@@ -540,6 +540,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 			return width, top, bottom
 		})
 		a.chatWindow.ToolGroupLabel = a.toolGroupLabel
+		a.chatWindow.AnimateTools = a.color
 		a.editor.ApprovalNotice = a.chatWindow.SetApprovalNotice
 		a.chatWindow.Title = a.headerBar
 		a.chatWindow.StatusText = func(rows int) string {
@@ -1347,7 +1348,7 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		toolRefreshStop, toolRefreshDone = make(chan struct{}), make(chan struct{})
 		go func() {
 			defer close(toolRefreshDone)
-			ticker := time.NewTicker(200 * time.Millisecond)
+			ticker := time.NewTicker(120 * time.Millisecond)
 			defer ticker.Stop()
 			for {
 				select {
@@ -1360,13 +1361,6 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		}()
 	}
 	if len(req.Tools) > 0 {
-		if a.chatWindow != nil {
-			req.OnAssistantStart = func() {
-				uiMu.Lock()
-				defer uiMu.Unlock()
-				a.chatWindow.BeginAssistantTurn()
-			}
-		}
 		req.OnToolCall = func(call chat.ToolCall) {
 			uiMu.Lock()
 			defer uiMu.Unlock()
@@ -1413,11 +1407,10 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		req.OnToolResult = func(call chat.ToolCall, elapsed time.Duration, out chat.ToolOutput, err error) {
 			uiMu.Lock()
 			defer uiMu.Unlock()
-			if busyBrowsing {
-				return
+			if !busyBrowsing {
+				stopCurrentSpinner()
+				preview.reset()
 			}
-			stopCurrentSpinner()
-			preview.reset()
 			if a.chatWindow != nil {
 				text := out.Text
 				if out.Preview != "" {
@@ -1431,13 +1424,13 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 					}
 				}
 				a.chatWindow.UpdateToolCard(call.ID, text, elapsed, err != nil, true)
-			} else if a.printErrors == nil {
+			} else if !busyBrowsing && a.printErrors == nil {
 				fmt.Fprintln(a.out, formatToolResultStyled(call, elapsed, out, err, a.color))
 				if err == nil && out.Preview != "" {
 					fmt.Fprintln(a.out, styleFileDiff(out.Preview, a.color))
 				}
 			}
-			if a.markdown != nil && a.chatWindow == nil {
+			if a.markdown != nil && a.chatWindow == nil && !busyBrowsing {
 				setSpinner(preview.showSpinner(a.tr("继续分析中…", "Continuing…", "分析を続けています…")))
 			}
 		}
@@ -1447,9 +1440,6 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 			}
 			uiMu.Lock()
 			defer uiMu.Unlock()
-			if busyBrowsing {
-				return
-			}
 			a.chatWindow.UpdateToolCard(call.ID, out.Text, 0, false, false)
 		}
 	}
@@ -1459,6 +1449,9 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		req.OnPrompts = func(result chat.Result, prompts []chat.Prompt) {
 			uiMu.Lock()
 			defer uiMu.Unlock()
+			if a.chatWindow != nil {
+				a.chatWindow.EndToolTurn()
+			}
 			if !busyBrowsing {
 				stopCurrentSpinner()
 				preview.reset()
@@ -1571,6 +1564,7 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	if toolRefreshStop != nil {
 		close(toolRefreshStop)
 		<-toolRefreshDone
+		a.chatWindow.EndToolTurn()
 	}
 	a.busyGenerating = false
 	stopCurrentSpinner()
