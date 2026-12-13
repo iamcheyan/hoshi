@@ -116,7 +116,7 @@ func (a *app) showHotkeys() {
 	a.info(tr("命令与附件", "Commands and attachments", "コマンドと添付"),
 		infoRow{"Tab", tr("补全命令", "Complete a command", "コマンドを補完")},
 		infoRow{"Ctrl+T", tr("切换推理模式", "Cycle thinking mode", "思考モードを切り替える")},
-		infoRow{"Esc", tr("Vim 开启时切换会话浏览和输入", "Switch between conversation browsing and input when Vim is enabled", "Vim 有効時に会話閲覧と入力を切り替え")},
+		infoRow{"Esc", tr("退出阅读；输入框中中断生成", "Leave reading; interrupt generation at the prompt", "閲覧を終了・入力欄で生成を中断")},
 		infoRow{"Vim", tr("h/l 左右移动，方向键逐步移动，j/k 翻页，g/G 到首尾，Esc 或 A 返回输入", "Move with h/l or arrows, page with j/k, jump with g/G, return with Esc or A", "h/l または矢印で移動、j/k でページ移動、g/G で先頭・末尾、Esc または A で入力に戻る")},
 		infoRow{"Ctrl+G", tr("粘贴剪贴板图片", "Paste a clipboard image", "クリップボードの画像を貼り付ける")},
 		infoRow{"@", tr("选择文件", "Choose a file", "ファイルを選ぶ")},

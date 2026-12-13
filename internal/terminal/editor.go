@@ -141,6 +141,7 @@ type Editor struct {
 	mouseRows                    []string
 	lastWheelEvent               time.Time
 	wheelSuppressedUntil         time.Time
+	readerMouse                  bool
 }
 
 func mousePosition(text string) (int, int, bool) {
@@ -575,6 +576,7 @@ func (e *Editor) Read(initial []Part, paste func() (chat.Image, error), onError 
 		if _, err := io.WriteString(e.out, "\x1b[?2004h"); err != nil {
 			return nil, err
 		}
+		defer e.enableReaderMouse()()
 		if e.ComposerRows > 0 {
 			if _, err := io.WriteString(e.out, "\x1b[?25h\x1b[5 q"); err != nil {
 				return nil, err
@@ -798,13 +800,8 @@ func (e *Editor) Read(initial []Part, paste func() (chat.Image, error), onError 
 		}
 		switch k {
 		case 0x1b:
-			if browse {
-				chord = false
-				e.input.alt = false
-				if err := e.browseTranscript(fd); err != nil {
-					return nil, errors.Join(err, s.finish())
-				}
-			}
+			chord = false
+			e.input.alt = false
 		case '\r', '\n':
 			parts := d.parts()
 			transient := false

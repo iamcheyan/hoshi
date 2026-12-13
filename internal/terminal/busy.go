@@ -11,13 +11,8 @@ import (
 )
 
 func busyBrowserAction(policy *BrowserPolicy, k key, text string) string {
-	if k == 3 {
-		// Ctrl+C is the dedicated interrupt key; Esc belongs to the Vim-mode
-		// navigation language and never cancels generation.
+	if k == 3 || k == 0x1b {
 		return "interrupt"
-	}
-	if k == 0x1b {
-		return "browse"
 	}
 	return ""
 }
@@ -35,6 +30,7 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 		return err
 	}
 	defer term.Restore(fd, state)
+	defer e.enableReaderMouse()()
 	_, _ = io.WriteString(e.out, "\x1b[?2004h")
 	defer io.WriteString(e.out, "\x1b[?2004l")
 	s := screen{out: e.out, fd: fd, bottom: e.bottom, top: e.top, anchor: &e.anchor, color: e.Color, placeholder: e.Placeholder, header: e.HeaderRows, composer: e.ComposerRows, restore: e.RestoreFrame, restoreRegion: e.RestoreRegion, paintOverlay: e.PaintOverlay, paintBody: e.PaintBody}
@@ -183,19 +179,6 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 			e.input.alt = false
 			if interrupt != nil {
 				interrupt()
-			}
-			continue
-		case "browse":
-			if e.BrowserPolicy == nil {
-				continue
-			}
-			browseErr := openReader(keyIgnore)
-			if errors.Is(browseErr, errBusyBrowserPaused) {
-				paused = true
-				continue
-			}
-			if browseErr != nil {
-				return browseErr
 			}
 			continue
 		}

@@ -53,18 +53,14 @@ func TestTranscriptNavigation(t *testing.T) {
 	}
 }
 
-func TestBusyBrowserEscBrowsesAndCtrlCInterrupts(t *testing.T) {
+func TestBusyBrowserEscAndCtrlCInterrupt(t *testing.T) {
 	policy := &BrowserPolicy{Bindings: map[string]string{"v": "browse"}}
 	if got := busyBrowserAction(policy, 3, ""); got != "interrupt" {
 		t.Fatalf("Ctrl+C action=%q", got)
 	}
-	// Esc is the Vim-mode key: while the model runs it opens the reader
-	// instead of interrupting generation.
-	if got := busyBrowserAction(policy, 0x1b, ""); got != "browse" {
+	if got := busyBrowserAction(policy, 0x1b, ""); got != "interrupt" {
 		t.Fatalf("Esc action=%q", got)
 	}
-	// "v" without an explicit binding should not browse; only Esc (and
-	// explicit policy bindings) open the reader.
 	if got := busyBrowserAction(&BrowserPolicy{Bindings: map[string]string{}}, keyText, "v"); got != "" {
 		t.Fatalf("bare v without binding action=%q", got)
 	}

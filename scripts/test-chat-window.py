@@ -225,6 +225,31 @@ class Regression:
             rows.append(cells)
         return rows
 
+    def reader_controls(self, server):
+        reader = 'Reading session'
+        self.wait(lambda s: HINT in s)
+        self.text('draft')
+        self.keys('Escape')
+        time.sleep(.2)
+        self.check('idle Esc preserves input', lambda: 'draft' in self.screen() and reader not in self.screen())
+        for key in (None, 'PPage', 'C-Up'):
+            if key:
+                self.keys(key)
+            else:
+                self.mouse_wheel()
+            self.check(str(key or 'wheel') + ' enters short reader', lambda: self.wait(lambda s: reader in s))
+            self.mouse_wheel(down=True)
+            self.check('bottom restores draft', lambda: self.wait(lambda s: reader not in s and 'draft' in s))
+        self.keys('Enter')
+        self.wait(lambda s: 'STREAM-FIRST' in s)
+        self.mouse_wheel()
+        self.check('stream reader', lambda: self.wait(lambda s: reader in s))
+        self.keys('Escape')
+        self.check('reader Esc keeps generation running', lambda: self.wait(lambda s: reader not in s and 'Generating response' in s))
+        self.keys('Escape')
+        self.check('composer Esc interrupts stream', lambda: self.wait(lambda s: HINT in s and 'Generating response' not in s))
+        server.release.set()
+
     def completion_overlay(self, server):
         self.wait(lambda s: HINT in s)
         for theme in ("blue", "default"):
@@ -513,6 +538,7 @@ def main():
     parser.add_argument("--binary", type=Path, default=root / "dist/hoshi")
     parser.add_argument("--timeout", type=float, default=8)
     parser.add_argument("--completion-overlay-only", action="store_true")
+    parser.add_argument('--reader-controls-only', action='store_true')
     args = parser.parse_args()
     binary = args.binary.resolve()
     if not binary.is_file() or not os.access(binary, os.X_OK):
@@ -543,7 +569,9 @@ def main():
                 test.tmux("-f", "/dev/null", "new-session", "-d", "-s", "chat", "-x", "100",
                           "-y", "36", "-c", tmp, shlex.join(["/bin/sh", "-c", shell]))
                 print("Binary:", binary, "mtime:", time.ctime(binary.stat().st_mtime), flush=True)
-                if args.completion_overlay_only:
+                if args.reader_controls_only:
+                    test.reader_controls(server)
+                elif args.completion_overlay_only:
                     test.completion_overlay(server)
                 else:
                     test.run(server)

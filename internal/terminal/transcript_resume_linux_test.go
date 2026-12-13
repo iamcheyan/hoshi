@@ -331,7 +331,7 @@ func TestBusyGenerationEndingWhileReadingReleasesWatcher(t *testing.T) {
 		done <- editor.WatchBusyBrowser(ctx, stop, nil, nil, nil, cancel, &saved, func() func() { return func() {} })
 	}()
 	waitForRawPTY(t, slave)
-	if _, err := unix.Write(master, []byte("\x1b")); err != nil {
+	if _, err := unix.Write(master, []byte("\x1b[<64;1;2M")); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -403,7 +403,7 @@ func TestBusyGenerationCanAcceptInputAfterLeavingReader(t *testing.T) {
 		done <- editor.WatchBusyBrowser(ctx, stop, nil, nil, nil, cancel, &saved, func() func() { return func() {} })
 	}()
 	waitForRawPTY(t, slave)
-	if _, err := unix.Write(master, []byte("\x1b\x1bhello\r")); err != nil {
+	if _, err := unix.Write(master, []byte("\x1b[<64;1;2M\x1bhello\r")); err != nil {
 		t.Fatal(err)
 	}
 	waitForPTYSequence(t, master, "live answer")
@@ -426,7 +426,7 @@ func TestBusyGenerationCanAcceptInputAfterLeavingReader(t *testing.T) {
 	}
 }
 
-func TestIdleEditorIgnoresAltVAndEscOpensReader(t *testing.T) {
+func TestIdleEditorIgnoresAltVAndEsc(t *testing.T) {
 	master, slave := openScrollPTY(t)
 	var out bytes.Buffer
 	editor := New(slave, &out)
@@ -461,10 +461,10 @@ func TestIdleEditorIgnoresAltVAndEscOpensReader(t *testing.T) {
 	}
 	select {
 	case <-entered:
-	case <-time.After(2 * time.Second):
-		t.Fatal("Esc did not open the reader")
+		t.Fatal("idle Esc opened the reader")
+	case <-time.After(200 * time.Millisecond):
 	}
-	if _, err := unix.Write(master, []byte("\x1bhello\r")); err != nil {
+	if _, err := unix.Write(master, []byte("hello\r")); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -654,8 +654,8 @@ func TestBusyGenerationEscapeStopsRapidWheelBurst(t *testing.T) {
 	}
 	select {
 	case <-interrupted:
-		t.Fatal("Esc used to stop wheel movement must not interrupt generation")
-	default:
+	case <-time.After(time.Second):
+		t.Fatal("normal Esc should also interrupt generation")
 	}
 	close(stop)
 	select {

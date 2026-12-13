@@ -82,10 +82,24 @@ func (v *transcriptView) scrollViewport(lines, visible int) {
 	v.viewportDetached = true
 }
 
+// enableReaderMouse scopes mouse reporting to interactive input in the primary
+// screen. A nested reader shares the outer editor's reporting session.
+func (e *Editor) enableReaderMouse() func() {
+	if e.InAltScreen || e.readerMouse || e.BrowserPolicy == nil || e.Transcript == nil {
+		return func() {}
+	}
+	e.readerMouse = true
+	_, _ = io.WriteString(e.out, "\x1b[?1000h\x1b[?1002h\x1b[?1006h")
+	return func() {
+		_, _ = io.WriteString(e.out, "\x1b[?1006l\x1b[?1002l\x1b[?1000l")
+		e.readerMouse = false
+	}
+}
+
 func (e *Editor) startsReading(k key, menu bool) bool {
 	switch k {
 	case keyWheelUp:
-		return e.CanScrollUp != nil && e.CanScrollUp()
+		return !e.wheelScrollInterrupted(k)
 	case keyPageUp, keyPageDown:
 		return !menu
 	case keyCtrlUp, keyCtrlDown:
@@ -225,6 +239,7 @@ func (e *Editor) browseTranscriptUntil(fd int, pause <-chan bool, stop <-chan st
 	if e.BrowserPolicy == nil || e.Transcript == nil {
 		return errors.New("conversation browser unavailable")
 	}
+	restoreMouse := func() {}
 	resumingReader := e.resumeReader != nil && e.InAltScreen
 	var viewState *transcriptView
 	defer func() {
@@ -245,7 +260,7 @@ func (e *Editor) browseTranscriptUntil(fd int, pause <-chan bool, stop <-chan st
 		}
 		var restore error
 		if !e.InAltScreen {
-			_, restore = io.WriteString(e.out, "\x1b[?1049l\x1b[?1006l\x1b[?1002l\x1b[?1000l")
+			_, restore = io.WriteString(e.out, "\x1b[?1049l")
 		} else if e.RestoreFrame != nil {
 			e.RestoreFrame()
 		}
@@ -254,6 +269,7 @@ func (e *Editor) browseTranscriptUntil(fd int, pause <-chan bool, stop <-chan st
 			_, margin := fmt.Fprintf(e.out, "\x1b7\x1b[%d;%dr\x1b8", e.anchor.topLines+1, e.anchor.height-e.anchor.lines-e.anchor.composer)
 			restore = errors.Join(restore, margin)
 		}
+		restoreMouse()
 		_, cursorStyle := io.WriteString(e.out, "\x1b[5 q")
 		_, show := io.WriteString(e.out, "\x1b[?25h")
 		restore = errors.Join(restore, cursorStyle)
@@ -264,15 +280,12 @@ func (e *Editor) browseTranscriptUntil(fd int, pause <-chan bool, stop <-chan st
 		enter := "\x1b[?25l\x1b[?1049h\x1b[?25l\x1b[r"
 		if e.InAltScreen {
 			enter = "\x1b[?25l\x1b[H\x1b[2J\x1b[r"
-		} else {
-			// The application may be in ordinary scrollback mode, where mouse
-			// reporting was never enabled. The reader owns it only for this screen.
-			enter += "\x1b[?1000h\x1b[?1002h\x1b[?1006h"
 		}
 		if _, err = io.WriteString(e.out, enter); err != nil {
 			return err
 		}
 	}
+	restoreMouse = e.enableReaderMouse()
 	e.SetReadingMode(true, e.ReadingPlaceholder)
 	_, _ = io.WriteString(e.out, "\x1b[2 q")
 	if e.OnBrowseMode != nil {
@@ -336,7 +349,7 @@ redraw:
 				v.autoReturn = true
 			} else if initial == keyWheelUp {
 				v.scrollViewport(-3, visible)
-				v.followLatest = false
+				v.followLatest = v.atLatest(visible)
 				v.autoReturn = true
 			}
 			if !v.atLatest(visible) {
@@ -512,7 +525,7 @@ redraw:
 			}
 			v.scrollViewport(lines, visible)
 			v.followLatest = false
-			if k == keyWheelDown && !v.visual && v.autoReturn && v.atLatest(visible) {
+			if k == keyWheelDown && v.atLatest(visible) {
 				v.followLatest = true
 				return nil
 			}
