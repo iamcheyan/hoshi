@@ -1,6 +1,7 @@
 package session
 
 import (
+	"bufio"
 	"encoding/json"
 	"errors"
 	"os"
@@ -143,6 +144,33 @@ type Info struct {
 	AllText      string
 }
 
+// ReadHeader reads just the first valid JSON record, without loading messages.
+func ReadHeader(path string) (Header, bool) {
+	stat, err := os.Lstat(path)
+	if err != nil || !stat.Mode().IsRegular() || stat.Size() > maxSessionBytes {
+		return Header{}, false
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return Header{}, false
+	}
+	defer file.Close()
+	scanner := bufio.NewScanner(file)
+	scanner.Buffer(make([]byte, 4096), maxSessionBytes)
+	for scanner.Scan() {
+		line := scanner.Bytes()
+		if !json.Valid(line) {
+			continue
+		}
+		var header Header
+		if json.Unmarshal(line, &header) != nil || header.Type != "session" || header.ID == "" {
+			return Header{}, false
+		}
+		return header, true
+	}
+	return Header{}, false
+}
+
 // ListSessions scans dir for *.jsonl sessions, newest first. Unreadable or
 // invalid files are skipped, matching Pi's best-effort discovery.
 func ListSessions(dir string) []Info {
@@ -278,6 +306,50 @@ func FindMostRecent(dir, cwd string) string {
 		}
 	}
 	return ""
+}
+
+// FindUniqueLocalID checks only session headers for an exact local match.
+// Ambiguous or unreadable files fall back to the full discovery path.
+func FindUniqueLocalID(dir, id, cwd string) string {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return ""
+	}
+	var found string
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".jsonl") {
+			continue
+		}
+		path := filepath.Join(dir, entry.Name())
+		f, err := os.Open(path)
+		if err != nil {
+			return ""
+		}
+		scanner := bufio.NewScanner(f)
+		scanner.Buffer(make([]byte, 4096), maxSessionBytes)
+		var h Header
+		valid := false
+		for scanner.Scan() {
+			line := trimSpace(scanner.Bytes())
+			if len(line) == 0 {
+				continue
+			}
+			valid = json.Unmarshal(line, &h) == nil && h.Type == "session" && h.ID != ""
+			break
+		}
+		err = scanner.Err()
+		f.Close()
+		if err != nil || !valid {
+			return ""
+		}
+		if h.ID == id && samePath(h.CWD, cwd) {
+			if found != "" {
+				return ""
+			}
+			found = path
+		}
+	}
+	return found
 }
 
 // FindByID returns the file whose header id matches, optionally filtered by cwd.

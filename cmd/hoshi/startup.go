@@ -268,6 +268,9 @@ func (s startupOptions) piSessionLists(a *app) (local, global []pisession.Info) 
 }
 
 func (s startupOptions) findPiSession(a *app, id string) (pisession.Info, bool) {
+	if path := pisession.FindUniqueLocalID(a.history.PiDir, id, a.cwd()); path != "" {
+		return pisession.Info{ID: id, Path: path}, false
+	}
 	local, global := s.piSessionLists(a)
 	for i, list := range [][]pisession.Info{local, global} {
 		for _, info := range list {
