@@ -190,3 +190,49 @@ func TestQueueAcceptsSteeringDuringSettlement(t *testing.T) {
 		t.Fatalf("rounds=%d result=%+v", rounds, result)
 	}
 }
+
+func TestQueuedPromptsRestoredOnPreparationOrPartialWriteFailure(t *testing.T) {
+	for _, partial := range []bool{false, true} {
+		t.Run(map[bool]string{false: "prepare", true: "partial write"}[partial], func(t *testing.T) {
+			var restored, shown []Prompt
+			polls, writes := 0, 0
+			fail := errors.New("injected failure")
+			req := Request{
+				Text: "initial",
+				Steering: func() []Prompt {
+					polls++
+					if polls == 2 {
+						return []Prompt{{Text: "one"}, {Text: "two", QueuedFollowUp: true}}
+					}
+					return nil
+				},
+				RestorePrompts: func(p []Prompt) { restored = append(restored, p...) },
+				OnPrompts:      func(_ Result, p []Prompt) { shown = append(shown, p...) },
+				PrepareNextTurn: func(context.Context) error {
+					if !partial {
+						return fail
+					}
+					return nil
+				},
+				OnMessage: func(m pimsg.Message) error {
+					writes++
+					if partial && writes == 4 {
+						return fail
+					}
+					return nil
+				},
+			}
+			result := runToolLoop(context.Background(), req, nil, func(context.Context, Request, func(string)) Result { return Result{Text: "answer", StopReason: "stop"} })
+			if !errors.Is(result.Err, fail) {
+				t.Fatalf("result: %+v", result)
+			}
+			if partial {
+				if len(shown) != 1 || shown[0].Text != "one" || len(restored) != 1 || restored[0].Text != "two" || !restored[0].QueuedFollowUp {
+					t.Fatalf("shown=%v restored=%v", shown, restored)
+				}
+			} else if len(shown) != 0 || len(restored) != 2 {
+				t.Fatalf("shown=%v restored=%v", shown, restored)
+			}
+		})
+	}
+}

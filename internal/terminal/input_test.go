@@ -32,6 +32,15 @@ func TestBusyInputEventsAreQueuedAheadOfReader(t *testing.T) {
 	}
 }
 
+func TestInputParsesFocusWithoutChangingDraft(t *testing.T) {
+	in := &input{r: bufio.NewReader(strings.NewReader("\x1b[O\x1b[I字"))}
+	for _, want := range []key{keyFocusOut, keyFocusIn, keyText} {
+		got, text, err := in.nextRaw()
+		if err != nil || got != want || (want == keyText && text != "字") {
+			t.Fatalf("got %v %q %v, want %v", got, text, err, want)
+		}
+	}
+}
 func TestInputParsesSGRMouseWheel(t *testing.T) {
 	for _, tc := range []struct {
 		sequence string

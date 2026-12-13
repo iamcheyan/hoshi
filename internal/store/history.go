@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"slices"
@@ -32,6 +33,8 @@ type Store struct {
 type Session struct {
 	Pi              *pisession.Manager
 	ExternalPi      bool
+	HistoryRoot     string `json:"-"` // Source of a legacy session found by the workspace picker.
+	ListPath        string `json:"-"` // Deferred Pi session load for resume selectors.
 	InitError       error
 	ID, Name, Model string
 	// Cwd is the project directory the session belongs to.
@@ -62,6 +65,8 @@ type ToolRound struct {
 }
 
 type ToolCallTrace struct {
+	Failed    bool   `json:"-"`
+	Preview   string `json:"-"`
 	ID        string `json:"id"`
 	Name      string `json:"name"`
 	Arguments string `json:"arguments"`
@@ -362,6 +367,10 @@ func resolve(root *os.File, prefix string) (string, error) {
 }
 
 func loadSession(root *os.File, id string) (Session, diskState, error) {
+	return loadScopedSession(root, id, nil)
+}
+
+func loadScopedSession(root *os.File, id string, accept func(string) bool) (Session, diskState, error) {
 	var sess Session
 	var state diskState
 	err := withSession(root, id, false, false, func(dir *os.File) error {
@@ -369,6 +378,9 @@ func loadSession(root *os.File, id string) (Session, diskState, error) {
 		state, err = readState(dir, id)
 		if err != nil {
 			return err
+		}
+		if accept != nil && !accept(state.Cwd) {
+			return nil
 		}
 		turns, err := readTurns(dir)
 		if err != nil {
@@ -413,17 +425,44 @@ func (s Store) Load(prefix string) (Session, error) {
 // List returns newest-first sessions, skipping broken entries. A blank query
 // omits turns. A nonblank query includes the full transcript for each match.
 func (s Store) List(query string) ([]Session, error) {
-	return s.list(query, query != "")
+	return s.listCurrentProject(query, query != "")
 }
 
 // ListTranscripts returns the matching sessions with their turns in newest-first order.
 func (s Store) ListTranscripts(query string) ([]Session, error) {
-	return s.list(query, true)
+	return s.listCurrentProject(query, true)
 }
 
-func (s Store) list(query string, includeTurns bool) ([]Session, error) {
+func (s Store) listCurrentProject(query string, includeTurns bool) ([]Session, error) {
+	var accept func(string) bool
+	if s.PiDir != "" && s.Enabled {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return nil, err
+		}
+		cwd = filepath.Clean(cwd)
+		accept = func(path string) bool { return filepath.Clean(path) == cwd }
+	}
+	return s.list(query, includeTurns, accept)
+}
+
+// ListScopedTranscripts applies accept to saved project paths before reading their messages.
+// A nil filter includes all projects.
+func (s Store) ListScopedTranscripts(query string, accept func(string) bool) ([]Session, error) {
+	return s.list(query, true, accept)
+}
+
+// ListResumeSummaries is a picker-only projection; full transcript APIs remain unchanged.
+func (s Store) ListResumeSummaries(accept func(string) bool) ([]Session, error) {
+	if s.PiDir == "" {
+		return s.list("", true, accept)
+	}
+	return s.piListMode("", true, accept, true)
+}
+
+func (s Store) list(query string, includeTurns bool, accept func(string) bool) ([]Session, error) {
 	if s.PiDir != "" {
-		return s.piList(query, includeTurns)
+		return s.piList(query, includeTurns, accept)
 	}
 	root, err := s.openRoot(false)
 	if errors.Is(err, os.ErrNotExist) {
@@ -446,8 +485,8 @@ func (s Store) list(query string, includeTurns bool) ([]Session, error) {
 	needle := fold.String(query)
 	match := func(value string) bool { return strings.Contains(fold.String(value), needle) }
 	for _, id := range ids {
-		sess, state, err := loadSession(root, id)
-		if err != nil {
+		sess, state, err := loadScopedSession(root, id, accept)
+		if err != nil || sess.ID == "" {
 			continue
 		}
 		if needle != "" && !sessionMatches(sess, match) {

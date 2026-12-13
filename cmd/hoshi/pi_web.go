@@ -105,9 +105,6 @@ func listPiSessionsForCWD(root, cwd string) []store.Session {
 			id = "nested-" + base64.RawURLEncoding.EncodeToString([]byte(filepath.ToSlash(rel)))
 		}
 		if session, err := loadPiSession(root, id); err == nil && !store.IsHoshiPiSession(session.Pi) {
-			if info, err := os.Stat(name); err == nil {
-				session.Updated = readPiSessionUpdated(name, info.ModTime())
-			}
 			sessions = append(sessions, session)
 		}
 		return nil
@@ -116,7 +113,43 @@ func listPiSessionsForCWD(root, cwd string) []store.Session {
 	return sessions
 }
 
+// listPiResumeSessions uses cached projections rather than reopening each tree.
+func listPiResumeSessions(root, cwd string) []store.Session {
+	want := canonicalProjectPath(cwd)
+	var sessions []store.Session
+	_ = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry == nil || !entry.Type().IsRegular() || !strings.HasSuffix(entry.Name(), ".jsonl") {
+			return nil
+		}
+		if canonicalProjectPath(readPiSessionCWD(path)) != want {
+			return nil
+		}
+		s, ok := store.ResumeSummary(path)
+		if !ok || !s.ExternalPi {
+			return nil
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return nil
+		}
+		id := rel
+		if filepath.Dir(rel) != "." || strings.HasPrefix(rel, "nested-") {
+			id = "nested-" + base64.RawURLEncoding.EncodeToString([]byte(filepath.ToSlash(rel)))
+		}
+		s.ID = "pi-" + id
+		if stat, err := os.Stat(path); err == nil {
+			s.Updated = stat.ModTime().UTC().Format(time.RFC3339Nano)
+		}
+		sessions = append(sessions, s)
+		return nil
+	})
+	return sessions
+}
+
 func currentProjectPiSessions(query string) []store.Session {
+	return currentProjectPiSessionsMode(query, false)
+}
+func currentProjectPiSessionsMode(query string, summary bool) []store.Session {
 	cwd, err := os.Getwd()
 	if err != nil {
 		return nil
@@ -124,7 +157,13 @@ func currentProjectPiSessions(query string) []store.Session {
 	var sessions []store.Session
 	seen := make(map[string]bool)
 	for _, root := range piSessionRoots(cwd) {
-		for _, session := range listPiSessionsForCWD(root, cwd) {
+		for _, session := range listPiResumeSessions(root, cwd) {
+			if !summary && session.ListPath != "" {
+				if full, ok := store.ResumeProjection(session.ListPath); ok {
+					full.ID, full.Updated = session.ID, session.Updated
+					session = full
+				}
+			}
 			if !piSessionMatches(session, query) {
 				continue
 			}

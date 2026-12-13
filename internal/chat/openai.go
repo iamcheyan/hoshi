@@ -19,6 +19,8 @@ import (
 	"syscall"
 	"time"
 	"unicode/utf8"
+
+	"github.com/iamcheyan/hoshi/internal/pimsg"
 )
 
 const (
@@ -41,11 +43,13 @@ var (
 )
 
 type OpenAI struct {
-	endpoint  *url.URL
-	client    *http.Client
-	stream    bool
-	apiKey    string
-	anthropic bool
+	endpoint    *url.URL
+	client      *http.Client
+	stream      bool
+	apiKey      string
+	anthropic   bool
+	piMaxTokens int
+	piHeaders   map[string]string
 }
 
 // NewOpenAI uses an explicit endpoint and its registered environment credential.
@@ -63,8 +67,7 @@ func NewOpenAIWithReadTimeout(endpoint string, stream bool, readTimeout time.Dur
 	u := parseEndpoint(endpoint)
 	b := &OpenAI{endpoint: u, stream: stream}
 	if p, ok := ProviderForEndpoint(endpoint); ok {
-		b.apiKey = p.apiKey()
-		b.anthropic = p.Name == "Anthropic"
+		b.apiKey, b.anthropic = p.apiKey(), p.Name == "Anthropic"
 	}
 	if u == nil {
 		return b
@@ -182,10 +185,13 @@ func dialWithReadTimeout(dialer *net.Dialer, readTimeout time.Duration) func(con
 }
 
 type oaMessage struct {
-	Role       string       `json:"role"`
-	Content    any          `json:"content,omitempty"`
-	ToolCallID string       `json:"tool_call_id,omitempty"`
-	ToolCalls  []oaToolCall `json:"tool_calls,omitempty"`
+	Role             string       `json:"role"`
+	Content          any          `json:"content,omitempty"`
+	ToolCallID       string       `json:"tool_call_id,omitempty"`
+	ToolCalls        []oaToolCall `json:"tool_calls,omitempty"`
+	ReasoningContent string       `json:"reasoning_content,omitempty"`
+	Reasoning        string       `json:"reasoning,omitempty"`
+	ReasoningText    string       `json:"reasoning_text,omitempty"`
 }
 
 type oaToolCall struct {
@@ -219,7 +225,7 @@ type oaPayload struct {
 
 func openAIPayload(req Request, stream bool, ollama ...bool) (oaPayload, error) {
 	var err error
-	req, err = withPiContext(req)
+	req, err = withPiContext(req, true)
 	if err != nil {
 		return oaPayload{}, err
 	}
@@ -277,7 +283,21 @@ func openAIPayload(req Request, stream bool, ollama ...bool) (oaPayload, error) 
 		for _, call := range turn.Calls {
 			calls = append(calls, oaToolCall{ID: call.ID, Type: "function", Function: oaFunction{Name: call.Name, Arguments: call.Arguments}})
 		}
-		p.Messages = append(p.Messages, oaMessage{Role: "assistant", Content: turn.Text, ToolCalls: calls})
+		message := oaMessage{Role: "assistant", Content: turn.Text, ToolCalls: calls}
+		for _, block := range turn.AssistantBlocks {
+			if block.Type != pimsg.BlockThinking {
+				continue
+			}
+			switch block.ThinkingSignature {
+			case "reasoning_content":
+				message.ReasoningContent += block.Thinking
+			case "reasoning":
+				message.Reasoning += block.Thinking
+			case "reasoning_text":
+				message.ReasoningText += block.Thinking
+			}
+		}
+		p.Messages = append(p.Messages, message)
 		var toolImages []Image
 		for _, call := range turn.Calls {
 			p.Messages = append(p.Messages, oaMessage{Role: "tool", ToolCallID: call.ID, Content: turn.Results[call.ID]})
@@ -328,8 +348,8 @@ func (b *OpenAI) Send(ctx context.Context, req Request, onText func(string)) Res
 		if err := validateSend(req); err != nil {
 			return reply.result(ctx, "error", err)
 		}
-		if req.Thinking == ThinkingOn {
-			return reply.result(ctx, "error", errors.New("explicit Anthropic thinking is not supported; use /think auto or /think off"))
+		if req.MaxOutput == 0 && b.piMaxTokens > 0 {
+			req.MaxOutput = b.piMaxTokens
 		}
 		if req.MaxOutput == 0 {
 			limit, err := b.anthropicOutputLimit(ctx, req.Model)
@@ -433,6 +453,9 @@ func (b *OpenAI) sendOnce(ctx context.Context, req Request, onText func(string))
 	mediaType, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type"))
 	isSSE := mediaType == "text/event-stream"
 	var reason string
+	if req.Thinking != ThinkingOff {
+		reply.onThinking = req.OnThinking
+	}
 	deliver := onText
 	var stripper *thinkStripper
 	if req.Thinking == ThinkingOff {
@@ -444,7 +467,14 @@ func (b *OpenAI) sendOnce(ctx context.Context, req Request, onText func(string))
 			deliver = nil
 		}
 	}
-	consume := func(raw []byte) error { return readOpenAIEvent(raw, isSSE, &reply, &reason, deliver) }
+	// Demultiplex inline thinking before either accumulating or displaying answer text.
+	tagged := &thinkStripper{onText: func(s string) { reply.append(s, onText) }, onThinking: reply.appendThinking}
+	consume := func(raw []byte) error {
+		if req.Thinking == ThinkingOff {
+			return readOpenAIEvent(raw, isSSE, &reply, &reason, deliver, nil)
+		}
+		return readOpenAIEvent(raw, isSSE, &reply, &reason, onText, tagged.Write)
+	}
 	reader := &io.LimitedReader{R: response.Body, N: maxResponse + 1}
 	if isSSE {
 		err = readOpenAISSE(ctx, reader, consume)
@@ -460,11 +490,13 @@ func (b *OpenAI) sendOnce(ctx context.Context, req Request, onText func(string))
 			err = consume(raw)
 		}
 	}
+	tagged.Flush()
 	if stripper != nil {
 		stripper.Flush()
 	}
 	if req.Thinking == ThinkingOff {
 		reply.stripThinking(nil)
+		reply.hasThinking = false
 	}
 	if err != nil {
 		return fail(err)
@@ -505,6 +537,9 @@ func (b *OpenAI) postCompletion(ctx context.Context, payload oaPayload) (*http.R
 		accept = "text/event-stream, " + accept
 	}
 	request.Header.Set("Accept", accept)
+	for k, v := range b.piHeaders {
+		request.Header.Set(k, v)
+	}
 	if b.apiKey != "" {
 		request.Header.Set("Authorization", "Bearer "+b.apiKey)
 	}
@@ -687,7 +722,7 @@ func readOpenAISSE(ctx context.Context, reader *io.LimitedReader, consume func([
 	}
 }
 
-func readOpenAIEvent(raw []byte, isSSE bool, reply *reply, reason *string, onText func(string)) error {
+func readOpenAIEvent(raw []byte, isSSE bool, reply *reply, reason *string, onText func(string), contentWriter ...func(string)) error {
 	var event map[string]json.RawMessage
 	if !utf8.Valid(raw) || json.Unmarshal(raw, &event) != nil || event == nil || event["error"] != nil {
 		return errOAReply
@@ -750,9 +785,18 @@ func readOpenAIEvent(raw []byte, isSSE bool, reply *reply, reason *string, onTex
 		if json.Unmarshal(rawContent, &content) != nil || content == nil {
 			return errOAReply
 		}
+		thought, field := openAIReasoningText(content)
+		if thought != "" {
+			reply.appendThinking(thought)
+			reply.blocks[len(reply.blocks)-1].signature = field
+		}
 		var text string
 		if json.Unmarshal(content["content"], &text) == nil {
-			reply.append(text, onText)
+			if len(contentWriter) > 0 && contentWriter[0] != nil {
+				contentWriter[0](text)
+			} else {
+				reply.append(text, onText)
+			}
 		}
 		if rawCalls := content["tool_calls"]; rawCalls != nil {
 			var calls []struct {

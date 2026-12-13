@@ -15,6 +15,12 @@ func applyRuntimePreferences(raw map[string]any, p RuntimePreferences) {
 	if p.Provider != "" {
 		set("chat", "provider", p.Provider)
 	}
+	if p.CodexModel != "" {
+		set("codex", "model_id", p.CodexModel)
+	}
+	if p.XAIModel != "" {
+		set("xai", "model_id", p.XAIModel)
+	}
 	if p.Theme != "" {
 		set("ui", "theme", p.Theme)
 	}

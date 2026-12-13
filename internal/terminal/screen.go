@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/iamcheyan/hoshi/internal/theme"
 	"github.com/rivo/uniseg"
 	"golang.org/x/term"
@@ -32,15 +33,30 @@ type screen struct {
 	color                                        bool
 	placeholder                                  string
 	busySuffix                                   string
-	readingPlaceholder                           string
-	reading                                      bool
 	promptOnSubmit                               bool
+	transcriptOutput                             bool
+	composerFocus                                bool
+	passiveCursor, steadyCursor                  bool
 	suggestions                                  []Completion
 	selected                                     int
 	menuRows                                     int
 	popupTop, popupLeft, popupWidth, popupHeight int
-	popupScroll                                  int
+	popupScroll, popupContentHeight              int
 	popupRows                                    []string
+	popupDetail                                  string
+	popupPinFirst                                bool
+	popupLarge                                   bool
+	popupCurrent                                 string
+	popupLargeDrawn                              bool
+	popupRight                                   bool
+	popupHeaders                                 []string
+	popupSessionColumns                          bool
+	popupChoices                                 []Choice
+	popupTitle, popupControls, popupSearchHint   string
+	popupListOffset                              int
+	popupTabs                                    [2]string
+	popupFavoriteTab                             bool
+	popupQuery                                   string
 	composerRows                                 []string
 	frameInvalidation                            uint64
 	lastWidth, lastHeight                        int
@@ -90,6 +106,10 @@ func (s *screen) redraw(lead string, cells []cell, cursor int, label func(cell) 
 		s.frameInvalidation = 0
 	}
 	pal := theme.Current()
+	composerBG := pal.ComposerBG
+	if s.composerFocus {
+		composerBG = pal.ComposerFocusBG
+	}
 	width, height := terminalSize(s.fd)
 	if s.lastWidth != 0 && (s.lastWidth != width || s.lastHeight != height) {
 		s.composerRows = nil
@@ -98,7 +118,8 @@ func (s *screen) redraw(lead string, cells []cell, cursor int, label func(cell) 
 	}
 	s.lastWidth, s.lastHeight = width, height
 	fullscreen := s.composer > 0
-	popup := fullscreen && len(s.suggestions) > 0
+	// Live slash-command suggestions are the only floating UI, in both modes.
+	popup := len(s.suggestions) > 0
 	// The old completion card covers body cells. Restore that area before
 	// repainting the draft when the card closes, rather than erasing to EOL.
 	if !popup && s.popupHeight > 0 {
@@ -120,14 +141,23 @@ func (s *screen) redraw(lead string, cells []cell, cursor int, label func(cell) 
 		oldComposer = s.anchor.composer
 	}
 	height = s.reserve(width, height)
-	if fullscreen && s.anchor != nil && oldComposer != s.anchor.composer && s.paintBody != nil {
-		s.paintBody()
+	if fullscreen && s.anchor != nil && oldComposer != s.anchor.composer {
+		// Cached rows are indexed relative to composerTop, which moves when
+		// the draft grows or shrinks. Identical text at a different absolute
+		// row must still be repainted.
+		s.composerRows = nil
+		if s.paintBody != nil {
+			s.paintBody()
+		}
 	}
 	rows, row, col := layout(lead, cells, cursor, width, label)
 	// Keep the editing cursor visible when the draft exceeds a pane's height.
 	editorHeight := max(1, height)
 	start := max(0, row-editorHeight+1)
 	rows, row = rows[start:min(start+editorHeight, len(rows))], row-start
+	if start > 0 && lead == prompt && len(rows) > 0 && strings.HasPrefix(rows[0], ChatIndent) {
+		rows[0] = lead + strings.TrimPrefix(rows[0], ChatIndent)
+	}
 	var menu []string
 	menuStart := 0
 	menuEnd := len(s.suggestions)
@@ -184,12 +214,8 @@ func (s *screen) redraw(lead string, cells []cell, cursor int, label func(cell) 
 			if i < len(rows) {
 				line = rows[i]
 			}
-			if i == 0 && start == 0 && len(cells) == 0 && lead == prompt && s.placeholder != "" && width > 4 {
-				placeholder := s.placeholder
-				if s.reading && s.readingPlaceholder != "" {
-					placeholder = s.readingPlaceholder
-				}
-				ph := truncatePlain(placeholder, width-3)
+			if !s.composerFocus && i == 0 && start == 0 && len(cells) == 0 && lead == prompt && s.placeholder != "" && width > 4 {
+				ph := truncatePlain(s.placeholder, width-3)
 				if s.color {
 					line += "\x1b[" + theme.Current().Muted + "m" + ph + "\x1b[39m"
 				} else {
@@ -201,17 +227,16 @@ func (s *screen) redraw(lead string, cells []cell, cursor int, label func(cell) 
 				continue
 			}
 			fmt.Fprintf(&b, "\x1b[%d;1H\x1b[2K", composerTop+i)
+			if s.color && composerBG != "" {
+				fmt.Fprintf(&b, "\x1b[%sm%s\x1b[%d;1H", composerBG, strings.Repeat(" ", max(0, width)), composerTop+i)
+			}
 			if i < len(rows) {
 				rendered := rows[i]
-				if i == 0 && start == 0 && s.color && (lead == prompt || s.busySuffix != "") && strings.HasPrefix(rendered, lead) {
-					promptText := lead
-					if s.reading {
-						promptText = "‹ "
-					}
-					rendered = "\x1b[" + pal.Prompt + "m" + promptText + "\x1b[0m" + rendered[len(lead):]
+				if i == 0 && s.color && (lead == prompt || s.busySuffix != "") && strings.HasPrefix(rendered, lead) {
+					rendered = "\x1b[" + pal.Prompt + "m" + lead + "\x1b[39m" + rendered[len(lead):]
 				}
 				b.WriteString(rendered)
-				if i == 0 && start == 0 && len(cells) == 0 && lead == prompt && s.placeholder != "" && width > 4 {
+				if !s.composerFocus && i == 0 && start == 0 && len(cells) == 0 && lead == prompt && s.placeholder != "" && width > 4 {
 					ph := truncatePlain(s.placeholder, width-3)
 					if s.color {
 						b.WriteString("\x1b[" + theme.Current().Muted + "m" + ph + "\x1b[39m")
@@ -219,6 +244,9 @@ func (s *screen) redraw(lead string, cells []cell, cursor int, label func(cell) 
 						b.WriteString(ph)
 					}
 				}
+			}
+			if s.color && composerBG != "" {
+				b.WriteString("\x1b[0m")
 			}
 		}
 		fmt.Fprintf(&b, "\x1b[%d;1H", composerTop+row)
@@ -233,26 +261,24 @@ func (s *screen) redraw(lead string, cells []cell, cursor int, label func(cell) 
 			b.WriteString("\x1b[2K")
 			if i < len(rows) {
 				line := rows[i]
-				if i == 0 && start == 0 && s.color && lead == prompt && strings.HasPrefix(line, prompt) {
-					promptText := prompt
-					if s.reading {
-						promptText = "‹ "
-					}
-					line = "\x1b[" + pal.Prompt + "m" + promptText + "\x1b[0m" + line[len(prompt):]
+				if s.color && composerBG != "" {
+					fmt.Fprintf(&b, "\x1b[%sm\x1b[2K", composerBG)
+				}
+				if i == 0 && s.color && lead == prompt && strings.HasPrefix(line, prompt) {
+					line = "\x1b[" + pal.Prompt + "m" + prompt + "\x1b[39m" + line[len(prompt):]
 				}
 				b.WriteString(line)
-				if i == 0 && start == 0 && len(cells) == 0 && lead == prompt && s.placeholder != "" && width > 4 {
-					placeholder := s.placeholder
-					if s.reading && s.readingPlaceholder != "" {
-						placeholder = s.readingPlaceholder
-					}
-					ph := truncatePlain(placeholder, width-3)
+				if !s.composerFocus && i == 0 && start == 0 && len(cells) == 0 && lead == prompt && s.placeholder != "" && width > 4 {
+					ph := truncatePlain(s.placeholder, width-3)
 					if s.color {
 						b.WriteString("\x1b[" + theme.Current().Muted + "m" + ph + "\x1b[39m")
 					} else {
 						b.WriteString(ph)
 					}
 				}
+			}
+			if s.color && composerBG != "" {
+				b.WriteString("\x1b[0m")
 			}
 		}
 		moveUp(&b, max(len(rows), min(s.rows, height))-1-row)
@@ -261,7 +287,15 @@ func (s *screen) redraw(lead string, cells []cell, cursor int, label func(cell) 
 			fmt.Fprintf(&b, "\x1b[%dC", col)
 		}
 	}
-	_, err := io.WriteString(s.out, b.String())
+	var output string
+	if s.passiveCursor {
+		output = "\x1b[?25l\x1b7" + b.String() + "\x1b8"
+	} else if s.steadyCursor {
+		output = b.String() + "\x1b[6 q\x1b[?25h"
+	} else {
+		output = b.String()
+	}
+	_, err := io.WriteString(s.out, output)
 	s.composerRows = newComposerRows
 	s.rows, s.row, s.col, s.menuRows = len(rows), row, col, len(menu)
 
@@ -305,6 +339,10 @@ func (s *screen) drawPopup(_ []string, width, height int) error {
 	if len(s.suggestions) == 0 {
 		return s.clearPopup()
 	}
+	s.popupLargeDrawn = false
+	if s.popupLarge && width >= 20 && height >= 10 {
+		return s.drawLargePopup(width, height)
+	}
 	maxWidth := min(72, width-2)
 	if maxWidth < 16 {
 		return s.clearPopup()
@@ -318,10 +356,18 @@ func (s *screen) drawPopup(_ []string, width, height int) error {
 	if s.anchor != nil && s.anchor.active {
 		available = s.anchor.height - s.anchor.lines - s.anchor.composer - 3
 	}
-	maxRows := min(10, max(1, available))
-	contentHeight := min(len(s.suggestions), maxRows)
+	contentHeight := min(len(s.suggestions), min(10, max(1, available)))
+	if s.popupRight {
+		contentHeight = min(len(s.suggestions), max(1, available))
+	}
+	if s.popupDetail != "" {
+		contentHeight = max(contentHeight, min(7, available))
+	}
 	popupHeight := contentHeight + 2
 	left := max(1, min(width-popupWidth+1, 2))
+	if s.popupRight {
+		left = max(1, width-popupWidth+1)
+	}
 	composerTop := height - s.anchorFooterRows() - s.composer + 1
 	if s.anchor != nil && s.anchor.active {
 		composerTop = s.anchor.height - s.anchor.lines - s.anchor.composer + 1
@@ -334,23 +380,32 @@ func (s *screen) drawPopup(_ []string, width, height int) error {
 	if contentHeight < 1 {
 		return s.clearPopup()
 	}
-	if s.selected < s.popupScroll {
-		s.popupScroll = s.selected
-	}
-	if s.selected >= s.popupScroll+contentHeight {
-		s.popupScroll = s.selected - contentHeight + 1
+	s.popupContentHeight = contentHeight
+	if s.popupPinFirst && contentHeight > 1 {
+		if s.selected > 0 && s.selected < s.popupScroll+1 {
+			s.popupScroll = s.selected - 1
+		}
+		if s.selected >= s.popupScroll+contentHeight {
+			s.popupScroll = s.selected - contentHeight + 1
+		}
+	} else {
+		if s.selected < s.popupScroll {
+			s.popupScroll = s.selected
+		}
+		if s.selected >= s.popupScroll+contentHeight {
+			s.popupScroll = s.selected - contentHeight + 1
+		}
 	}
 	maxScroll := max(0, len(s.suggestions)-contentHeight)
-	if s.popupScroll > maxScroll {
-		s.popupScroll = maxScroll
-	}
+	s.popupScroll = min(max(0, s.popupScroll), maxScroll)
+
 	pal := theme.Current()
 	geometryChanged := s.popupHeight > 0 && (s.popupTop != top || s.popupLeft != left || s.popupWidth != popupWidth || s.popupHeight != popupHeight)
 	frameRestored := false
-	if geometryChanged && s.restoreRegion != nil {
+	if geometryChanged && s.paintOverlay == nil && s.restoreRegion != nil {
 		s.restoreRegion(s.popupTop, s.popupLeft, s.popupWidth, s.popupHeight)
 		frameRestored = true
-	} else if geometryChanged && s.restore != nil {
+	} else if geometryChanged && s.paintOverlay == nil && s.restore != nil {
 		// A resized popup used to blank its old full terminal rows. Repaint the
 		// owning frame, then put the current draft back before drawing the card.
 		composerRows := slices.Clone(s.composerRows)
@@ -361,7 +416,7 @@ func (s *screen) drawPopup(_ []string, width, height int) error {
 	}
 	var b strings.Builder
 	b.WriteString("\x1b7")
-	if geometryChanged && !frameRestored {
+	if geometryChanged && s.paintOverlay == nil && !frameRestored {
 		for r := s.popupTop; r < s.popupTop+s.popupHeight; r++ {
 			fmt.Fprintf(&b, "\x1b[%d;%dH%s%s\x1b[0m", r, s.popupLeft, themeBackgroundSeq(), strings.Repeat(" ", s.popupWidth))
 		}
@@ -376,9 +431,22 @@ func (s *screen) drawPopup(_ []string, width, height int) error {
 		fg = "37"
 	}
 	border := "\x1b[" + fg + ";" + bg + "m"
-	newRows[0] = border + "╭" + strings.Repeat("─", popupWidth-2) + "╮\x1b[0m"
+	selectedFG, selectedBG := pal.MenuSelectedFG, pal.MenuSelectedBG
+	if selectedFG == "" {
+		selectedFG = "30"
+	}
+	if selectedBG == "" {
+		selectedBG = "47"
+	}
+	selectedStyle := "\x1b[" + selectedFG + ";" + selectedBG + "m"
+	title := truncatePlain(singleLine(s.popupTitle), popupWidth-2)
+	leftBorder := max(0, (popupWidth-2-visibleWidth(title))/2)
+	newRows[0] = border + "╭" + strings.Repeat("─", leftBorder) + title + strings.Repeat("─", popupWidth-2-leftBorder-visibleWidth(title)) + "╮\x1b[0m"
 	for i := 0; i < contentHeight; i++ {
 		idx := s.popupScroll + i
+		if s.popupPinFirst && i == 0 {
+			idx = 0
+		}
 		text := ""
 		if idx < len(s.suggestions) {
 			mark := "  "
@@ -390,14 +458,7 @@ func (s *screen) drawPopup(_ []string, width, height int) error {
 		fill := popupWidth - 2 - visibleWidth(text)
 		style := border
 		if idx == s.selected {
-			selectedFG, selectedBG := pal.MenuSelectedFG, pal.MenuSelectedBG
-			if selectedFG == "" {
-				selectedFG = "30"
-			}
-			if selectedBG == "" {
-				selectedBG = "47"
-			}
-			style = "\x1b[" + selectedFG + ";" + selectedBG + "m"
+			style = selectedStyle
 		}
 		newRows[i+1] = style + "│" + text + strings.Repeat(" ", max(0, fill)) + border + "│\x1b[0m"
 	}
@@ -418,11 +479,53 @@ func (s *screen) drawPopup(_ []string, width, height int) error {
 		}
 	}
 	newRows[popupHeight-1] = border + "╰" + strings.Repeat("─", popupWidth-2) + "╯\x1b[0m"
+	// Compose a bordered tooltip over the list so it moves and disappears with
+	// the selected item and uses the same repaint/restore path as the menu.
+	if s.popupDetail != "" && contentHeight >= 3 {
+		selectedRow := s.selected - s.popupScroll + 1
+		if s.popupPinFirst && s.selected == 0 {
+			selectedRow = 1
+		}
+		if selectedRow >= 1 && selectedRow <= contentHeight {
+			below, above := contentHeight-selectedRow, selectedRow-1
+			space := below
+			if below < 3 && above > below {
+				space = above
+			}
+			if space >= 3 {
+				tipWidth := min(popupWidth-2, max(12, min(54, visibleWidth(singleLine(s.popupDetail))+4)))
+				wrapped := strings.Split(ansi.Wrap(singleLine(s.popupDetail), tipWidth-4, ""), "\n")
+				maxLines := min(3, space-2)
+				if len(wrapped) > maxLines {
+					wrapped = append(wrapped[:maxLines-1], ansi.Truncate(strings.Join(wrapped[maxLines-1:], " "), tipWidth-4, "…"))
+				}
+				tipHeight := len(wrapped) + 2
+				row := selectedRow + 1
+				if below < tipHeight {
+					row = selectedRow - tipHeight
+				}
+				col := popupWidth - 1 - tipWidth
+				style := selectedStyle
+				tipRows := []string{"╭" + strings.Repeat("─", tipWidth-2) + "╮"}
+				for _, line := range wrapped {
+					line = ansi.Truncate(line, tipWidth-4, "…")
+					tipRows = append(tipRows, "│ "+line+strings.Repeat(" ", max(0, tipWidth-4-visibleWidth(line)))+" │")
+				}
+				tipRows = append(tipRows, "╰"+strings.Repeat("─", tipWidth-2)+"╯")
+				for i, tip := range tipRows {
+					base := newRows[row+i]
+					prefix := screenCellSlice(base, 0, col)
+					suffix := screenCellSlice(base, col+tipWidth, popupWidth)
+					newRows[row+i] = prefix + style + tip + "\x1b[0m" + suffix
+				}
+			}
+		}
+	}
 	if s.paintOverlay != nil {
 		// Compose with the underlying rows before writing. Directly placing a
 		// card over half of a wide glyph lets terminals erase the other half
 		// using their default background, leaving black cells outside the card.
-		s.paintOverlay(top, left, newRows)
+		s.presentPopupOverlay(top, left, newRows)
 		s.popupRows = newRows
 		s.popupTop, s.popupLeft, s.popupWidth, s.popupHeight = top, left, popupWidth, popupHeight
 		return nil
@@ -439,6 +542,20 @@ func (s *screen) drawPopup(_ []string, width, height int) error {
 	return err
 }
 
+// Replace both footprints in one paint. Empty rows restore the document
+// where the previous card extended beyond the new one.
+func (s *screen) presentPopupOverlay(top, left int, rows []string) {
+	if s.popupHeight == 0 || (s.popupTop == top && s.popupHeight == len(rows)) {
+		s.paintOverlay(top, left, rows)
+		return
+	}
+	start := min(top, s.popupTop)
+	end := max(top+len(rows), s.popupTop+s.popupHeight)
+	combined := make([]string, end-start)
+	copy(combined[top-start:], rows)
+	s.paintOverlay(start, left, combined)
+}
+
 func (s *screen) restoreComposer(rows []string, row, col, height int) {
 	if s.composer <= 0 || len(rows) == 0 {
 		return
@@ -449,7 +566,19 @@ func (s *screen) restoreComposer(rows []string, row, col, height int) {
 	}
 	var frame strings.Builder
 	for i := 0; i < min(s.composer, len(rows)); i++ {
-		fmt.Fprintf(&frame, "\x1b[%d;1H\x1b[2K%s", top+i, rows[i])
+		bg := theme.Current().ComposerBG
+		if s.composerFocus {
+			bg = theme.Current().ComposerFocusBG
+		}
+		if s.color && bg != "" {
+			width, _ := terminalSize(s.fd)
+			if s.anchor != nil && s.anchor.active {
+				width = s.anchor.width
+			}
+			fmt.Fprintf(&frame, "\x1b[%d;1H\x1b[%sm%s\x1b[%d;1H%s\x1b[0m", top+i, bg, strings.Repeat(" ", max(0, width)), top+i, rows[i])
+		} else {
+			fmt.Fprintf(&frame, "\x1b[%d;1H\x1b[2K%s", top+i, rows[i])
+		}
 	}
 	fmt.Fprintf(&frame, "\x1b[%d;1H", top+min(max(0, row), s.composer-1))
 	if col > 0 {
@@ -598,7 +727,7 @@ func (s *screen) clear() error {
 func (s *screen) submit(cells []cell, label func(cell) string, interactive bool) error {
 	if interactive {
 		hasPaste := slices.ContainsFunc(cells, func(c cell) bool { return c.Paste != nil })
-		if !hasPaste && !(len(cells) == 0 && s.placeholder != "") {
+		if !hasPaste && !(len(cells) == 0 && s.placeholder != "" && !s.composerFocus) {
 			return s.finish()
 		}
 		if err := s.clear(); err != nil {
@@ -630,8 +759,17 @@ func (s *screen) submit(cells []cell, label func(cell) string, interactive bool)
 	}
 	output := content.String()
 	if prefix != "" {
-		width, _ := terminalSize(s.fd)
-		output = formatPromptText(prefix, prompt, output, width)
+		if s.transcriptOutput {
+			output = prefix + strings.ReplaceAll(output, "\n", "\n"+ChatIndent)
+		} else {
+			width, _ := terminalSize(s.fd)
+			output = formatPromptText(prefix, prompt, output, width)
+		}
+	}
+	if s.color && prefix != "" && pal.UserMessage != "" {
+		// Preserve the marker's accent while styling only the submitted body.
+		output = strings.Replace(output, prefix, prefix+"\x1b["+pal.UserMessage+"m", 1)
+		output = strings.ReplaceAll(output, "\n", "\x1b[0m\n\x1b["+pal.UserMessage+"m") + "\x1b[0m"
 	}
 	output += "\n"
 	if interactive {

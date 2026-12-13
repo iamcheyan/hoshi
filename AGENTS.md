@@ -37,7 +37,6 @@ internal/            ← 核心库（145 个 .go 文件）
 
 plugins/             ← 插件元数据（JSON manifest）
   ollama-model-search/
-  vim-browser/
   xerj/
 
 scripts/             ← 构建与维护脚本
@@ -106,11 +105,17 @@ docs/                ← 项目文档
 
 ## 插件
 
-三个插件通过 JSON manifest 描述，由 `scripts/package-plugins.go` 打包为平台特定归档：
+两个插件通过 JSON manifest 描述，由 `scripts/package-plugins.go` 打包为平台特定归档：
 
 - `ollama-model-search` — Ollama 模型搜索
-- `vim-browser` — Vim 风格会话浏览
 - `xerj` — 第三方插件（见 NOTICE）
+
+## 终端图标与字体
+
+- 终端界面需要图标时，优先使用 Nerd Font 图标，不使用 emoji 图标；例如搜索使用 Nerd Font `U+F002`（``）。
+- 图标用于辅助识别，状态和操作应有文字说明，不能只依赖图标或颜色传达重要信息。
+- 考虑用户终端未安装 Nerd Font 的情况：提供可读的文本或字符回退，或者至少确保图标缺失不会影响操作和理解；不要假定所有平台都能显示私有区字符。
+- 排版和截断按终端显示宽度处理，不按字节长度计算；修改图标后检查窄终端、换行、对齐及展开交互，并补充相关测试。
 
 ## 注意事项
 

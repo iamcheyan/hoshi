@@ -7,6 +7,7 @@ import (
 	"io"
 	"regexp"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -39,10 +40,7 @@ func ParseBrowserPolicy(data []byte) (BrowserPolicy, error) {
 	return p, nil
 }
 
-// DefaultBrowserPolicy is the built-in read-only navigation used when the
-// optional vim-browser plugin supplies no bindings. It keeps explicit browsing
-// (Esc while browsing is enabled, or opening a session from /resume) working
-// without requiring the plugin, while plugins can still override every key.
+// DefaultBrowserPolicy provides built-in Vim-style transcript navigation.
 func DefaultBrowserPolicy() BrowserPolicy {
 	return BrowserPolicy{Bindings: map[string]string{
 		"q": "quit", "i": "quit", "I": "quit", "a": "quit", "A": "quit", "o": "quit", "O": "quit",
@@ -70,16 +68,38 @@ type transcriptView struct {
 	visualColumn                int
 	mouseRow, mouseColumn       int
 	viewportDetached            bool
+	cursorActive                bool
 	followLatest                bool
 	newRowsBelow                int
-	autoReturn                  bool
+	fullscreenReading           bool
+	focusedReading              bool
+	searchQuery                 string
+	searchEditing               bool
+	searchBackward              bool
+	searchIndex                 int
+	messageSpans                []transcriptSpan
+	messageIndex                int
+	messageActive               bool
 }
 
-// Wheel scrolling moves the viewport alone, leaving the reading cursor and any
-// visual selection anchored to their original document rows.
+// Wheel scrolling keeps the cursor at its screen position in normal reading.
+// Visual selection stays anchored to document rows while its viewport moves.
 func (v *transcriptView) scrollViewport(lines, visible int) {
+	oldTop := v.top
 	v.top = max(0, min(v.top+lines, len(v.rows)-visible))
-	v.viewportDetached = true
+	if v.visual {
+		v.viewportDetached = true
+		return
+	}
+	// A streaming reply can leave the document cursor outside the current
+	// viewport. Re-anchor to its nearest visible edge before following the wheel.
+	position := min(max(0, v.row-oldTop), max(0, visible-1))
+	v.row = min(v.top+position, max(0, len(v.rows)-1))
+	v.messageActive = false
+	v.viewportDetached = false
+	if len(v.rows) > 0 {
+		v.move(keyIgnore, "", 1)
+	}
 }
 
 // enableReaderMouse scopes mouse reporting to interactive input in the primary
@@ -98,6 +118,8 @@ func (e *Editor) enableReaderMouse() func() {
 
 func (e *Editor) startsReading(k key, menu bool) bool {
 	switch k {
+	case 0x1b:
+		return !menu
 	case keyWheelUp:
 		return !e.wheelScrollInterrupted(k)
 	case keyPageUp, keyPageDown:
@@ -116,6 +138,36 @@ func readerKey(k key) key {
 		return keyDown
 	}
 	return k
+}
+
+// viewportProgress measures the top of the viewport against its scrollable range.
+func viewportProgress(top, visible, total int) int {
+	maxTop := max(0, total-max(1, visible))
+	if maxTop == 0 {
+		return 100
+	}
+	return int(int64(min(max(0, top), maxTop)) * 100 / int64(maxTop))
+}
+
+// scrollbarThumb follows the viewport and caps short-document thumbs like Satellite.
+func scrollbarThumb(top, visible, total int) (int, int) {
+	if visible < 1 || total <= visible {
+		return 0, 0
+	}
+	height := max(1, min(max(3, visible/4), visible*visible/total))
+	start := (visible - height) * min(max(0, top), total-visible) / (total - visible)
+	return start, height
+}
+
+// scrollbarTop maps the dragged thumb position back to a document offset.
+func scrollbarTop(pointer, grab, visible, total int) int {
+	_, height := scrollbarThumb(0, visible, total)
+	travel := visible - height
+	if height == 0 || travel <= 0 {
+		return 0
+	}
+	position := min(max(0, pointer-grab), travel)
+	return int((int64(position)*int64(total-visible) + int64(travel)/2) / int64(travel))
 }
 
 func (v *transcriptView) atLatest(visible int) bool {
@@ -221,30 +273,57 @@ func (e *Editor) BrowseTranscript(transcript func(int) string) (err error) {
 	defer func() { err = errors.Join(err, term.Restore(fd, state)) }()
 	e.input.fd = fd
 	e.input.alt = false
-	previous, export := e.Transcript, e.TranscriptExport
-	e.Transcript, e.TranscriptExport = transcript, nil
-	defer func() { e.Transcript, e.TranscriptExport = previous, export }()
+	previous, export, focused := e.Transcript, e.TranscriptExport, e.FocusedTranscript
+	e.Transcript, e.TranscriptExport, e.FocusedTranscript = transcript, nil, nil
+	defer func() { e.Transcript, e.TranscriptExport, e.FocusedTranscript = previous, export, focused }()
 	return e.browseTranscript(fd)
 }
 
 var errBusyBrowserPaused = errors.New("busy conversation browser paused for a prompt")
 
-// browseTranscript uses a temporary screen so the conversation and draft on
-// the main screen stay exactly where they were when browsing began.
+// The full-screen reader borrows the chat body; the inline reader uses a
+// temporary alternate buffer so it does not disturb the inline draft.
 func (e *Editor) browseTranscript(fd int) error {
-	return e.browseTranscriptUntil(fd, nil, nil, nil, keyIgnore)
+	return e.browseTranscriptUntil(fd, nil, nil, nil, keyIgnore, nil)
 }
 
-func (e *Editor) browseTranscriptUntil(fd int, pause <-chan bool, stop <-chan struct{}, interrupt func(), initial key) (err error) {
+func (e *Editor) browseTranscriptUntil(fd int, pause <-chan bool, stop <-chan struct{}, interrupt func(), initial key, resizeComposer func() error) (err error) {
 	if e.BrowserPolicy == nil || e.Transcript == nil {
 		return errors.New("conversation browser unavailable")
 	}
 	restoreMouse := func() {}
 	resumingReader := e.resumeReader != nil && e.InAltScreen
 	var viewState *transcriptView
+	fullscreenReading := false
+	focusedReading := false
+	originalTranscript := e.Transcript
+	defer func() { e.Transcript = originalTranscript }()
+	restoreReaderChrome := func() error {
+		if !e.InAltScreen || resizeComposer == nil {
+			return nil
+		}
+		if e.activeScreen != nil {
+			e.activeScreen.composerRows = nil
+		}
+		return resizeComposer()
+	}
 	defer func() {
+		if e.contextPopupHeight > 0 {
+			e.closeContextPopup()
+			err = errors.Join(err, restoreReaderChrome())
+		}
+		e.contextReader = false
+		if fullscreenReading || (viewState != nil && (viewState.searchEditing || viewState.searchQuery != "")) {
+			err = errors.Join(err, restoreReaderChrome())
+		}
 		if e.resumeReader != nil && e.InAltScreen {
 			return
+		}
+		if focusedReading && e.resumeReader == nil && viewState != nil && widthForTranscript(fd) > 0 {
+			viewState.remapRows(transcriptRows(originalTranscript(widthForTranscript(fd)), widthForTranscript(fd)))
+		}
+		if e.ModalEditing && viewState != nil && viewState.cursorActive && viewState.row >= 0 && e.SaveTranscriptCursor != nil {
+			e.SaveTranscriptCursor(widthForTranscript(fd), viewState.row, viewState.column)
 		}
 		if viewState != nil && e.TranscriptPosition != nil {
 			if viewState.followLatest {
@@ -253,40 +332,52 @@ func (e *Editor) browseTranscriptUntil(fd int, pause <-chan bool, stop <-chan st
 				e.TranscriptPosition(viewState.top)
 			}
 		}
+		e.readingProgress.Store(0)
 		e.input.alt = false
-		e.SetReadingMode(false, "")
 		if e.OnBrowseMode != nil {
 			e.OnBrowseMode(false)
+		}
+		if e.InAltScreen {
+			e.PaintBottom()
 		}
 		var restore error
 		if !e.InAltScreen {
 			_, restore = io.WriteString(e.out, "\x1b[?1049l")
-		} else if e.RestoreFrame != nil {
+		} else if !e.anchor.active && e.RestoreFrame != nil {
 			e.RestoreFrame()
 		}
-		if e.anchor.active {
+		if !e.InAltScreen && e.anchor.active {
 			// DECSTBM can be shared by the main and alternate buffers.
 			_, margin := fmt.Fprintf(e.out, "\x1b7\x1b[%d;%dr\x1b8", e.anchor.topLines+1, e.anchor.height-e.anchor.lines-e.anchor.composer)
 			restore = errors.Join(restore, margin)
 		}
 		restoreMouse()
-		_, cursorStyle := io.WriteString(e.out, "\x1b[5 q")
-		_, show := io.WriteString(e.out, "\x1b[?25h")
-		restore = errors.Join(restore, cursorStyle)
-		err = errors.Join(err, restore, show)
+		if e.InAltScreen && e.anchor.active && e.activeScreen != nil {
+			s := e.activeScreen
+			_, cursor := fmt.Fprintf(e.out, "\x1b[%d;%dH", e.RegionBottom()+1+s.row, 1+s.col)
+			restore = errors.Join(restore, cursor)
+		}
+		cursor := "\x1b[5 q\x1b[?25h"
+		if e.ModalEditing {
+			cursor = "\x1b[6 q\x1b[?25h"
+		}
+		if stop != nil && e.InAltScreen {
+			cursor = "\x1b[?25l"
+		}
+		_, cursorStyle := io.WriteString(e.out, cursor)
+		err = errors.Join(err, restore, cursorStyle)
 	}()
 	// Hide before switching screens so the initial cursor position cannot flash.
 	if !resumingReader {
 		enter := "\x1b[?25l\x1b[?1049h\x1b[?25l\x1b[r"
 		if e.InAltScreen {
-			enter = "\x1b[?25l\x1b[H\x1b[2J\x1b[r"
+			enter = "\x1b[?25l"
 		}
 		if _, err = io.WriteString(e.out, enter); err != nil {
 			return err
 		}
 	}
 	restoreMouse = e.enableReaderMouse()
-	e.SetReadingMode(true, e.ReadingPlaceholder)
 	_, _ = io.WriteString(e.out, "\x1b[2 q")
 	if e.OnBrowseMode != nil {
 		e.OnBrowseMode(true)
@@ -295,35 +386,79 @@ func (e *Editor) browseTranscriptUntil(fd int, pause <-chan bool, stop <-chan st
 	if e.resumeReader != nil {
 		v = *e.resumeReader
 		e.resumeReader = nil
+		fullscreenReading, focusedReading = v.fullscreenReading, v.focusedReading
+		if focusedReading && e.FocusedTranscript != nil {
+			e.Transcript = e.FocusedTranscript
+		}
 	}
 	viewState = &v
-	var width int
+	var width, previousTop int
 	var previous []string
+	var exportNotice string
+	var scrollbarActive, scrollbarDragging bool
+	var scrollbarGrab int
+	readerMenu := e.OpenCommandMenu
+	e.OpenCommandMenu = false
+	readerQuery := ""
+	readerSelected := 0
+	readerPopup := screen{out: e.out, fd: fd, color: e.Color, popupRight: true, popupTitle: " SPC · Commands "}
+	var pendingMotion string
+	if e.InAltScreen && e.activeScreen != nil {
+		if err := e.activeScreen.clearPopup(); err != nil {
+			return err
+		}
+	}
 
 	lastTranscriptRefresh := time.Now()
 redraw:
 	for {
 		select {
 		case <-stop:
+			v.fullscreenReading, v.focusedReading = fullscreenReading, focusedReading
 			e.resumeReader = &v
 			return nil
 		default:
 		}
 		w, height := terminalSize(fd)
 		var footer []string
-		if e.bottom != nil && height >= 3 {
+		if !fullscreenReading && !e.InAltScreen && e.bottom != nil && height >= 3 {
 			footer = e.bottom(w)
 			if len(footer) >= height-1 {
 				footer = nil
 			}
 		}
-		topRows := 0
-		promptRow := height - len(footer)
-		visible := max(1, promptRow-1)
+		topRows, bodyRows := 0, height-len(footer)
+		if e.InAltScreen && !fullscreenReading {
+			if s := e.activeScreen; resizeComposer != nil && s != nil && (s.lastWidth != w || s.lastHeight != height) {
+				if err := resizeComposer(); err != nil {
+					return err
+				}
+			}
+			if top, bottom := e.BodyRegion(); top > 0 && bottom >= top {
+				topRows, bodyRows = top-1, min(height, bottom)-top+1
+			} else if e.ComposerRows > 0 {
+				bodyRows = height - e.ComposerRows
+			}
+			bodyRows = max(1, bodyRows)
+		}
+		notice := exportNotice
+		if notice == "" && v.newRowsBelow > 0 && !v.followLatest && e.TranscriptLiveHint != nil {
+			notice = e.TranscriptLiveHint(v.newRowsBelow)
+		}
+		visible := bodyRows
+		searchShown := v.searchEditing || v.searchQuery != ""
+		if searchShown && fullscreenReading && bodyRows > 1 {
+			visible--
+		}
+		if ((!e.InAltScreen && !fullscreenReading) || notice != "") && visible > 1 {
+			visible--
+		}
 		if width != w {
+			previous = nil
 			width = w
 			previousRows := len(v.rows)
 			v.rows = e.transcriptRows(width)
+			v.messageSpans = transcriptMessageSpans(v.rows)
 			if v.row < 0 {
 				entry := len(v.rows) - 1
 				if e.TranscriptEntryRow != nil {
@@ -334,9 +469,23 @@ redraw:
 				v.row = min(max(0, entry), len(v.rows)-1)
 				v.top = max(0, v.row-visible+1)
 				v.followLatest = v.top+visible >= len(v.rows)
+				if e.ModalEditing && e.TranscriptCursor != nil {
+					if row, column, ok := e.TranscriptCursor(width); ok {
+						v.row = min(max(0, row), len(v.rows)-1)
+						v.cursorActive = true
+						v.preferred = column
+						v.viewportDetached = v.row < v.top || v.row >= v.top+visible
+					}
+				}
+
 			} else if v.followLatest {
-				v.row = len(v.rows) - 1
-				v.top = max(0, v.row-visible+1)
+				if !e.ModalEditing {
+					v.row = len(v.rows) - 1
+				}
+				v.top = max(0, len(v.rows)-visible)
+				if e.ModalEditing {
+					v.viewportDetached = v.row < v.top
+				}
 			} else {
 				v.row = min(v.row, len(v.rows)-1)
 				v.top = min(v.top, max(0, len(v.rows)-visible))
@@ -346,14 +495,9 @@ redraw:
 			if initial == keyPageUp || initial == keyPageDown || initial == keyCtrlUp || initial == keyCtrlDown {
 				v.move(readerKey(initial), "", max(1, visible-1))
 				v.followLatest = false
-				v.autoReturn = true
 			} else if initial == keyWheelUp {
 				v.scrollViewport(-3, visible)
 				v.followLatest = v.atLatest(visible)
-				v.autoReturn = true
-			}
-			if !v.atLatest(visible) {
-				v.autoReturn = true
 			}
 			initial = keyIgnore
 			if previousRows > 0 && len(v.rows) > previousRows && !v.followLatest {
@@ -361,9 +505,14 @@ redraw:
 			}
 		}
 		clampTranscriptViewport(&v, visible)
+		progress := viewportProgress(v.top, visible, len(v.rows))
+		if e.readingProgress.Swap(int32(progress+1)) != int32(progress+1) && e.InAltScreen && !fullscreenReading {
+			e.PaintBottom()
+		}
+		matches := transcriptMatches(v.rows, v.searchQuery)
 		var frame strings.Builder
 		frame.WriteString("\x1b[?25l")
-		lines := make([]string, height)
+		lines := make([]string, bodyRows)
 		for i, row := range v.rows[v.top:min(v.top+visible, len(v.rows))] {
 			absolute := v.top + i
 			if e.mouseSelecting {
@@ -371,45 +520,143 @@ redraw:
 			} else if v.visual {
 				row = highlightSelection(row, absolute, v.visualStart, v.visualColumn, v.row, v.column)
 			}
-			if absolute == v.row && !v.visual && !e.mouseSelecting && !v.viewportDetached && e.Color {
+
+			if v.messageActive && v.messageIndex >= 0 && v.messageIndex < len(v.messageSpans) {
+				span := v.messageSpans[v.messageIndex]
+				if absolute >= span.start && absolute < span.end {
+					if e.Color {
+						row = highlightTranscriptRow(row, width)
+					} else {
+						row = "> " + row
+					}
+				}
+			}
+			if absolute == v.row && (!e.ModalEditing || v.cursorActive) && !v.visual && !v.messageActive && !e.mouseSelecting && !v.viewportDetached && e.Color {
 				row = highlightTranscriptRow(row, width)
 			}
-			lines[topRows+i] = row
+			if hits, first := searchRowMatches(matches, absolute); len(hits) != 0 {
+				row = highlightSearch(row, hits, first, len(matches), w, e.Color)
+			}
+			if e.ModalEditing && v.cursorActive && absolute == v.row && !e.mouseSelecting && !v.searchEditing {
+				row = documentCursorCell(row, searchScreenColumn(matches, absolute, v.column, w), w)
+			}
+			lines[i] = row
 		}
-		if promptRow > 1 && width > 1 {
-			help := ""
-			if e.TranscriptHelp != nil && width > 2 {
-				help = truncatePlain(singleLine(e.TranscriptHelp()), width-2)
+		// Use the final column only when no visible row needs it.
+		barStart, barHeight := scrollbarThumb(v.top, visible, len(v.rows))
+		if w < 8 {
+			barHeight = 0
+		}
+		for _, line := range lines[:visible] {
+			if ansi.StringWidth(strings.TrimRight(ansi.Strip(line), " ")) >= w {
+				barHeight = 0
+				break
 			}
-			if v.newRowsBelow > 0 && !v.followLatest && e.TranscriptLiveHint != nil {
-				help = truncatePlain(singleLine(e.TranscriptLiveHint(v.newRowsBelow)+" · "+help), width-2)
+		}
+		scrollbarActive = barHeight > 0
+		if barHeight > 0 {
+			for i := 0; i < visible; i++ {
+				glyph, style := "░", theme.Current().ScrollbarTrackBG
+				if i >= barStart && i < barStart+barHeight {
+					glyph, style = "█", theme.Current().ScrollbarThumbBG
+				}
+				if e.Color && style != "" {
+					glyph = "\x1b[0;" + style + "m \x1b[0m"
+				}
+				lines[i] = ansi.Cut(lines[i], 0, w-1)
+				lines[i] += strings.Repeat(" ", max(0, w-1-ansi.StringWidth(lines[i]))) + glyph
 			}
+		}
+		if notice != "" && visible < bodyRows {
+			line := truncatePlain(singleLine(notice), max(0, width-1))
 			if e.Color {
-				pal := theme.Current()
-				help = "\x1b[" + pal.Prompt + "m‹ \x1b[39m\x1b[" + pal.Info + "m" + help + "\x1b[0m"
-			} else {
-				help = "‹ " + help
+				line = "\x1b[" + theme.Current().Info + "m" + line + "\x1b[0m"
 			}
-			lines[promptRow-1] = help
+			lines[visible] = line
 		}
-		for i, line := range footer {
-			lines[promptRow+i] = line
+		lines = append(lines, footer...)
+		if readerMenu && e.Suggest != nil {
+			lang := "en"
+			if e.MenuLanguage != nil {
+				lang = e.MenuLanguage()
+			}
+			readerPopup.suggestions = leaderMenu(e.Suggest("/"), readerQuery, lang)
+			readerPopup.popupTitle = " SPC · " + leaderText(lang, "Commands", "命令", "コマンド") + " "
+			if readerQuery != "" {
+				readerPopup.popupTitle = " SPC " + readerQuery + " · " + leaderText(lang, "Commands", "命令", "コマンド") + " "
+			}
+			if stop != nil {
+				readerPopup.popupTitle = " " + leaderText(lang, "Available after generation", "生成结束后可用", "生成終了後に使用可能") + " "
+			}
+			readerSelected = min(readerSelected, max(0, len(readerPopup.suggestions)-1))
+			readerPopup.selected = readerSelected
+			readerPopup.out = io.Discard
+			// The final row diff restores the old footprint automatically.
+			readerPopup.restoreRegion = func(_, _, _, _ int) {}
+			readerPopup.paintOverlay = func(top, left int, rows []string) {
+				for i, overlay := range rows {
+					index := top + i - topRows - 1
+					if overlay != "" && index >= 0 && index < len(lines) {
+						lines[index] = composeOverlayRow(lines[index], overlay, left, w, themeBackgroundSeq())
+					}
+				}
+			}
+			if err := readerPopup.drawPopup(nil, w, topRows+bodyRows); err != nil {
+				return err
+			}
 		}
 		for i, line := range lines {
-			if len(previous) != len(lines) || previous[i] != line {
-				fmt.Fprintf(&frame, "\x1b[%d;1H\x1b[2K%s", i+1, line)
+			if previousTop != topRows || len(previous) != len(lines) || previous[i] != line {
+				if e.InAltScreen {
+					fmt.Fprintf(&frame, "\x1b[%d;1H\x1b[0m", topRows+i+1)
+					writeVisibleRow(&frame, line, w, themeBackgroundSeq())
+				} else {
+					fmt.Fprintf(&frame, "\x1b[%d;1H\x1b[2K%s", topRows+i+1, line)
+				}
 			}
 		}
-		previous = lines
-		if e.top != nil {
+		previous, previousTop = lines, topRows
+		searchRow := height
+		if e.InAltScreen && !fullscreenReading && e.ComposerRows > 0 {
+			searchRow = min(height, topRows+bodyRows+1)
+		}
+		if v.searchEditing || (v.searchQuery != "" && (!e.InAltScreen || fullscreenReading)) {
+			count := 0
+			if len(matches) > 0 {
+				count = min(max(0, v.searchIndex), len(matches)-1) + 1
+			}
+			prefix := "/"
+			if v.searchBackward {
+				prefix = "?"
+			}
+			status := fmt.Sprintf("%s%s  %d/%d", prefix, v.searchQuery, count, len(matches))
+			status = truncatePlain(singleLine(status), max(0, w-1))
+			fmt.Fprintf(&frame, "\x1b[%d;1H\x1b[2K%s", searchRow, status)
+		}
+		if !fullscreenReading && !e.InAltScreen && e.top != nil {
 			appendTopOverlay(&frame, e.top(w), w, height)
 		}
-		if v.row >= v.top && v.row < v.top+visible {
-			fmt.Fprintf(&frame, "\x1b[%d;%dH\x1b[2 q\x1b[?25h", topRows+v.row-v.top+1, v.column+1)
+		if !v.searchEditing && v.searchQuery == "" && !e.ModalEditing {
+			label := e.ReadingLabel
+			if label == "" {
+				label = "READ"
+			}
+			badge := ansi.Truncate(" -- "+singleLine(label)+" -- ", max(0, w-1), "…")
+			style := ""
+			if e.Color {
+				style = "\x1b[30;102m"
+			}
+			fmt.Fprintf(&frame, "\x1b7\x1b[%d;1H%s%s\x1b[0m\x1b8", height, style, badge)
+		}
+		if v.searchEditing {
+			fmt.Fprintf(&frame, "\x1b[%d;%dH\x1b[6 q\x1b[?25h", searchRow, min(w, 2+visibleWidth(v.searchQuery)))
+		} else if !e.ModalEditing && v.row >= v.top && v.row < v.top+visible {
+			fmt.Fprintf(&frame, "\x1b[%d;%dH\x1b[2 q\x1b[?25h", topRows+v.row-v.top+1, min(w, searchScreenColumn(matches, v.row, v.column, w)+1))
 		} else {
 			frame.WriteString("\x1b[?25l")
 		}
-		if _, err = io.WriteString(e.out, frame.String()); err != nil {
+
+		if err = writeSynchronizedFrame(e.out, frame.String()); err != nil {
 			return err
 		}
 		// Refresh a resized viewport before interpreting mouse coordinates.
@@ -419,6 +666,7 @@ redraw:
 			for e.input.r.Buffered() == 0 {
 				select {
 				case <-stop:
+					v.fullscreenReading, v.focusedReading = fullscreenReading, focusedReading
 					e.resumeReader = &v
 					return nil
 				case paused := <-pause:
@@ -433,6 +681,7 @@ redraw:
 				}
 				newWidth, newHeight := terminalSize(fd)
 				if newWidth != w || newHeight != height {
+					previous = nil
 					continue redraw
 				}
 				if ready {
@@ -440,13 +689,27 @@ redraw:
 				}
 				if stop != nil && time.Since(lastTranscriptRefresh) >= 120*time.Millisecond {
 					lastTranscriptRefresh = time.Now()
+					// The busy composer owns the spinner; the NORMAL reader must
+					// tick it even when transcript text is unchanged. Redraw the
+					// reader afterwards to restore its cursor and any popup.
+					if e.InAltScreen && !fullscreenReading && resizeComposer != nil {
+						if err := resizeComposer(); err != nil {
+							return err
+						}
+					}
 					rows := e.transcriptRows(width)
 					if !slices.Equal(rows, v.rows) {
 						previousRows := len(v.rows)
 						v.rows = rows
+						v.messageSpans = transcriptMessageSpans(rows)
 						if v.followLatest {
-							v.row = len(v.rows) - 1
-							v.top = max(0, v.row-visible+1)
+							if !e.ModalEditing {
+								v.row = len(v.rows) - 1
+							}
+							v.top = max(0, len(v.rows)-visible)
+							if e.ModalEditing {
+								v.viewportDetached = v.row < v.top
+							}
 							v.newRowsBelow = 0
 						} else {
 							v.row = min(v.row, len(v.rows)-1)
@@ -457,12 +720,158 @@ redraw:
 						}
 						continue redraw
 					}
+					if e.InAltScreen && !fullscreenReading && resizeComposer != nil {
+						continue redraw
+					}
 				}
 			}
 		}
 		k, text, readErr := e.input.nextRaw()
 		if readErr != nil {
 			return readErr
+		}
+		if k == keyFocusIn || k == keyFocusOut {
+			if k == keyFocusIn {
+				previous = nil
+			}
+			continue
+		}
+		// Ctrl+C must retain its generation-wide meaning even when search or
+		// the reader command menu currently owns the input focus.
+		if k == 3 && interrupt != nil {
+			interrupt()
+			continue
+		}
+		if v.searchEditing {
+			switch k {
+			case 0x1b, 13, 10:
+				v.searchEditing = false
+				if v.searchQuery == "" || (e.InAltScreen && !fullscreenReading) {
+					if err := restoreReaderChrome(); err != nil {
+						return err
+					}
+				}
+			case 8, 127:
+				r := []rune(v.searchQuery)
+				if len(r) > 0 {
+					v.searchQuery = string(r[:len(r)-1])
+				}
+				v.searchSelect(0, visible)
+			case keyText, keyPaste:
+				v.searchQuery += text
+				v.searchSelect(0, visible)
+				if len(transcriptMatches(v.rows, v.searchQuery)) > 0 {
+					v.cursorActive = true
+				}
+			}
+			previous = nil
+			continue
+		}
+		if readerMenu {
+			choice := -1
+			switch k {
+			case 0x1b, 8, 127, 3:
+				if readerQuery != "" && k != 3 {
+					readerQuery = ""
+				} else {
+					readerMenu = false
+				}
+				readerSelected = 0
+			case keyUp:
+				readerSelected = max(0, readerSelected-1)
+			case keyDown:
+				readerSelected = min(max(0, len(readerPopup.suggestions)-1), readerSelected+1)
+			case '\r', '\n':
+				choice = readerSelected
+			case keyText:
+				choice = leaderKey(readerPopup.suggestions, text)
+			}
+			if choice >= 0 && choice < len(readerPopup.suggestions) {
+				value := strings.TrimSpace(readerPopup.suggestions[choice].Value)
+				if readerQuery == "" && !strings.HasPrefix(value, "/") {
+					readerQuery, readerSelected = value, 0
+				} else if stop == nil {
+					if value == "/quit" {
+						e.QuitRequested = true
+						return io.EOF
+					}
+					e.ReaderCommand = value
+					return nil
+				}
+			}
+			if !readerMenu {
+				readerPopup.popupHeight, readerPopup.popupScroll = 0, 0
+				readerPopup.popupRows = nil
+			}
+			continue
+		}
+		if k == keyText && text == " " && e.Suggest != nil {
+			readerMenu = true
+			readerQuery = ""
+			readerSelected = 0
+			continue
+		}
+		if handled := v.vimScroll(k, text, visible, &pendingMotion); handled {
+			v.cursorActive = true
+			v.messageActive = false
+			v.followLatest = v.atLatest(visible) && v.row == len(v.rows)-1
+			continue
+		}
+		if k == keyText && (text == "/" || text == "?") {
+			v.searchBackward = text == "?"
+			v.searchEditing = true
+			v.searchQuery = ""
+			v.searchIndex = 0
+			v.messageActive = false
+			previous = nil
+			continue
+		}
+		if k == keyText && (text == "n" || text == "N") {
+			v.cursorActive = true
+			step := 1
+			if text == "N" {
+				step = -1
+			}
+			if v.searchBackward && v.searchQuery != "" {
+				step = -step
+			}
+			if v.searchQuery != "" {
+				v.searchSelect(step, visible)
+			} else {
+				v.messageSpans = transcriptMessageSpans(v.rows)
+				v.selectMessage(step, visible)
+			}
+			previous = nil
+			continue
+		}
+		if k == keyText && text == "y" && v.searchQuery == "" && !v.visual && !e.mouseSelecting {
+			if v.messageActive {
+				e.copySelection(v.selectedMessageText())
+			}
+			previous = nil
+			continue
+		}
+		if k == 0x1b && v.searchQuery != "" {
+			v.searchQuery = ""
+			v.searchEditing = false
+			if err := restoreReaderChrome(); err != nil {
+				return err
+			}
+			previous = nil
+			continue
+		}
+		if e.scrollContextPopup(k, text) {
+			continue
+		}
+		if e.contextPopupHeight > 0 && k != keyMousePress && k != keyMouseRelease && k != keyMouseDrag {
+			e.closeContextPopup()
+			if err := restoreReaderChrome(); err != nil {
+				return err
+			}
+			previous = nil
+			if k == 0x1b {
+				continue
+			}
 		}
 		if k == 0x1b {
 			e.wheelScrollInterrupted(k)
@@ -471,10 +880,13 @@ redraw:
 			e.wheelSuppressedUntil = time.Time{}
 		}
 		if k == 3 {
-			if interrupt != nil {
-				interrupt()
+			if e.ModalEditing && resizeComposer != nil {
+				return ErrInterruptedEmpty
 			}
 			continue
+		}
+		if k == 4 && e.ModalEditing && resizeComposer != nil && stop == nil {
+			return io.EOF
 		}
 		page := max(1, visible-1)
 		if k == keyMousePress || k == keyMouseDrag || k == keyMouseRelease {
@@ -482,11 +894,61 @@ redraw:
 			if !ok {
 				continue
 			}
+			if scrollbarDragging || (k == keyMousePress && scrollbarActive && col == w-1 && row >= topRows && row < topRows+visible) {
+				if k == keyMousePress {
+					start, size := scrollbarThumb(v.top, visible, len(v.rows))
+					pointer := row - topRows
+					scrollbarGrab = size / 2
+					if pointer >= start && pointer < start+size {
+						scrollbarGrab = pointer - start
+					}
+					scrollbarDragging = true
+					e.mouseSelecting = false
+				}
+				v.top = scrollbarTop(row-topRows, scrollbarGrab, visible, len(v.rows))
+				v.followLatest = v.atLatest(visible)
+				v.viewportDetached = true
+				if v.followLatest {
+					v.newRowsBelow = 0
+				}
+				if k == keyMouseRelease {
+					scrollbarDragging = false
+				}
+				continue
+			}
+			if e.ModalEditing && k == keyMousePress && !fullscreenReading && e.InAltScreen && row >= topRows+bodyRows && row < height-e.anchor.lines {
+				return nil
+			}
+			if !fullscreenReading && k == keyMousePress {
+				wasOpen := e.contextPopupHeight > 0
+				e.contextReader = true
+				handled := e.handleContextClick(row, col)
+				if wasOpen && e.contextPopupHeight == 0 {
+					if err := restoreReaderChrome(); err != nil {
+						return err
+					}
+					previous = nil
+				}
+				if handled {
+					e.mouseSelecting = false
+					continue
+				}
+			}
+			footerRows := len(footer)
+			if e.InAltScreen {
+				footerRows = e.anchor.lines
+			}
+			if !fullscreenReading && k == keyMousePress && e.OnQueueClick != nil && e.OnQueueClick(row, col, w, height, footerRows) {
+				previous = nil
+				continue
+			}
 			if k == keyMousePress {
 				e.mouseSelecting = row >= topRows && row < topRows+visible && v.top+row-topRows < len(v.rows)
 				if e.mouseSelecting {
+					v.cursorActive = true
+					v.messageActive = false
 					v.row = v.top + row - topRows
-					v.preferred = col
+					v.preferred = searchTextColumn(matches, v.row, col, w)
 					v.move(keyIgnore, "", 1)
 					v.viewportDetached = false
 					v.followLatest = v.row == len(v.rows)-1 && v.top+visible >= len(v.rows)
@@ -498,12 +960,13 @@ redraw:
 				}
 			} else if e.mouseSelecting {
 				row = max(0, min(row-topRows, visible-1)) + v.top
+				col = searchTextColumn(matches, row, col, w)
 				v.mouseRow, v.mouseColumn = min(row, len(v.rows)-1), col
 				if k == keyMouseRelease {
 					e.mouseSelecting = false
 					if row != e.mouseStartRow || col != e.mouseStartCol {
 						e.copySelection(selectedText(v.rows, e.mouseStartRow, e.mouseStartCol, v.mouseRow, col))
-					} else if e.OnDocumentClick != nil && e.OnDocumentClick(row, width) {
+					} else if !focusedReading && e.OnDocumentClick != nil && e.OnDocumentClick(row, width) {
 						v.rows = e.transcriptRows(width)
 						v.row = min(row, len(v.rows)-1)
 						v.followLatest = false
@@ -517,17 +980,18 @@ redraw:
 			if e.wheelScrollInterrupted(k) {
 				continue
 			}
+			v.cursorActive = true
 			lines := -3
 			if k == keyWheelDown {
 				lines = 3
-			} else {
-				v.autoReturn = true
 			}
 			v.scrollViewport(lines, visible)
 			v.followLatest = false
 			if k == keyWheelDown && v.atLatest(visible) {
 				v.followLatest = true
-				return nil
+				if !fullscreenReading && !e.ModalEditing {
+					return nil
+				}
 			}
 			continue
 		}
@@ -536,12 +1000,11 @@ redraw:
 			if exportErr != nil {
 				return exportErr
 			}
-			if _, err = fmt.Fprintf(e.out, "\x1b[H\x1b[2JExported session to %s", cleanText(path)); err != nil {
-				return err
-			}
+			exportNotice = "Exported session to " + cleanText(path)
 			continue
 		}
 		if k == keyText && (text == "v" || text == "V") {
+			v.cursorActive = true
 			if v.viewportDetached && !v.visual {
 				v.row = min(max(v.row, v.top), min(len(v.rows)-1, v.top+visible-1))
 				v.viewportDetached = false
@@ -549,14 +1012,12 @@ redraw:
 			if v.visual && (text == "v" && !v.visualLine || text == "V" && v.visualLine) {
 				v.visual = false
 				v.visualLine = false
-				_, _ = io.WriteString(e.out, "\x1b[5 q")
 				continue
 			}
 			v.visual = true
 			v.visualLine = text == "V"
 			v.visualStart = v.row
 			v.visualColumn = v.column
-			_, _ = io.WriteString(e.out, "\x1b[2 q")
 			continue
 		}
 		if k == keyText && text == "y" && v.visual {
@@ -573,7 +1034,14 @@ redraw:
 			e.copySelection(selected)
 			v.visual = false
 			v.visualLine = false
-			_, _ = io.WriteString(e.out, "\x1b[5 q")
+			continue
+		}
+		if e.ModalEditing && k == 0x1b {
+			v.cursorActive = false
+			v.messageActive = false
+			v.visual, v.visualLine = false, false
+			e.mouseSelecting = false
+			previous = nil
 			continue
 		}
 		k = readerKey(k)
@@ -582,8 +1050,10 @@ redraw:
 			v.row = min(max(v.row, v.top), min(len(v.rows)-1, v.top+visible-1))
 			v.viewportDetached = false
 		}
+		if isTranscriptNavigation(k, text, v.policy) && v.searchQuery == "" {
+			v.messageActive = false
+		}
 		if !v.move(k, text, page) {
-			_, _ = io.WriteString(e.out, "\x1b[5 q")
 			// Persist the same viewport that would have been painted after this
 			// key. In particular, Esc/a can arrive immediately after j/k, before
 			// the next draw iteration has clamped the viewport around the cursor.
@@ -592,19 +1062,344 @@ redraw:
 			return nil
 		}
 		if isTranscriptNavigation(k, text, v.policy) {
+			v.cursorActive = true
 			clampTranscriptViewport(&v, visible)
 			v.followLatest = v.atLatest(visible) && v.row == len(v.rows)-1
-			if !v.followLatest {
-				v.autoReturn = true
-			}
 			if v.followLatest {
 				v.newRowsBelow = 0
 			}
-			if !v.visual && isTranscriptDownNavigation(k, text, v.policy) && v.autoReturn && v.followLatest {
-				return nil
+		}
+	}
+}
+
+type transcriptSpan struct {
+	start, end int
+	kind       string
+}
+
+func transcriptMessageSpans(rows []string) []transcriptSpan {
+	var spans []transcriptSpan
+	start := -1
+	kind := ""
+	flush := func(end int) {
+		if start < 0 {
+			return
+		}
+		for end > start && strings.TrimSpace(ansi.Strip(rows[end-1])) == "" {
+			end--
+		}
+		if start >= 0 && end > start {
+			spans = append(spans, transcriptSpan{start: start, end: end, kind: kind})
+		}
+	}
+	for i, raw := range rows {
+		plain := strings.TrimSpace(ansi.Strip(raw))
+		rowKind := ""
+		switch {
+		case strings.HasPrefix(plain, PromptPrefix):
+			rowKind = "user"
+		case strings.HasPrefix(plain, "✦ "):
+			rowKind = "assistant"
+		}
+		if rowKind != "" {
+			flush(i)
+			start, kind = i, rowKind
+			continue
+		}
+		// A prompt ends at the blank separator before status/tool/reply rows.
+		// Indented blank-line continuations stay inside a multi-paragraph prompt.
+		if kind == "user" && plain == "" {
+			next := ""
+			for j := i + 1; j < len(rows); j++ {
+				if s := strings.TrimSpace(ansi.Strip(rows[j])); s != "" {
+					next = s
+					break
+				}
+			}
+			if !strings.HasPrefix(next, ChatIndent) {
+				flush(i)
+				start, kind = -1, ""
 			}
 		}
 	}
+	flush(len(rows))
+	return spans
+}
+
+func (v *transcriptView) selectMessage(step, visible int) bool {
+	if len(v.messageSpans) == 0 {
+		v.messageSpans = transcriptMessageSpans(v.rows)
+	}
+	if len(v.messageSpans) == 0 {
+		return false
+	}
+	base := -1
+	for i, span := range v.messageSpans {
+		if span.start <= v.row {
+			base = i
+		}
+	}
+	target := base + step
+	if target < 0 || target >= len(v.messageSpans) {
+		return false
+	}
+	v.messageIndex = target
+	v.messageActive = true
+	span := v.messageSpans[v.messageIndex]
+	v.row, v.column = span.start, 0
+	v.preferred = 0
+	v.viewportDetached, v.followLatest = false, false
+	if v.row < v.top {
+		v.top = v.row
+	}
+	if v.row >= v.top+visible {
+		v.top = max(0, v.row-visible+1)
+	}
+	return true
+}
+
+func (v *transcriptView) selectedMessageText() string {
+	if !v.messageActive || v.messageIndex < 0 || v.messageIndex >= len(v.messageSpans) {
+		return ""
+	}
+	span := v.messageSpans[v.messageIndex]
+	var b strings.Builder
+	for i := span.start; i < span.end && i < len(v.rows); i++ {
+		b.WriteString(ansi.Strip(v.rows[i]))
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+type transcriptMatch struct {
+	row, col, end      int
+	startByte, endByte int
+}
+
+func transcriptMatches(rows []string, query string) []transcriptMatch {
+	if query == "" {
+		return nil
+	}
+	var matches []transcriptMatch
+	for row, raw := range rows {
+		plain := ansi.Strip(raw)
+		for offset := 0; offset < len(plain); {
+			i := strings.Index(plain[offset:], query)
+			if i < 0 {
+				break
+			}
+			i += offset
+			matches = append(matches, transcriptMatch{
+				row:       row,
+				col:       ansi.StringWidth(plain[:i]),
+				end:       ansi.StringWidth(plain[:i+len(query)]),
+				startByte: i,
+				endByte:   i + len(query),
+			})
+			offset = i + len(query)
+		}
+	}
+	return matches
+}
+
+// Paint the document caret as a stationary cell rather than the terminal cursor.
+func documentCursorCell(row string, column, width int) string {
+	if column < 0 || column >= width {
+		return row
+	}
+	cells := uniseg.NewGraphemes(ansi.Strip(row))
+	start := 0
+	for cells.Next() {
+		end := start + cells.Width()
+		if column < end {
+			return ansi.Cut(row, 0, start) + "\x1b[30;47m" + cells.Str() + "\x1b[0m" + ansi.Cut(row, end, width)
+		}
+		start = end
+	}
+	return row + strings.Repeat(" ", max(0, column-start)) + "\x1b[30;47m \x1b[0m"
+}
+
+func searchRowMatches(matches []transcriptMatch, row int) ([]transcriptMatch, int) {
+	first := sort.Search(len(matches), func(i int) bool { return matches[i].row >= row })
+	end := first
+	for end < len(matches) && matches[end].row == row {
+		end++
+	}
+	return matches[first:end], first
+}
+
+func searchBadge(index, total int) string {
+	return fmt.Sprintf(" [%d/%d]", index+1, total)
+}
+
+func searchScreenColumn(matches []transcriptMatch, row, column, width int) int {
+	hits, first := searchRowMatches(matches, row)
+	screen := column
+	for i, hit := range hits {
+		badge := len(searchBadge(first+i, len(matches)))
+		if hit.end > column || hit.end+screen-column+badge > width {
+			break
+		}
+		screen += badge
+	}
+	return screen
+}
+
+func searchTextColumn(matches []transcriptMatch, row, column, width int) int {
+	hits, first := searchRowMatches(matches, row)
+	inserted := 0
+	for i, hit := range hits {
+		badge := len(searchBadge(first+i, len(matches)))
+		if column < hit.end || hit.end+inserted+badge > width {
+			break
+		}
+		column = max(hit.end, column-badge)
+		inserted += badge
+	}
+	return column
+}
+
+// Search annotations belong to the rendered row, leaving the transcript and
+// selection coordinates untouched. Replay the row's SGR state after each hit.
+func highlightSearch(row string, matches []transcriptMatch, first, total, width int, color bool) string {
+	var out, active strings.Builder
+	style := "\x1b[0;" + theme.SearchHighlight + "m"
+	index, plainPos, start, inserted := 0, 0, 0, 0
+	writeText := func(segment string) {
+		end := plainPos + len(segment)
+		cursor := plainPos
+		for index < len(matches) && matches[index].startByte < end {
+			hit := matches[index]
+			from, to := max(cursor, hit.startByte), min(end, hit.endByte)
+			out.WriteString(segment[cursor-plainPos : from-plainPos])
+			if color {
+				out.WriteString(style)
+			}
+			out.WriteString(segment[from-plainPos : to-plainPos])
+			if to == hit.endByte {
+				badge := searchBadge(first+index, total)
+				if hit.end+inserted+len(badge) <= width {
+					if color {
+						out.WriteString("\x1b[0m ")
+						out.WriteString(style)
+						out.WriteString(badge[1:])
+					} else {
+						out.WriteString(badge)
+					}
+					inserted += len(badge)
+				}
+				index++
+			}
+			if color {
+				out.WriteString("\x1b[0m")
+				out.WriteString(active.String())
+			}
+			cursor = to
+			if to == end {
+				break
+			}
+		}
+		out.WriteString(segment[cursor-plainPos:])
+		plainPos = end
+	}
+	for _, loc := range transcriptStyle.FindAllStringIndex(row, -1) {
+		writeText(row[start:loc[0]])
+		sgr := row[loc[0]:loc[1]]
+		out.WriteString(sgr)
+		if sgr == "\x1b[0m" || sgr == "\x1b[m" {
+			active.Reset()
+		} else {
+			active.WriteString(sgr)
+		}
+		start = loc[1]
+	}
+	writeText(row[start:])
+	rendered := ansi.Truncate(out.String(), width, "")
+	if color {
+		rendered += "\x1b[0m"
+	}
+	return rendered
+}
+
+func (v *transcriptView) searchSelect(step, visible int) {
+	matches := transcriptMatches(v.rows, v.searchQuery)
+	if len(matches) == 0 {
+		v.searchIndex = 0
+		return
+	}
+	if step == 0 {
+		if v.searchBackward {
+			v.searchIndex = len(matches) - 1
+			for i := len(matches) - 1; i >= 0; i-- {
+				if matches[i].row <= v.row {
+					v.searchIndex = i
+					break
+				}
+			}
+		} else {
+			v.searchIndex = 0
+			for i, m := range matches {
+				if m.row >= v.row {
+					v.searchIndex = i
+					break
+				}
+			}
+		}
+	} else {
+		v.searchIndex = (v.searchIndex + step + len(matches)) % len(matches)
+	}
+	match := matches[v.searchIndex]
+	v.row, v.column, v.preferred = match.row, match.col, match.col
+	v.viewportDetached, v.followLatest = false, false
+	if v.row < v.top {
+		v.top = v.row
+	}
+	if v.row >= v.top+visible {
+		v.top = v.row - visible + 1
+	}
+}
+
+func widthForTranscript(fd int) int {
+	width, _ := terminalSize(fd)
+	return width
+}
+
+// Preserve matching document rows when switching between projections. A tool
+// row with no counterpart falls back to the nearest surrounding visible row.
+func (v *transcriptView) remapRows(next []string) {
+	old := v.rows
+	mapRow := func(row int) int {
+		if len(old) == 0 || len(next) == 0 {
+			return 0
+		}
+		row = max(0, min(row, len(old)-1))
+		for distance := 0; distance < len(old); distance++ {
+			for _, i := range []int{row - distance, row + distance} {
+				if i < 0 || i >= len(old) || strings.TrimSpace(ansi.Strip(old[i])) == "" {
+					continue
+				}
+				best, delta := -1, int(^uint(0)>>1)
+				for j, line := range next {
+					if line == old[i] && absInt(j-i) < delta {
+						best, delta = j, absInt(j-i)
+					}
+				}
+				if best >= 0 {
+					return max(0, min(len(next)-1, best+row-i))
+				}
+			}
+		}
+		return min(row, len(next)-1)
+	}
+	v.row, v.top = mapRow(v.row), mapRow(v.top)
+	v.rows = next
+}
+
+func absInt(n int) int {
+	if n < 0 {
+		return -n
+	}
+	return n
 }
 
 func clampTranscriptViewport(v *transcriptView, visible int) {
@@ -636,26 +1431,14 @@ func isTranscriptNavigation(k key, text string, policy BrowserPolicy) bool {
 	return false
 }
 
-func isTranscriptDownNavigation(k key, text string, policy BrowserPolicy) bool {
-	if k == keyDown || k == keyPageDown || k == keyWheelDown {
-		return true
-	}
-	if k != keyText {
-		return false
-	}
-	switch policy.Bindings[text] {
-	case "down", "page-down", "bottom":
-		return true
-	}
-	return false
-}
-
 // transcriptHighlightSeq is the reader's focus-row background sequence.
 func transcriptHighlightSeq() string { return "\x1b[" + theme.Current().FocusBG + "m" }
 
 func highlightTranscriptRow(row string, width int) string {
 	highlight := transcriptHighlightSeq()
-	row = strings.ReplaceAll(row, "\x1b[0m", "\x1b[0m"+highlight)
+	// Reapply the row background after every SGR, including 49 and embedded
+	// background colors, while leaving foreground and other attributes intact.
+	row = transcriptStyle.ReplaceAllStringFunc(row, func(s string) string { return s + highlight })
 	padding := max(0, width-ansi.StringWidth(row))
 	return highlight + row + strings.Repeat(" ", padding) + "\x1b[0m"
 }
@@ -672,7 +1455,7 @@ func transcriptRows(text string, width int) []string {
 		start = loc[1]
 	}
 	safe.WriteString(cleanText(text[start:]))
-	wrapped := ansi.Hardwrap(strings.ReplaceAll(strings.TrimRight(safe.String(), "\n"), "\t", "    "), width, true)
+	wrapped := AvoidLineStartPunctuation(strings.ReplaceAll(strings.TrimRight(safe.String(), "\n"), "\t", "    "), width)
 	rows := strings.Split(wrapped, "\n")
 	var active strings.Builder
 	for i, row := range rows {

@@ -125,7 +125,6 @@ func TestFullEditValidationLeavesOriginalIntact(t *testing.T) {
 		[]map[string]any{{"oldText": "unique"}},
 		[]map[string]any{{"oldText": "unique", "newText": nil}},
 		[]map[string]any{{"oldText": "", "newText": "x"}},
-		[]map[string]any{{"oldText": "unique", "newText": "unique"}},
 	}
 	for _, edits := range tests {
 		if err := os.WriteFile("file", []byte(original), 0600); err != nil {
@@ -141,17 +140,17 @@ func TestFullEditValidationLeavesOriginalIntact(t *testing.T) {
 	}
 }
 
-func TestFullEditCountsOverlappingOccurrencesLikePi(t *testing.T) {
+func TestFullEditRejectsOverlappingOccurrences(t *testing.T) {
 	chdirTempWorkspace(t)
 	if err := os.WriteFile("file", []byte("ababa\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	result, err := callFullTool(context.Background(), "edit", map[string]any{"path": "file", "edits": []map[string]string{{"oldText": "aba", "newText": "x"}}})
-	if err != nil || result != "Successfully replaced 1 block(s) in file." {
-		t.Fatalf("Pi-compatible overlapping substring count: %+v %v", result, err)
+	if err == nil || !strings.Contains(result, "ambiguous_match") {
+		t.Fatalf("expected ambiguity: %s %v", result, err)
 	}
 	data, err := os.ReadFile("file")
-	if err != nil || string(data) != "xba\n" {
+	if err != nil || string(data) != "ababa\n" {
 		t.Fatalf("content=%q err=%v", data, err)
 	}
 }
@@ -183,8 +182,8 @@ func TestFullShellOutputErrorsAndTimeout(t *testing.T) {
 	if err != nil || !strings.Contains(text, "stdout") || !strings.Contains(text, "stderr") {
 		t.Fatalf("text=%q err=%v", text, err)
 	}
-	_, err = callFullTool(context.Background(), "shell", map[string]any{"command": "printf failed >&2; exit 7"})
-	if err == nil || !strings.Contains(err.Error(), "failed") || !strings.Contains(err.Error(), "exit status 7") {
+	text, err = callFullTool(context.Background(), "shell", map[string]any{"command": "printf before; printf failed >&2; exit 7"})
+	if err == nil || !strings.Contains(err.Error(), "failed") || !strings.Contains(err.Error(), "exit status 7") || !strings.Contains(text, "stdout:\nbefore\nstderr:\nfailed") {
 		t.Fatalf("err=%v", err)
 	}
 	for _, command := range []string{"printf started; sleep 30", "sleep 30 & wait", "sleep 30 & exit 0"} {
@@ -257,7 +256,7 @@ func TestPiEditAcceptsLegacyArgumentsAndKeepsBOMAndCRLF(t *testing.T) {
 	}
 }
 
-func TestPiEditFuzzyMatchesTypographyAndPreservesUntouchedLineEndings(t *testing.T) {
+func TestPiEditDoesNotRewriteTypographyOrWhitespace(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "fuzzy.txt")
 	original := "first\r\nconst name = “value” — old   \r\nlast\r\n"
 	if err := os.WriteFile(path, []byte(original), 0600); err != nil {
@@ -271,14 +270,14 @@ func TestPiEditFuzzyMatchesTypographyAndPreservesUntouchedLineEndings(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := runEditTool(context.Background(), string(arguments)); err != nil {
-		t.Fatalf("fuzzy edit failed: %v", err)
+	if out, err := runEditTool(context.Background(), string(arguments)); err == nil || !strings.Contains(out.Text, "text_not_found") {
+		t.Fatalf("expected exact match failure: %s %v", out.Text, err)
 	}
 	got, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "first\r\nconst name = \"value\" - new\r\nlast\r\n"
+	want := original
 	if string(got) != want {
 		t.Fatalf("fuzzy edit changed unexpected bytes: %q", got)
 	}

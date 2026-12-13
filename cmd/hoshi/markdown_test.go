@@ -67,7 +67,7 @@ func TestStreamRendersMarkdownWithoutRepeatingFullScreenClear(t *testing.T) {
 	})
 	a.dispatch([]terminal.Part{{Text: "hello"}})
 	output := out.String()
-	if strings.Contains(output, "✦ hoshi") || !strings.Contains(output, "complete · <0.1s · ↑0 ↓10") {
+	if strings.Contains(output, "✦ hoshi") || !strings.Contains(output, "<0.1s · ↑0 ↓10") {
 		t.Fatalf("unexpected assistant heading or missing turn summary: %q", output)
 	}
 	if !strings.Contains(output, clearPreview) || !strings.Contains(output, "```go") || strings.Contains(output, "| --- | --- |") || !strings.Contains(output, "│") {
@@ -219,6 +219,17 @@ func TestInterruptDraftDependsOnVisibleAnswer(t *testing.T) {
 			}
 			if shown && (a.session.Turns[0].Assistant != chunk || !strings.Contains(ansi.Strip(out.String()), "✦") || !strings.Contains(out.String(), chunk)) {
 				t.Fatalf("markdown=%t did not retain partial reply: %q", markdown, out.String())
+			}
+		}
+	}
+}
+
+func TestMarkdownWrapAvoidsClosingPunctuation(t *testing.T) {
+	for _, input := range []string{"你好世界。再见", "\x1b[31m你好世界。\x1b[0m再见"} {
+		rows := wrapMarkdown(input, 8)
+		for _, row := range rows[1:] {
+			if strings.HasPrefix(ansi.Strip(row), "。") {
+				t.Fatalf("unexpected line start: %#v", rows)
 			}
 		}
 	}

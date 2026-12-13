@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 
 	pisession "github.com/iamcheyan/hoshi/internal/session"
@@ -45,7 +44,7 @@ func LoadPiImageResizeProfile(provider, model string) (PiImageResizeProfile, boo
 	if provider == "" || model == "" {
 		return PiImageResizeProfile{}, false
 	}
-	path := filepath.Join(pisession.AgentDir(), "models.json")
+	path := pisession.ModelsConfigPath()
 	info, err := os.Stat(path)
 	if err != nil || !info.Mode().IsRegular() || info.Size() > maxPiModelsJSONBytes {
 		return PiImageResizeProfile{}, false

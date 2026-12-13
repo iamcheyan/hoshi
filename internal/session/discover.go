@@ -1,6 +1,7 @@
 package session
 
 import (
+	"bufio"
 	"encoding/json"
 	"errors"
 	"os"
@@ -13,7 +14,7 @@ import (
 )
 
 // AgentDir resolves Pi's agent configuration directory: PI_CODING_AGENT_DIR or
-// ~/.pi/agent.
+// ~/.pi/agent. It is used for Pi session compatibility only.
 func AgentDir() string {
 	if dir := os.Getenv("PI_CODING_AGENT_DIR"); dir != "" {
 		return resolvePath(dir, "")
@@ -23,6 +24,23 @@ func AgentDir() string {
 		return ""
 	}
 	return filepath.Join(home, ".pi", "agent")
+}
+
+// HoshiConfigDir resolves Hoshi's user configuration directory.
+func HoshiConfigDir() string {
+	if configHome := os.Getenv("XDG_CONFIG_HOME"); configHome != "" {
+		return filepath.Join(configHome, "hoshi")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, ".config", "hoshi")
+}
+
+// ModelsConfigPath returns Hoshi's Pi-compatible model registry path.
+func ModelsConfigPath() string {
+	return filepath.Join(HoshiConfigDir(), "models.json")
 }
 
 // SessionsRoot is Pi's sessions directory (agentDir/sessions).
@@ -124,6 +142,33 @@ type Info struct {
 	MessageCount int
 	FirstMessage string
 	AllText      string
+}
+
+// ReadHeader reads just the first valid JSON record, without loading messages.
+func ReadHeader(path string) (Header, bool) {
+	stat, err := os.Lstat(path)
+	if err != nil || !stat.Mode().IsRegular() || stat.Size() > maxSessionBytes {
+		return Header{}, false
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return Header{}, false
+	}
+	defer file.Close()
+	scanner := bufio.NewScanner(file)
+	scanner.Buffer(make([]byte, 4096), maxSessionBytes)
+	for scanner.Scan() {
+		line := scanner.Bytes()
+		if !json.Valid(line) {
+			continue
+		}
+		var header Header
+		if json.Unmarshal(line, &header) != nil || header.Type != "session" || header.ID == "" {
+			return Header{}, false
+		}
+		return header, true
+	}
+	return Header{}, false
 }
 
 // ListSessions scans dir for *.jsonl sessions, newest first. Unreadable or
@@ -261,6 +306,50 @@ func FindMostRecent(dir, cwd string) string {
 		}
 	}
 	return ""
+}
+
+// FindUniqueLocalID checks only session headers for an exact local match.
+// Ambiguous or unreadable files fall back to the full discovery path.
+func FindUniqueLocalID(dir, id, cwd string) string {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return ""
+	}
+	var found string
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".jsonl") {
+			continue
+		}
+		path := filepath.Join(dir, entry.Name())
+		f, err := os.Open(path)
+		if err != nil {
+			return ""
+		}
+		scanner := bufio.NewScanner(f)
+		scanner.Buffer(make([]byte, 4096), maxSessionBytes)
+		var h Header
+		valid := false
+		for scanner.Scan() {
+			line := trimSpace(scanner.Bytes())
+			if len(line) == 0 {
+				continue
+			}
+			valid = json.Unmarshal(line, &h) == nil && h.Type == "session" && h.ID != ""
+			break
+		}
+		err = scanner.Err()
+		f.Close()
+		if err != nil || !valid {
+			return ""
+		}
+		if h.ID == id && samePath(h.CWD, cwd) {
+			if found != "" {
+				return ""
+			}
+			found = path
+		}
+	}
+	return found
 }
 
 // FindByID returns the file whose header id matches, optionally filtered by cwd.

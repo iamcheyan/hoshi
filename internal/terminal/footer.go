@@ -5,18 +5,19 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/iamcheyan/hoshi/internal/theme"
 	"github.com/rivo/uniseg"
 )
 
-// Footer is the two-line status pinned under the editor.
-// Token fields follow pi's footer: cumulative uncached input, output, cache
-// read, cache write, the latest cache-hit rate, cost, and context used over
-// the context window. Zero token counters are omitted. A nil ContextPercent
-// renders as "?".
+// Footer describes the status pinned under the editor. Input and Output are
+// cumulative session counters; SessionTokens includes cached tokens. Context
+// usage is independent of cumulative usage. Unknown values are omitted or
+// shown as "?" for the context percentage.
 type Footer struct {
 	Path, Provider, Model, Thinking string
+	Harness                         string
 	Input, Output                   int
 	CacheRead, CacheWrite           int
 	CacheHit                        *float64
@@ -28,6 +29,10 @@ type Footer struct {
 	ToolsOff                        bool
 	Style                           string
 	StatusRight                     string
+	SessionTokens                   int
+	LastOutput                      int
+	Elapsed                         time.Duration
+	ReadingProgress                 string
 }
 
 // FormatTokens prints compact counts the same way pi's formatTokens does.
@@ -62,46 +67,83 @@ func RenderFooter(f Footer, width int) []string {
 }
 
 // RenderStatusBar returns the single pinned bottom line with context/usage on
-// the left and provider/model/mode on the right.
+// the left and model/mode on the right.
 func RenderStatusBar(f Footer, width int) string {
 	if width < 1 {
 		return ""
 	}
-	left, percentAt := footerStats(f)
+	left, right := footerParts(f, width)
+	line := placeFooter(left, right, width)
+	if f.ReadingProgress != "" && visibleWidth(f.ReadingProgress) <= width {
+		room := width - visibleWidth(f.ReadingProgress)
+		left = truncatePlain(left, max(0, room-2))
+		line = left + strings.Repeat(" ", max(0, width-visibleWidth(left)-visibleWidth(f.ReadingProgress))) + f.ReadingProgress
+	}
+	if f.Color {
+		pal := theme.Current()
+		foreground := pal.Muted
+		if pal.FooterBG != "" {
+			line = paintFooterBar(line, width, pal)
+			foreground = pal.FooterFG
+		} else {
+			line = dimText(line)
+		}
+		if f.ContextPercent != nil {
+			warning := ""
+			if *f.ContextPercent > 90 {
+				warning = pal.Error
+			} else if *f.ContextPercent > 70 {
+				warning = pal.Warning
+			}
+			chip := contextChip(f)
+			if warning != "" && strings.Contains(line, chip) {
+				restore := "\x1b[39m"
+				if foreground != "" {
+					restore += "\x1b[" + foreground + "m"
+				}
+				line = strings.Replace(line, chip, "\x1b["+warning+"m"+chip+restore, 1)
+			}
+		}
+	}
+	return line
+}
+
+func footerParts(f Footer, width int) (string, string) {
+	left := footerStats(f)
 	right := f.StatusRight
 	if right == "" {
-		right = f.Model
+		right = shortModelName(f.Model)
 	}
 	if right == "" {
 		right = "no-model"
 	}
-	if f.StatusRight == "" && f.Style != "chat-only" && f.Thinking != "" {
-		if f.Thinking == "off" {
-			right += " • thinking off"
-		} else {
-			right += " • " + f.Thinking
-		}
+	if f.StatusRight == "" && f.Thinking != "" {
+		right += " • " + f.Thinking
 	}
-	if f.StatusRight == "" && f.ToolsOff {
-		right += " • no-tools"
+	if f.StatusRight == "" && f.Harness != "" {
+		right += " • " + f.Harness
 	}
-	if f.StatusRight == "" && (f.Style == "brief" || f.Style == "detailed") {
-		right += " • " + f.Style
+	// Drop secondary metrics first on narrow terminals to keep the model and
+	// context visible rather than cutting the status bar in the middle.
+	if f.Cost != nil && visibleWidth(left)+2+visibleWidth(right) > width {
+		f.Cost = nil
+		left = footerStats(f)
 	}
-	if f.StatusRight == "" && f.Provider != "" {
-		withProvider := "(" + f.Provider + ") " + right
-		if visibleWidth(left)+2+visibleWidth(withProvider) <= width {
-			right = withProvider
-		}
+	if f.Elapsed > 0 && visibleWidth(left)+2+visibleWidth(right) > width {
+		f.Elapsed = 0
+		left = footerStats(f)
 	}
-	line := placeFooter(left, right, width)
-	if f.Color {
-		line = colorizeStats(line, left, percentAt, f)
-		if pal := theme.Current(); pal.FooterBG != "" {
-			line = paintFooterBar(line, width, pal)
-		}
+	return left, right
+}
+
+// shortModelName drops repository or provider namespaces without altering the
+// actual model identifier or its quantization/version suffix.
+func shortModelName(model string) string {
+	model = strings.TrimRight(strings.TrimSpace(model), "/")
+	if i := strings.LastIndexByte(model, '/'); i >= 0 {
+		return model[i+1:]
 	}
-	return line
+	return model
 }
 
 // RenderHeader formats a single top line with title on the left and context
@@ -135,37 +177,67 @@ func RenderHeader(title, right string, width int, color bool) string {
 	return left + strings.Repeat(" ", pad) + rightText
 }
 
-func footerStats(f Footer) (string, int) {
-	var parts []string
-	if f.Input != 0 {
-		parts = append(parts, "↑"+FormatTokens(f.Input))
+func footerStats(f Footer) string {
+	parts := []string{contextChip(f)}
+	if f.LastOutput > 0 {
+		parts = append(parts, "↓"+FormatTokens(f.LastOutput))
 	}
-	if f.Output != 0 {
-		parts = append(parts, "↓"+FormatTokens(f.Output))
-	}
-	if f.CacheRead != 0 {
-		parts = append(parts, "R"+FormatTokens(f.CacheRead))
-	}
-	if f.CacheWrite != 0 {
-		parts = append(parts, "W"+FormatTokens(f.CacheWrite))
-	}
-	if (f.CacheRead > 0 || f.CacheWrite > 0) && f.CacheHit != nil {
-		parts = append(parts, fmt.Sprintf("CH%.1f%%", *f.CacheHit))
+	if f.Elapsed > 0 {
+		parts = append(parts, fmt.Sprintf("%.1fs", f.Elapsed.Seconds()))
+		if f.LastOutput > 0 {
+			parts = append(parts, fmt.Sprintf("%.0ft/s", float64(f.LastOutput)/f.Elapsed.Seconds()))
+		}
 	}
 	if f.Cost != nil {
 		parts = append(parts, fmt.Sprintf("$%.3f", *f.Cost))
 	}
+	return strings.Join(parts, " ")
+}
+
+// FooterStatsWidth is the displayed cell width of the left-hand status.
+func FooterStatsWidth(f Footer, width int) int {
+	left, _ := footerParts(f, width)
+	return min(width, visibleWidth(left))
+}
+
+// FooterRightStart returns the first column of the visible right-hand status.
+func FooterRightStart(f Footer, width int) int {
+	left, right := footerParts(f, width)
+	room := width - visibleWidth(left) - 2
+	if room <= 0 || right == "" {
+		return width
+	}
+	return width - min(room, visibleWidth(right))
+}
+
+func contextChip(f Footer) string {
 	auto := ""
 	if f.Auto {
 		auto = " (auto)"
 	}
-	chip := "?/" + FormatTokens(f.ContextWindow) + auto
-	if f.ContextPercent != nil {
-		chip = fmt.Sprintf("%.1f%%/%s%s", *f.ContextPercent, FormatTokens(f.ContextWindow), auto)
+	chip := "?/?" + auto
+	if f.ContextWindow > 0 {
+		limit := FormatTokens(f.ContextWindow)
+		chip = "?/" + limit + auto
+		if f.ContextPercent != nil {
+			chip = fmt.Sprintf("%.1f%%/%s%s", *f.ContextPercent, limit, auto)
+		}
 	}
-	parts = append(parts, chip)
-	left := strings.Join(parts, " ")
-	return left, strings.LastIndex(left, chip)
+	return contextRing(f.ContextPercent) + " " + chip
+}
+
+// Nerd Font's Material Design circle slices advance in eighths. The numeric
+// percentage remains visible when a terminal lacks the glyphs.
+func contextRing(percent *float64) string {
+	if percent == nil || math.IsNaN(*percent) {
+		return "󰋥" // unknown
+	}
+	p := math.Max(0, math.Min(100, *percent))
+	if p == 0 {
+		return "󰝦" // outline
+	}
+	step := int(math.Ceil(p * 8 / 100))
+	return string(rune(0xf0a9e + step - 1))
 }
 
 func placeFooter(left, right string, width int) string {
@@ -185,28 +257,6 @@ func placeFooter(left, right string, width int) string {
 		pad = gap
 	}
 	return left + strings.Repeat(" ", pad) + right
-}
-
-func colorizeStats(line, left string, percentAt int, f Footer) string {
-	if percentAt < 0 || percentAt > len(left) {
-		return dimText(line)
-	}
-	chip := left[percentAt:]
-	head := left[:percentAt]
-	tail := ""
-	if len(line) >= len(left) {
-		tail = line[len(left):]
-	}
-	colored := chip
-	if f.ContextPercent != nil {
-		switch {
-		case *f.ContextPercent > 90:
-			colored = "\x1b[" + theme.Current().Error + "m" + chip + "\x1b[39m"
-		case *f.ContextPercent > 70:
-			colored = "\x1b[" + theme.Current().Warning + "m" + chip + "\x1b[39m"
-		}
-	}
-	return dimText(head) + colored + dimText(tail)
 }
 
 // paintFooterBar fills the whole status row with the theme's bar colors so the

@@ -188,6 +188,13 @@ func markdownUnits(line string) []markdownUnit {
 		})
 		value := pending + cluster
 		pending = ""
+		if strings.ContainsAny(cluster, "，。、．！？：；）］｝〉》」』】〕〗〙〛’”％‰…,.!?;:%)]}") && len(units) > 0 && units[len(units)-1].width+width <= 4 {
+			last := &units[len(units)-1]
+			last.text += value
+			last.width += width
+			join = false
+			continue
+		}
 		if join && !cjk && units[len(units)-1].space == space {
 			last := &units[len(units)-1]
 			last.text += value

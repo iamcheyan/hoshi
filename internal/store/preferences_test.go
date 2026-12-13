@@ -3,6 +3,7 @@ package store
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -11,7 +12,7 @@ import (
 func TestRuntimePreferencesMissingPartialAndPermissions(t *testing.T) {
 	st := Store{Root: filepath.Join(t.TempDir(), "state"), Enabled: true}
 	got, err := st.RuntimePreferences()
-	if err != nil || got != (RuntimePreferences{}) {
+	if err != nil || !reflect.DeepEqual(got, RuntimePreferences{}) {
 		t.Fatalf("missing preferences = %#v, %v", got, err)
 	}
 	flag := true
@@ -52,7 +53,7 @@ func TestRuntimePreferencesDisabledDoesNotTouchDisk(t *testing.T) {
 	st := Store{Root: root, Enabled: false}
 	called := false
 	got, err := st.RuntimePreferences()
-	if err != nil || got != (RuntimePreferences{}) {
+	if err != nil || !reflect.DeepEqual(got, RuntimePreferences{}) {
 		t.Fatalf("read disabled store = %#v, %v", got, err)
 	}
 	if err := st.UpdateRuntimePreferences(func(*RuntimePreferences) error { called = true; return nil }); err != nil {

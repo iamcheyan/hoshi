@@ -62,7 +62,6 @@ func (m *Manager) mutex() *sync.Mutex {
 }
 
 var catalog = []Descriptor{
-	{ID: "vim-browser", Name: "阅读模式", Description: "Optional Vim-style session browser resources", Repository: "iamcheyan/hoshi", ReleaseTag: "latest", Asset: "hoshi-plugin-vim-browser.zip", Kind: "assets"},
 	{ID: "xerj", Name: "XERJ", Description: "Local semantic workspace search engine", Repository: "iamcheyan/hoshi", ReleaseTag: "latest", Asset: "hoshi-plugin-xerj-{os}-{arch}.zip", Kind: "executable"},
 	{ID: "ollama-model-search", Name: "Ollama 模型搜索", Description: "Search Ollama Library and download models to a local Ollama instance", Repository: "iamcheyan/hoshi", ReleaseTag: "latest", Asset: "hoshi-plugin-ollama-model-search.zip", Kind: "assets"},
 }
@@ -116,11 +115,22 @@ func (m *Manager) load() (registry, error) {
 	if r.Schema != 1 || r.Plugins == nil {
 		return r, errors.New("invalid plugin registry")
 	}
+	originalLen := len(r.Plugins)
 	for id, p := range r.Plugins {
 		d, ok := descriptor(id)
-		if !ok || p.ID != id || !validVersion(p.Version) || !digestRE.MatchString(p.SHA256) || p.Kind != d.Kind || p.Name == "" || !validTag(p.ReleaseTag) {
+		if !ok {
+			// Plugin no longer in catalog (e.g. integrated into core); silently remove.
+			delete(r.Plugins, id)
+			_ = os.RemoveAll(filepath.Join(m.Root, "packages", id))
+			continue
+		}
+		if p.ID != id || !validVersion(p.Version) || !digestRE.MatchString(p.SHA256) || p.Kind != d.Kind || p.Name == "" || !validTag(p.ReleaseTag) {
 			return r, errors.New("invalid plugin registry entry")
 		}
+	}
+	// Re-save registry if orphaned entries were removed.
+	if len(r.Plugins) != originalLen {
+		_ = m.save(r)
 	}
 	return r, nil
 }

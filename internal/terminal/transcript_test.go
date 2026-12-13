@@ -3,7 +3,6 @@ package terminal
 import (
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"testing"
 
@@ -13,10 +12,7 @@ import (
 
 func loadBrowserPolicy(t *testing.T) *BrowserPolicy {
 	t.Helper()
-	data, err := os.ReadFile("../../plugins/vim-browser/browser.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	data := []byte(`{"bindings":{"q":"quit","i":"quit","I":"quit","a":"quit","A":"quit","o":"quit","O":"quit","k":"up","j":"down","K":"page-up","J":"page-down","g":"top","G":"bottom","h":"left","l":"right","0":"home","$":"end","e":"export"}}`)
 	policy, err := ParseBrowserPolicy(data)
 	if err != nil {
 		t.Fatal(err)
@@ -24,6 +20,18 @@ func loadBrowserPolicy(t *testing.T) *BrowserPolicy {
 	return &policy
 }
 
+func TestLeaderGroupsAndKeys(t *testing.T) {
+	items := []Completion{{Value: "/model ", Label: "/model       Select model"}, {Value: "/quit ", Label: "/quit Quit"}}
+	groups := leaderMenu(items, "", "en")
+	idx := leaderKey(groups, " ")
+	if idx < 0 || groups[idx].Value != "/model " || leaderKey(groups, "q") < 0 {
+		t.Fatalf("menu: %#v", groups)
+	}
+	quit := leaderItems(items, "q")
+	if leaderKey(quit, "q") != 0 {
+		t.Fatalf("quit: %#v", quit)
+	}
+}
 func TestTranscriptNavigation(t *testing.T) {
 	v := transcriptView{rows: strings.Split("中文abc\nx\n123456\nfinal", "\n"), policy: *loadBrowserPolicy(t)}
 	for _, tt := range []struct {
@@ -53,12 +61,12 @@ func TestTranscriptNavigation(t *testing.T) {
 	}
 }
 
-func TestBusyBrowserEscAndCtrlCInterrupt(t *testing.T) {
+func TestBusyBrowserCtrlCInterruptsButEscDoesNot(t *testing.T) {
 	policy := &BrowserPolicy{Bindings: map[string]string{"v": "browse"}}
 	if got := busyBrowserAction(policy, 3, ""); got != "interrupt" {
 		t.Fatalf("Ctrl+C action=%q", got)
 	}
-	if got := busyBrowserAction(policy, 0x1b, ""); got != "interrupt" {
+	if got := busyBrowserAction(policy, 0x1b, ""); got != "" {
 		t.Fatalf("Esc action=%q", got)
 	}
 	if got := busyBrowserAction(&BrowserPolicy{Bindings: map[string]string{}}, keyText, "v"); got != "" {
@@ -72,6 +80,12 @@ func TestBusyBrowserEscAndCtrlCInterrupt(t *testing.T) {
 	}
 }
 
+func TestEscapeStartsReadingUnlessMenuOpen(t *testing.T) {
+	e := &Editor{}
+	if !e.startsReading(0x1b, false) || e.startsReading(0x1b, true) {
+		t.Fatal("Esc must enter reading unless a menu or search is open")
+	}
+}
 func TestParseBrowserPolicy(t *testing.T) {
 	for _, data := range []string{
 		`{`, `null`, `{}`, `{"bindings":{}}`,
@@ -222,12 +236,11 @@ func TestTranscriptFocusUsesFullWidthBackgroundInsteadOfReverseVideo(t *testing.
 	}
 }
 
-func TestReaderUsesCurrentChatAnchorAndSwapsPrompt(t *testing.T) {
+func TestReaderUsesCurrentChatAnchor(t *testing.T) {
 	ed, out := withKeys(t, "kq")
 	ed.BrowserPolicy = loadBrowserPolicy(t)
 	ed.Transcript = func(int) string { return "one\ntwo\nthree\nfour" }
 	ed.TranscriptEntryRow = func(width, visible int) int { return 1 }
-	ed.ReadingPlaceholder = "‹ Reading session"
 	modes := []bool{}
 	ed.OnBrowseMode = func(on bool) { modes = append(modes, on) }
 	if err := ed.browseTranscript(-1); err != nil {
@@ -239,25 +252,6 @@ func TestReaderUsesCurrentChatAnchorAndSwapsPrompt(t *testing.T) {
 	}
 	if len(modes) != 2 || !modes[0] || modes[1] {
 		t.Fatalf("browse mode transitions=%v", modes)
-	}
-}
-
-func TestReaderHelpPreservesBlueBackground(t *testing.T) {
-	theme.Set("blue")
-	t.Cleanup(func() { theme.Set("default") })
-	ed, out := withKeys(t, "q")
-	ed.Color = true
-	ed.BrowserPolicy = loadBrowserPolicy(t)
-	ed.Transcript = func(int) string { return "conversation" }
-	ed.TranscriptHelp = func() string { return "Reading session" }
-	ed.out = (&FullScreen{}).BackgroundWriter(out)
-	if err := ed.browseTranscript(-1); err != nil {
-		t.Fatal(err)
-	}
-	frame := out.String()
-	if strings.Contains(frame, "\x1b[0;"+theme.Current().Info+"mReading session") ||
-		!strings.Contains(frame, "\x1b[39m\x1b["+theme.Current().Info+"mReading session") {
-		t.Fatalf("reader help reset the background: %q", frame)
 	}
 }
 
@@ -346,6 +340,211 @@ func TestReaderStartsAtCurrentChatEntryRow(t *testing.T) {
 	}
 }
 
+func TestKeyboardAtLatestStaysInReader(t *testing.T) {
+	for _, keys := range []string{"kGkq", "kJkq", "kjkq", "k\x1b[Bkq", "k\x1b[6~kq"} {
+		t.Run(fmt.Sprintf("%q", keys), func(t *testing.T) {
+			ed, out := withKeys(t, keys)
+			ed.BrowserPolicy = loadBrowserPolicy(t)
+			ed.Transcript = func(int) string { return "first\nlast" }
+			if err := ed.browseTranscript(-1); err != nil {
+				t.Fatal(err)
+			}
+			if ed.input.r.Buffered() != 0 {
+				t.Fatalf("reader exited before consuming all keys: %q", out.String())
+			}
+		})
+	}
+}
+
+func TestReaderOnlyPaintsReservedBody(t *testing.T) {
+	ed, out := withKeys(t, "kq")
+	ed.InAltScreen = true
+	ed.BrowserPolicy = loadBrowserPolicy(t)
+	ed.Transcript = func(int) string { return "one\ntwo\nthree" }
+	ed.anchor = bottomAnchor{active: true, width: 80, height: 24, topLines: 1, lines: 1, composer: 3}
+	ed.SetBottom(func(int) []string { return []string{"FOOTER"} })
+	ed.RestoreFrame = func() { t.Error("reader restored the entire frame") }
+	if err := ed.browseTranscript(-1); err != nil {
+		t.Fatal(err)
+	}
+	frame := out.String()
+	for _, seq := range []string{"\x1b[2J", "\x1b[?1049", "READER HELP", "FOOTER", "\x1b[1;1H", "\x1b[21;1H", "\x1b[22;1H", "\x1b[23;1H"} {
+		if strings.Contains(frame, seq) {
+			t.Errorf("reader painted outside body or showed help: %q in %q", seq, frame)
+		}
+	}
+	if !strings.Contains(frame, "\x1b[24;1H -- READ -- ") {
+		t.Fatal("reading mode badge missing from bottom left")
+	}
+	if !strings.Contains(frame, "\x1b[2;1H\x1b[0mone") {
+		t.Fatalf("reader did not paint in reserved body: %q", frame)
+	}
+}
+
+func TestMessageSpansAndWholeMessageCopy(t *testing.T) {
+	rows := []string{"meta", "› first question", "  question continues", "", "✦ first answer", "  answer continues", "", "› next question", "✦ next answer"}
+	spans := transcriptMessageSpans(rows)
+	if len(spans) != 4 || spans[0].start != 1 || spans[0].end != 3 || spans[1].start != 4 || spans[1].end != 6 {
+		t.Fatalf("spans: %+v", spans)
+	}
+	v := transcriptView{rows: rows, row: 1, messageSpans: spans}
+	if !v.selectMessage(1, 4) || v.selectedMessageText() != "✦ first answer\n  answer continues\n" {
+		t.Fatalf("selected answer: %q", v.selectedMessageText())
+	}
+	v.selectMessage(1, 4)
+	if v.selectedMessageText() != "› next question\n" {
+		t.Fatalf("selected question: %q", v.selectedMessageText())
+	}
+	v.selectMessage(-1, 4)
+	if !strings.HasPrefix(v.selectedMessageText(), "✦ first answer") {
+		t.Fatalf("reverse navigation: %q", v.selectedMessageText())
+	}
+}
+
+func TestMessageNavigationStopsAtBoundariesAndUsesCursor(t *testing.T) {
+	rows := []string{"header", "› first", "  first continued", "✦ second", "  second continued", "› third"}
+	v := transcriptView{rows: rows, row: 2}
+	if !v.selectMessage(1, 4) || v.row != 3 {
+		t.Fatalf("next from cursor: %+v", v)
+	}
+	v.row = 1 // A click after a prior message selection must become the new origin.
+	if !v.selectMessage(1, 4) || v.row != 3 {
+		t.Fatalf("stale selection: %+v", v)
+	}
+	if !v.selectMessage(1, 4) || v.row != 5 {
+		t.Fatalf("last: %+v", v)
+	}
+	if v.selectMessage(1, 4) || v.row != 5 {
+		t.Fatalf("wrapped at end: %+v", v)
+	}
+	v.row = 1
+	if v.selectMessage(-1, 4) || v.row != 1 {
+		t.Fatalf("wrapped at start: %+v", v)
+	}
+	v.row = 0
+	if !v.selectMessage(1, 4) || v.row != 1 {
+		t.Fatalf("before first: %+v", v)
+	}
+}
+
+func TestReaderScrollKeepsScreenCursorAndColumn(t *testing.T) {
+	v := transcriptView{rows: []string{"abcdef", "abcdef", "abcdef", "abcdef", "abcdef", "abcdef", "abcdef"}, top: 1, row: 2, column: 3, preferred: 3, messageActive: true}
+	v.scrollViewport(2, 3)
+	if v.top != 3 || v.row != 4 || v.column != 3 || v.messageActive || v.viewportDetached {
+		t.Fatalf("scroll: %+v", v)
+	}
+	v.scrollViewport(100, 3)
+	if v.top != 4 || v.row != 5 || v.column != 3 {
+		t.Fatalf("clamped: %+v", v)
+	}
+}
+
+func TestReaderNAndYCopyWholeMessage(t *testing.T) {
+	ed, out := withKeys(t, "ggnyq")
+	ed.BrowserPolicy = loadBrowserPolicy(t)
+	ed.Transcript = func(int) string { return "› question\n\n✦ answer line 1\nanswer line 2" }
+	var copied string
+	ed.TranscriptCopy = func(s string) error { copied = s; return nil }
+	if err := ed.browseTranscript(-1); err != nil {
+		t.Fatal(err)
+	}
+	if copied != "✦ answer line 1\nanswer line 2\n" {
+		t.Fatalf("copied %q", copied)
+	}
+	if !strings.Contains(out.String(), "answer line 2") {
+		t.Fatalf("missing selected answer in redraw: %q", out.String())
+	}
+}
+
+func TestSearchHighlightsEveryMatchAcrossANSIResets(t *testing.T) {
+	row := "aa\x1b[31mbbcc\x1b[0m aa\x1b[1mbb\x1b[0mcc"
+	matches := transcriptMatches([]string{row}, "aabb")
+	highlighted := highlightSearch(row, matches, 2, 7, 80, true)
+	if got := ansi.Strip(highlighted); got != "aabb [3/7]cc aabb [4/7]cc" {
+		t.Fatalf("annotated row = %q", got)
+	}
+	style := "\x1b[0;" + theme.SearchHighlight + "m"
+	for _, fragment := range []string{"aa", "bb", "[3/7]", "[4/7]"} {
+		if !strings.Contains(highlighted, style+fragment) {
+			t.Fatalf("missing search style for %q: %q", fragment, highlighted)
+		}
+	}
+	if !strings.Contains(highlighted, "[3/7]\x1b[0m\x1b[31mcc") {
+		t.Fatalf("original color was not restored: %q", highlighted)
+	}
+}
+
+func TestSearchSelectionAlwaysMatchesDisplayedCount(t *testing.T) {
+	v := transcriptView{rows: []string{"cat one", "cat two", "none"}, row: 2, searchQuery: "cat"}
+	v.searchSelect(0, 2)
+	if v.searchIndex != 0 || v.row != 0 || v.top != 0 {
+		t.Fatalf("wrap selection: %+v", v)
+	}
+	v.row = 1
+	v.searchQuery = "cat t"
+	v.searchSelect(0, 2)
+	if v.searchIndex != 0 || v.row != 1 {
+		t.Fatalf("query refinement: %+v", v)
+	}
+	v.searchSelect(1, 2)
+	if v.searchIndex != 0 || v.row != 1 {
+		t.Fatalf("single-result navigation: %+v", v)
+	}
+}
+
+func TestTranscriptSearchMatchesAndNavigation(t *testing.T) {
+	rows := []string{"alpha 猫 alpha", "\x1b[31m猫\x1b[0m end", "none"}
+	matches := transcriptMatches(rows, "猫")
+	if len(matches) != 2 || matches[0].col != 6 || matches[1].row != 1 {
+		t.Fatalf("matches: %+v", matches)
+	}
+	v := transcriptView{rows: rows, row: 0, searchQuery: "猫"}
+	v.searchSelect(0, 1)
+	v.searchSelect(1, 1)
+	if v.row != 1 || v.top != 1 {
+		t.Fatalf("next: %+v", v)
+	}
+	v.searchSelect(1, 1)
+	if v.row != 0 {
+		t.Fatalf("wrap: %+v", v)
+	}
+	v.searchSelect(-1, 1)
+	if v.row != 1 {
+		t.Fatalf("previous: %+v", v)
+	}
+	if !strings.Contains(highlightSearch(rows[0], matches[:1], 0, len(matches), 80, true), theme.SearchHighlight+"m猫") {
+		t.Fatal("missing highlight")
+	}
+}
+
+func TestReaderSearchInput(t *testing.T) {
+	ed, out := withKeys(t, "/cat\rnN\x1bq")
+	ed.BrowserPolicy = loadBrowserPolicy(t)
+	ed.Transcript = func(int) string { return "cat one\ncat two" }
+	ed.Color = true
+	if err := ed.browseTranscript(-1); err != nil {
+		t.Fatal(err)
+	}
+	frame := out.String()
+	if !strings.Contains(frame, "/cat") || !strings.Contains(frame, "1/2") || !strings.Contains(frame, "2/2") || !strings.Contains(frame, theme.SearchHighlight+"mcat") || !strings.Contains(frame, theme.SearchHighlight+"m[2/2]") {
+		t.Fatalf("search output: %q", frame)
+	}
+}
+
+func TestReaderFDoesNotSwitchProjection(t *testing.T) {
+	ed, out := withKeys(t, "fffq")
+	ed.InAltScreen = true
+	ed.BrowserPolicy = loadBrowserPolicy(t)
+	ed.Transcript = func(int) string { return "NORMAL-TRANSCRIPT" }
+	ed.FocusedTranscript = func(int) string { return "FOCUSED-TRANSCRIPT" }
+	if err := ed.browseTranscript(-1); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "NORMAL-TRANSCRIPT") || strings.Contains(out.String(), "FOCUSED-TRANSCRIPT") {
+		t.Fatalf("f changed projection: %q", out.String())
+	}
+}
+
 func TestReaderKeepsExistingAlternateScreen(t *testing.T) {
 	ed, out := withKeys(t, "kq")
 	ed.InAltScreen = true
@@ -371,14 +570,13 @@ func TestTranscriptPreservesStylesAndFooter(t *testing.T) {
 	ed.Color = true
 	ed.BrowserPolicy = loadBrowserPolicy(t)
 	ed.Transcript = func(int) string { return styled + "\n" + strings.Repeat("history\n", 30) }
-	ed.TranscriptHelp = func() string { return "Arrows/jk move · JK page · e export" }
 	ed.SetBottom(func(int) []string { return []string{"Model and usage"} })
 	if err := ed.browseTranscript(-1); err != nil {
 		t.Fatal(err)
 	}
 	frame := out.String()
 	if !strings.Contains(frame, styled) || strings.Count(frame, "\x1b[24;1H\x1b[2KModel and usage") != 1 || strings.Contains(frame, "\x1b[7m") ||
-		!strings.Contains(frame, "\x1b[23;1H\x1b[2K\x1b[1;35m‹ \x1b[39m\x1b[36mArrows/jk move · JK page · e export") || strings.Contains(frame, "\x1b[?1049lq") ||
+		strings.Contains(frame, "‹ ") || strings.Contains(frame, "\x1b[?1049lq") ||
 		!strings.HasPrefix(frame, "\x1b[?25l\x1b[?1049h\x1b[?25l") ||
 		strings.Contains(frame, "\x1b[2J") ||
 		strings.Count(frame, "Model and usage") != 1 ||

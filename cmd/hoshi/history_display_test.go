@@ -3,12 +3,14 @@ package main
 import (
 	"bytes"
 	"errors"
+	"io"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/iamcheyan/hoshi/internal/chat"
 	"github.com/iamcheyan/hoshi/internal/store"
+	"github.com/iamcheyan/hoshi/internal/terminal"
 )
 
 func TestTurnSummaryIsFlushLeftAndIncludesPerTurnMetrics(t *testing.T) {
@@ -18,20 +20,45 @@ func TestTurnSummaryIsFlushLeftAndIncludesPerTurnMetrics(t *testing.T) {
 		ToolRounds: []store.ToolRound{{Calls: make([]store.ToolCallTrace, 8)}},
 	}
 	got := liveTurnSummary(turn)
-	if !strings.HasPrefix(got, "▸ ") || strings.Contains(got, "  ▸") {
-		t.Fatalf("turn summary should begin at the leftmost column: %q", got)
-	}
-	for _, part := range []string{"complete", "60.4s", "↑78k", "CH89%", "8 tools", "30.4 tok/s"} {
-		if !strings.Contains(got, part) {
-			t.Errorf("turn summary missing %q: %q", part, got)
-		}
+	if got != "60.4s · ↑78k ↓1.8k" {
+		t.Fatal(got)
 	}
 }
 
-func TestHistoryTurnSummaryStartsAtLeftmostColumn(t *testing.T) {
-	got := historyTurnSummary(3, store.Turn{Timestamp: "2026-12-13T10:00:00Z", Model: "local-model", Status: "complete"})
-	if !strings.HasPrefix(got, "▸ #3 · ") {
-		t.Fatalf("history summary should align the triangle to the screen edge: %q", got)
+func TestEndsWithBlankLine(t *testing.T) {
+	for _, tc := range []struct {
+		text string
+		want bool
+	}{
+		{"answer\n", false}, {"answer\n\n", true}, {"answer\n \x1b[0m\n", true}, {"answer", false}, {"", false},
+	} {
+		if got := endsWithBlankLine(tc.text); got != tc.want {
+			t.Errorf("%q: got %v", tc.text, got)
+		}
+	}
+}
+func TestTurnSummaryLineStartsAtThirdColumn(t *testing.T) {
+	if got := turnSummaryLine("21.3s · ↑86k ↓889"); got != "\uf017 21.3s · ↑86k ↓889" {
+		t.Fatalf("summary alignment: %q", got)
+	}
+}
+func TestHistoryTurnSummaryCompact(t *testing.T) {
+	turn := store.Turn{Timestamp: "2026-12-13T02:28:38Z", Model: "local-model", Status: "complete", Elapsed: 3700 * time.Millisecond}
+	if got := historyTurnSummary(5, turn); got != "#5 · 3.7s" {
+		t.Fatal(got)
+	}
+	turn.Status = "interrupted"
+	if got := historyTurnSummary(5, turn); got != "#5 · interrupted · 3.7s" {
+		t.Fatal(got)
+	}
+}
+
+func TestImageStatusUsesSinglePictureIcon(t *testing.T) {
+	var out bytes.Buffer
+	a := app{out: &out}
+	a.imageStatus("画像を添付：example.png (1238×234 · 54.6 KiB)")
+	if got, want := out.String(), " 画像を添付：example.png (1238×234 · 54.6 KiB)\n"; got != want {
+		t.Fatalf("image status = %q, want %q", got, want)
 	}
 }
 
@@ -62,6 +89,53 @@ func TestShowTurnsUsesCompactFileLabelAndKeepsStoredPrompt(t *testing.T) {
 	}
 	if a.session.Turns[0].User != user {
 		t.Fatal("displaying transcript changed the stored prompt")
+	}
+}
+
+type historyFrameCounter int
+
+func (n *historyFrameCounter) Write(p []byte) (int, error) {
+	*n++
+	return len(p), nil
+}
+
+func historyReplayFixture(out io.Writer, turns int) *app {
+	window := terminal.NewChatWindow(out, func() (int, int, int) { return 100, 2, 30 })
+	a := app{out: window, chatWindow: window, lang: "en"}
+	for i := range turns {
+		a.session.Turns = append(a.session.Turns, store.Turn{
+			User: "old-question", Assistant: strings.Repeat("historical answer with a little text\n", 4),
+			Status: "complete",
+		})
+		if i == turns-1 {
+			a.session.Turns[i].Assistant = "latest-answer"
+			a.session.Turns[i].ToolRounds = []store.ToolRound{{Calls: []store.ToolCallTrace{{ID: "test", Name: "read", Arguments: `{"path":"fixture.txt"}`, Result: "file contents"}}}}
+		}
+	}
+	return &a
+}
+
+func TestHistoryReplayPaintsOnceAndKeepsTranscript(t *testing.T) {
+	var frames historyFrameCounter
+	a := historyReplayFixture(&frames, 60)
+	a.showRestoredSession()
+	if frames != 1 {
+		t.Fatalf("historical replay painted %d frames, want 1", frames)
+	}
+	if got := a.chatWindow.Transcript(100); !strings.Contains(got, "old-question") || !strings.Contains(got, "latest-answer") || !strings.Contains(got, "fixture.txt") {
+		t.Fatalf("restored transcript is incomplete")
+	}
+	if got := strings.Join(a.chatWindow.ScreenRows(), "\n"); !strings.Contains(got, "latest-answer") {
+		t.Fatal("restored viewport did not start at the latest reply")
+	}
+}
+
+func BenchmarkHistoryReplay(b *testing.B) {
+	a := historyReplayFixture(io.Discard, 300)
+	a.markdown = newReplyRenderer(100)
+	for b.Loop() {
+		a.chatWindow.Reset()
+		a.showRestoredSession()
 	}
 }
 

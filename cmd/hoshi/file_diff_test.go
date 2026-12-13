@@ -24,7 +24,7 @@ func TestFullToolsShowDiffOutsideGit(t *testing.T) {
 	}
 	result, err = call("edit", map[string]any{"path": path, "edits": []map[string]string{{"oldText": "beta", "newText": "gamma"}}})
 	var details piEditDiffDetails
-	if err != nil || result.Text != "Successfully replaced 1 block(s) in "+path+"." || json.Unmarshal(result.Details, &details) != nil {
+	if err != nil || !strings.Contains(result.Text, `"status":"success"`) || json.Unmarshal(result.Details, &details) != nil {
 		t.Fatalf("edit result: %+v %v", result, err)
 	}
 	wantPatch := "--- " + path + "\n+++ " + path + "\n@@ -1,2 +1,2 @@\n alpha\n-beta\n+gamma\n"

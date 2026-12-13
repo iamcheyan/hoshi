@@ -8,7 +8,10 @@ import (
 
 func TestLoadPiImageResizeProfileMergesDefinitionAndOverride(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("PI_CODING_AGENT_DIR", dir)
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	if err := os.MkdirAll(filepath.Join(dir, "hoshi"), 0700); err != nil {
+		t.Fatal(err)
+	}
 	data := `{
   /* A comment must not hide profile values. */
   "providers": {
@@ -18,7 +21,7 @@ func TestLoadPiImageResizeProfileMergesDefinitionAndOverride(t *testing.T) {
     },
   },
 }`
-	if err := os.WriteFile(filepath.Join(dir, "models.json"), []byte(data), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "hoshi", "models.json"), []byte(data), 0600); err != nil {
 		t.Fatal(err)
 	}
 	profile, ok := LoadPiImageResizeProfile("custom", "vision-v1")
@@ -29,9 +32,12 @@ func TestLoadPiImageResizeProfileMergesDefinitionAndOverride(t *testing.T) {
 
 func TestLoadPiImageResizeProfileDoesNotMatchDifferentModelOrProvider(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("PI_CODING_AGENT_DIR", dir)
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	if err := os.MkdirAll(filepath.Join(dir, "hoshi"), 0700); err != nil {
+		t.Fatal(err)
+	}
 	data := `{"providers":{"custom":{"models":[{"id":"vision-v1","inputLimits":{"images":{"resize":{"maxWidth":1200}}}}]}}}`
-	if err := os.WriteFile(filepath.Join(dir, "models.json"), []byte(data), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "hoshi", "models.json"), []byte(data), 0600); err != nil {
 		t.Fatal(err)
 	}
 	for _, key := range [][2]string{{"custom", "other"}, {"other", "vision-v1"}} {

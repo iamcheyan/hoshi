@@ -76,7 +76,18 @@ func (b *OpenAI) sendAnthropic(ctx context.Context, req Request, onText func(str
 	if replayErr != nil {
 		return fail(replayErr)
 	}
+	// Use Claude’s native options for known families; compatible endpoints
+	// with unknown model IDs retain their defaults.
+	fields, err := claudeThinking(claudeDatedModel.ReplaceAllString(req.Model, ""), req)
+	if err != nil && !errors.Is(err, errThinkingUnsupported) {
+		return fail(err)
+	}
+	var thinking any
+	if fields != nil {
+		thinking = fields["thinking"]
+	}
 	payload := struct {
+		Thinking   any             `json:"thinking,omitempty"`
 		Model      string          `json:"model"`
 		System     string          `json:"system,omitempty"`
 		MaxTokens  int             `json:"max_tokens"`
@@ -84,7 +95,7 @@ func (b *OpenAI) sendAnthropic(ctx context.Context, req Request, onText func(str
 		Messages   []oaMessage     `json:"messages"`
 		Tools      []anthropicTool `json:"tools,omitempty"`
 		ToolChoice map[string]any  `json:"tool_choice,omitempty"`
-	}{Model: req.Model, System: req.System, MaxTokens: req.MaxOutput, Stream: b.stream}
+	}{Model: req.Model, System: req.System, MaxTokens: req.MaxOutput, Stream: b.stream, Thinking: thinking}
 	for _, turn := range req.History {
 		payload.Messages = append(payload.Messages, oaMessage{Role: "user", Content: turn.User}, oaMessage{Role: "assistant", Content: turn.Assistant})
 	}
@@ -202,6 +213,9 @@ func (b *OpenAI) sendAnthropic(ctx context.Context, req Request, onText func(str
 	}
 	request.GetBody = nil
 	request.Header.Set("Content-Type", "application/json")
+	for k, v := range b.piHeaders {
+		request.Header.Set(k, v)
+	}
 	b.authenticate(request)
 	response, err := b.client.Do(request)
 	if err != nil {
@@ -210,6 +224,11 @@ func (b *OpenAI) sendAnthropic(ctx context.Context, req Request, onText func(str
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
 		return fail(providerHTTPError("Anthropic", response.StatusCode, readOpenAIRejection(response.Body)))
+	}
+	showThinking := func(s string) {
+		if req.Thinking != ThinkingOff && req.OnThinking != nil && s != "" {
+			req.OnThinking(s)
+		}
 	}
 	var reason string
 	blocks := make(map[int]pimsg.Content)
@@ -223,6 +242,7 @@ func (b *OpenAI) sendAnthropic(ctx context.Context, req Request, onText func(str
 			reply.appendToolCall(index, block.ID, block.Name, arguments)
 		case "thinking":
 			blocks[index] = pimsg.Content{Type: pimsg.BlockThinking, Thinking: block.Thinking, ThinkingSignature: block.Signature}
+			showThinking(block.Thinking)
 		case "redacted_thinking":
 			blocks[index] = pimsg.Content{Type: pimsg.BlockThinking, Redacted: true, ThinkingSignature: block.Data}
 		}
@@ -300,6 +320,7 @@ func (b *OpenAI) sendAnthropic(ctx context.Context, req Request, onText func(str
 				reply.appendToolCall(event.Index, "", "", event.Delta.PartialJSON)
 			case "thinking_delta":
 				block.Type = pimsg.BlockThinking
+				showThinking(event.Delta.Thinking)
 				block.Thinking += event.Delta.Thinking
 				blocks[event.Index] = block
 			case "signature_delta":

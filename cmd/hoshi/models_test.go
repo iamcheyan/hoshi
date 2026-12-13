@@ -52,7 +52,7 @@ func TestSelectDiscoveredOllamaChangesProviderAndHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	backend, ok := a.backend.(*chat.OpenAI)
-	if !ok || !backend.LocalOllama() || a.cfg.Provider != "openai" || a.cfg.MaxInput != 4096 || a.session.Model != "local:latest" || a.session.ID == originalID || a.history.Root == root {
+	if !ok || !backend.LocalOllama() || a.cfg.Provider != "openai" || a.cfg.MaxInput != 4096 || a.session.Model != "local:latest" || a.session.ID == originalID || a.history.Root != a.cfg.StateDir {
 		t.Fatalf("incorrect provider switch: %+v", a.cfg)
 	}
 	prefs, err := a.prefs.RuntimePreferences()
@@ -70,7 +70,7 @@ func TestDiscoveredProviderSelectionAndPersistence(t *testing.T) {
 		t.Setenv(provider.KeyEnv, "")
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer discovery-test-key" {
+		if r.Header.Get("Authorization") != "Bearer "+"discovery-test-key" {
 			t.Error("wrong provider credential")
 		}
 		fmt.Fprint(w, `{"data":[{"id":"cloud-model"},{"id":"cloud-model"}]}`)
@@ -120,5 +120,28 @@ func TestDiscoveredProviderSelectionAndPersistence(t *testing.T) {
 	choices = a.providerModelChoices(context.Background())
 	if len(choices) != 1 || !strings.Contains(choices[0].label, "suggested ID") {
 		t.Fatalf("missing fallback: %+v", choices)
+	}
+}
+
+func TestModelCommandReportsOnlyAppliedResult(t *testing.T) {
+	var out bytes.Buffer
+	h := store.Store{Root: t.TempDir(), Enabled: true}
+	a := app{cfg: store.Settings{Provider: "openai"}, history: h, prefs: h, session: h.New("current", "old-model"), out: &out, lang: "en"}
+	a.command("/model new-model")
+	if got := out.String(); strings.Count(got, "Current model:") != 1 || !strings.Contains(got, "new-model") {
+		t.Fatalf("model result: %q", got)
+	}
+	if a.session.Model != "new-model" || h.LastModel() != "new-model" {
+		t.Fatalf("model not applied: %s", a.session.Model)
+	}
+	if got := a.prefs.LastModel(); got != "new-model" {
+		t.Fatalf("shared recent model not saved: %q", got)
+	}
+	out.Reset()
+	a.cfg.Provider = chat.NPUProvider
+	a.cfg.Model = "new-model"
+	a.command("/model invalid")
+	if got := out.String(); strings.Contains(got, "Current model:") || strings.Count(got, "Error:") != 1 {
+		t.Fatalf("model error: %q", got)
 	}
 }

@@ -31,6 +31,7 @@ An unrecognized theme name selects `default`. This applies to the startup flag, 
 | --- | --- |
 | `Foreground` / `Background` | Full-screen text and background |
 | `Prompt` / `Accent` | Input prompt, titles, and emphasis |
+| `UserMessage` | Sent user messages |
 | `Info` / `Muted` | Selection hints, placeholders, timings, and secondary text |
 | `Success` / `Error` / `Warning` | Tool success, errors, and context usage warnings |
 | `Tool` / `ToolAccent` | Tool names and semantic search progress |
@@ -38,6 +39,8 @@ An unrecognized theme name selects `default`. This applies to the startup flag, 
 | `DiffAdded` / `DiffRemoved` / `DiffContext` | File changes in `write` and `edit` previews |
 | `MenuFG` / `MenuBG` / `MenuSelectedFG` / `MenuSelectedBG` | Menu text, background, and selected rows |
 | `FocusBG` | Current row in reading mode |
+| `ComposerBG` / `ComposerFocusBG` | Composer background and focused background |
+| `ScrollbarTrackBG` / `ScrollbarThumbBG` | Reading viewport scrollbar track and thumb |
 | `NoticeFG` / `NoticeBG` | Floating notifications |
 | `FooterFG` / `FooterBG` | Pinned status bar |
 

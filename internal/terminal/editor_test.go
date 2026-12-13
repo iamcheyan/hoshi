@@ -11,10 +11,36 @@ import (
 	"testing"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/iamcheyan/hoshi/internal/chat"
 	"github.com/iamcheyan/hoshi/internal/theme"
 )
 
+func TestDraftVerticalMovementKeepsColumn(t *testing.T) {
+	d := newDraft([]Part{{Text: "abcdef\nx\n中文abcd"}})
+	preferred := -1
+	label := func(cell) string { return "" }
+	if !moveDraftVertical(&d, prompt, 80, label, -1, &preferred) {
+		t.Fatal("multiline not detected")
+	}
+	if got := d.pos; got != len(cellsFor("abcdef\nx")) {
+		t.Fatalf("short line pos %d", got)
+	}
+	moveDraftVertical(&d, prompt, 80, label, -1, &preferred)
+	if got := d.pos; got != len(cellsFor("abcdef")) {
+		t.Fatalf("column not restored: %d", got)
+	}
+	moveDraftVertical(&d, prompt, 80, label, 1, &preferred)
+	moveDraftVertical(&d, prompt, 80, label, 1, &preferred)
+	if d.pos != len(d.cells) {
+		t.Fatalf("down did not restore column: %d", d.pos)
+	}
+	wrapped := newDraft([]Part{{Text: "abcdefghij"}})
+	preferred = -1
+	if !moveDraftVertical(&wrapped, prompt, 7, label, -1, &preferred) || wrapped.pos >= len(wrapped.cells) {
+		t.Fatal("wrapped line did not move")
+	}
+}
 func withKeys(t *testing.T, keys string) (*Editor, *bytes.Buffer) {
 	t.Helper()
 	r, w, err := os.Pipe()
@@ -111,6 +137,33 @@ func TestSubmittedPromptContinuationStaysUnderTextColumn(t *testing.T) {
 	}
 }
 
+func TestSubmittedMultilineUserColorSurvivesTranscriptRows(t *testing.T) {
+	var out bytes.Buffer
+	v := NewChatWindow(&out, func() (int, int, int) { return 18, 1, 10 })
+	s := screen{out: v, color: true, promptOnSubmit: true, transcriptOutput: true}
+	if err := s.submit(cellsFor("第一行长内容长内容长内容\n第二行中文"), nil, false); err != nil {
+		t.Fatal(err)
+	}
+	seq := "\x1b[" + theme.Current().UserMessage + "m"
+	for _, row := range strings.Split(v.Transcript(18), "\n") {
+		if strings.TrimSpace(ansi.Strip(row)) != "" && !strings.Contains(row, seq) {
+			t.Errorf("row missing user color: %q", row)
+		}
+	}
+}
+
+func TestChatOutputKeepsSoftWrappedPromptLogical(t *testing.T) {
+	var out bytes.Buffer
+	s := screen{out: &out, promptOnSubmit: true, transcriptOutput: true}
+	text := strings.Repeat("中文测试", 30) + "\n第二段"
+	if err := s.submit(cellsFor(text), nil, false); err != nil {
+		t.Fatal(err)
+	}
+	if want := PromptPrefix + strings.Repeat("中文测试", 30) + "\n" + ChatIndent + "第二段\n"; out.String() != want {
+		t.Fatalf("got %q, want %q", out.String(), want)
+	}
+}
+
 func TestPromptTextWrapsWithContinuationIndent(t *testing.T) {
 	got := formatPromptText(PromptPrefix, PromptPrefix, "abcdefghij", 8)
 	if want := PromptPrefix + "abcdef\n" + ChatIndent + "ghij"; got != want {
@@ -184,6 +237,29 @@ func TestPlaceholderUsesCompactPromptWithoutPrintingCursorGlyph(t *testing.T) {
 	got := out.String()
 	if !strings.Contains(got, PromptPrefix) || !strings.Contains(got, s.placeholder) || strings.Contains(got, "│") {
 		t.Fatalf("prompt/placeholder output = %q", got)
+	}
+}
+
+func TestComposerPromptRemainsVisibleWhenScrolled(t *testing.T) {
+	var out bytes.Buffer
+	anchor := bottomAnchor{active: true, width: 80, height: 24, lines: 1, composer: 1}
+	s := screen{out: &out, fd: -1, composer: 1, anchor: &anchor, color: true}
+	text := "第一行\n二\n三\n四\n五\n六\n七\n末尾"
+	cells := cellsFor(text)
+	if err := s.redraw(prompt, cells, len(cells), nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.composerRows) == 0 || !strings.HasPrefix(s.composerRows[0], prompt) {
+		t.Fatalf("missing prompt: %#v", s.composerRows)
+	}
+	if !strings.Contains(ansi.Strip(strings.Join(s.composerRows, "\n")), "末尾") {
+		t.Fatalf("missing cursor row: %#v", s.composerRows)
+	}
+	if err := s.redraw(prompt, cells, 0, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(s.composerRows[0], prompt+"第一行") {
+		t.Fatalf("scroll to start: %#v", s.composerRows)
 	}
 }
 
@@ -442,19 +518,23 @@ func TestCompletionMenuDrawAndCleanup(t *testing.T) {
 	s := screen{out: &out, fd: -1, suggestions: []Completion{
 		{Value: "/session", Label: "/session Info"},
 		{Value: "/settings", Label: "/settings Settings"},
-	}, selected: 1}
+	}, selected: 1, composer: 1}
 	if err := s.redraw(prompt, cellsFor("/s"), 2, func(cell) string { return "" }); err != nil {
 		t.Fatal(err)
 	}
-	if s.menuRows != 2 || s.rows != 3 || s.row != 0 || !strings.Contains(out.String(), "→ /settings Settings") {
-		t.Fatalf("menu state = %+v, output = %q", s, out.String())
+	if s.menuRows != 2 || s.rows != 1 || s.row != 0 || s.popupHeight == 0 || !strings.Contains(out.String(), "/settings Settings") {
+		t.Fatalf("completion popup state = %+v, output = %q", s, out.String())
 	}
 	out.Reset()
+	s.suggestions = nil
+	if err := s.clearPopup(); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.finish(); err != nil {
 		t.Fatal(err)
 	}
-	if s.rows != 0 || s.menuRows != 0 || strings.Count(out.String(), "\x1b[2K") != 2 {
-		t.Fatalf("menu cleanup = %+v, output = %q", s, out.String())
+	if s.rows != 0 || s.menuRows != 0 || s.popupHeight != 0 || len(out.String()) == 0 {
+		t.Fatalf("completion popup cleanup = %+v, output = %q", s, out.String())
 	}
 }
 

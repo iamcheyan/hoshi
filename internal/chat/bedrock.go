@@ -2,7 +2,9 @@ package chat
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
+	"maps"
 	"math"
 	"net"
 	"net/http"
@@ -22,6 +24,8 @@ import (
 	"github.com/aws/smithy-go/metrics"
 	"github.com/aws/smithy-go/tracing"
 	smithyhttp "github.com/aws/smithy-go/transport/http"
+
+	"github.com/iamcheyan/hoshi/internal/pimsg"
 )
 
 type converseStream func(context.Context, *bedrockruntime.ConverseStreamInput) (*bedrockruntime.ConverseStreamEventStream, error)
@@ -152,7 +156,7 @@ func (b *Bedrock) getClient(ctx context.Context) (converseStream, error) {
 
 func bedrockInput(req Request) (*bedrockruntime.ConverseStreamInput, error) {
 	var replayErr error
-	req, replayErr = withPiContext(req)
+	req, replayErr = withPiContext(req, true)
 	if replayErr != nil {
 		return nil, replayErr
 	}
@@ -201,6 +205,24 @@ func bedrockInput(req Request) (*bedrockruntime.ConverseStreamInput, error) {
 
 	for i, turn := range req.ToolTurns {
 		assistant := types.Message{Role: types.ConversationRoleAssistant}
+		for _, block := range turn.AssistantBlocks {
+			if block.Type != pimsg.BlockThinking {
+				continue
+			}
+			if block.Redacted {
+				data, err := base64.StdEncoding.DecodeString(block.ThinkingSignature)
+				if err != nil {
+					return nil, err
+				}
+				assistant.Content = append(assistant.Content, &types.ContentBlockMemberReasoningContent{Value: &types.ReasoningContentBlockMemberRedactedContent{Value: data}})
+			} else if block.Thinking != "" {
+				reasoning := types.ReasoningTextBlock{Text: aws.String(block.Thinking)}
+				if block.ThinkingSignature != "" {
+					reasoning.Signature = aws.String(block.ThinkingSignature)
+				}
+				assistant.Content = append(assistant.Content, &types.ContentBlockMemberReasoningContent{Value: &types.ReasoningContentBlockMemberReasoningText{Value: reasoning}})
+			}
+		}
 		if hasText(turn.Text) {
 			assistant.Content = append(assistant.Content, &types.ContentBlockMemberText{Value: turn.Text})
 		}
@@ -286,7 +308,20 @@ func (b *Bedrock) Send(ctx context.Context, req Request, onText func(string)) Re
 
 func (b *Bedrock) sendOnce(ctx context.Context, req Request, onText func(string)) Result {
 	var reply reply
-	fail := func(err error) Result { return reply.result(ctx, "error", err) }
+	blocks := make(map[int]pimsg.Content)
+	redacted := make(map[int][]byte)
+	finish := func(stop string, err error) Result {
+		result := reply.result(ctx, stop, err)
+		for _, index := range slices.Sorted(maps.Keys(blocks)) {
+			block := blocks[index]
+			if block.Redacted {
+				block.ThinkingSignature = base64.StdEncoding.EncodeToString(redacted[index])
+			}
+			result.AssistantBlocks = append(result.AssistantBlocks, block)
+		}
+		return result
+	}
+	fail := func(err error) Result { return finish("error", err) }
 	if err := ctx.Err(); err != nil {
 		return fail(err)
 	}
@@ -328,10 +363,10 @@ func (b *Bedrock) sendOnce(ctx context.Context, req Request, onText func(string)
 					return fail(bedrockError(err, len(req.Images) > 0))
 				}
 				if reason == types.StopReasonToolUse && toolsEnabled && len(reply.toolOrder) > 0 {
-					return reply.result(ctx, "tool_use", nil)
+					return finish("tool_use", nil)
 				}
 				stop, err := bedrockStop(reason)
-				return reply.result(ctx, stop, err)
+				return finish(stop, err)
 			}
 			switch e := event.(type) {
 			case *types.ConverseStreamOutputMemberContentBlockStart:
@@ -339,12 +374,34 @@ func (b *Bedrock) sendOnce(ctx context.Context, req Request, onText func(string)
 					if start, ok := e.Value.Start.(*types.ContentBlockStartMemberToolUse); ok {
 						idx := int(aws.ToInt32(e.Value.ContentBlockIndex))
 						reply.appendToolCall(idx, aws.ToString(start.Value.ToolUseId), aws.ToString(start.Value.Name), "")
+						blocks[idx] = pimsg.Content{Type: pimsg.BlockToolCall, Name: aws.ToString(start.Value.Name)}
 					}
 				}
 			case *types.ConverseStreamOutputMemberContentBlockDelta:
+				idx := int(aws.ToInt32(e.Value.ContentBlockIndex))
+				block := blocks[idx]
 				switch delta := e.Value.Delta.(type) {
 				case *types.ContentBlockDeltaMemberText:
+					block.Type, block.Text = pimsg.BlockText, block.Text+delta.Value
+					blocks[idx] = block
 					reply.append(delta.Value, onText)
+				case *types.ContentBlockDeltaMemberReasoningContent:
+					block.Type = pimsg.BlockThinking
+					switch value := delta.Value.(type) {
+					case *types.ReasoningContentBlockDeltaMemberText:
+						block.Thinking += value.Value
+						if req.Thinking != ThinkingOff && req.OnThinking != nil {
+							req.OnThinking(value.Value)
+						}
+					case *types.ReasoningContentBlockDeltaMemberSignature:
+						block.ThinkingSignature += value.Value
+					case *types.ReasoningContentBlockDeltaMemberRedactedContent:
+						block.Redacted = true
+						redacted[idx] = append(redacted[idx], value.Value...)
+					}
+					if delta.Value != nil {
+						blocks[idx] = block
+					}
 				case *types.ContentBlockDeltaMemberToolUse:
 					if toolsEnabled {
 						idx := int(aws.ToInt32(e.Value.ContentBlockIndex))

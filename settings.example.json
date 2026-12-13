@@ -1,7 +1,5 @@
 {
   "$schema": "https://pi.dev/schemas/settings.schema.json",
-  "defaultProvider": "openai",
-  "defaultModel": "gpt-4.1-mini",
   "defaultThinkingLevel": "off",
   "steeringMode": "one-at-a-time",
   "followUpMode": "one-at-a-time",

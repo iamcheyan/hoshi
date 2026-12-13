@@ -1,0 +1,67 @@
+//go:build linux
+
+package terminal
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+func TestLeaderPTYCommands(t *testing.T) {
+	for _, tc := range []struct{ name, keys, want string }{
+		{"direct", "  ", "/model"},
+		{"back", " d\x7fn", "/new"},
+		{"arrows", " \r", "/model"},
+		{"login", " a", "/login"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			master, slave := openScrollPTY(t)
+			if err := unix.IoctlSetWinsize(int(slave.Fd()), unix.TIOCSWINSZ, &unix.Winsize{Row: 24, Col: 80}); err != nil {
+				t.Fatal(err)
+			}
+			e := New(slave, slave)
+			policy := DefaultBrowserPolicy()
+			e.ModalEditing = true
+			e.BrowserPolicy = &policy
+			e.Transcript = func(int) string { return "conversation" }
+			e.Suggest = func(string) []Completion {
+				return []Completion{{Value: "/history ", Label: "/history History"}, {Value: "/session ", Label: "/session Info"}, {Value: "/new ", Label: "/new New"}, {Value: "/model ", Label: "/model Model"}, {Value: "/login ", Label: "/login Sign in"}, {Value: "/quit ", Label: "/quit Quit"}}
+			}
+			done := make(chan string, 1)
+			go func() { p, err := e.Read(nil, nil, nil); done <- fmt.Sprint(p, " ", err) }()
+			waitForPTYSequence(t, master, "conversation")
+			if _, err := unix.Write(master, []byte(tc.keys)); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case got := <-done:
+				if !strings.Contains(got, tc.want) || !strings.HasSuffix(got, "<nil>") {
+					t.Fatal(got)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("menu did not execute")
+			}
+		})
+	}
+}
+
+func TestLeaderStableKeysAndFallback(t *testing.T) {
+	all := []Completion{{Value: "/history", Label: "/history History"}, {Value: "/name", Label: "/name Name"}, {Value: "/rename", Label: "/rename Rename"}}
+	full := leaderItems(all, "d")
+	partial := leaderItems(all[1:], "d")
+	for _, c := range partial {
+		for _, f := range full {
+			if c.Value == f.Value && c.Label != f.Label {
+				t.Fatalf("key changed: %q vs %q", c.Label, f.Label)
+			}
+		}
+	}
+	groups := leaderMenu(all, "", "en")
+	if len(groups) == 0 || !strings.Contains(groups[0].Label, "History") {
+		t.Fatal(groups)
+	}
+}

@@ -18,7 +18,7 @@
 
 `shell` 不再运行 Hoshi 自己的命令分类和逐次授权；与 Pi 一样，full 模式下由模型发出的 shell 命令直接交给当前用户的 shell 执行。Hoshi 仍保留默认只读模式，且工作区外的 `write`/`edit` 仍逐次确认。这不是沙箱。
 
-全屏终端中，每个工具调用显示为独立卡片，普通结果预览 10 行、shell 预览最近 20 行；按 `Ctrl+O` 可统一展开/折叠，shell 输出会边运行边刷新。详细规则和剩余差异见 [Pi 工具调用界面兼容规范](pi-tool-ui-compatibility.md)。
+全屏终端中，工具调用会以独立卡片和分组摘要呈现。工具活动的目标显示、聚合、阶段边界、变更摘要和三级详情见[工具活动显示设计](tool-activity-design.md)。当前实现仍保留普通结果预览 10 行、shell 预览最近 20 行，按 `Ctrl+O` 可统一展开/折叠，shell 输出会边运行边刷新。Pi 的参考行为和兼容差异见 [Pi 工具调用界面兼容规范](pi-tool-ui-compatibility.md)。
 
 批准只对此次调用有效，不记住长期授权。用户拒绝即不执行；没有交互终端时，需授权的动作失败关闭。
 
@@ -37,3 +37,63 @@ Hoshi 目前没有经过验证的内置跨平台沙箱。真正沙箱必须保�
 - 工具 UI：工具开始、完成、失败、时长及输出摘要清楚可读；有界 diff 可展开审阅。
 - 如果后续实现真沙箱：隔离内/外文件、进程、网络、凭据测试；隔离不可用时不得回退到宿主执行。
 - 差异展示不代表修改前审批；如要“先看补丁再应用”，需要单独的 staged-write/patch-confirm 事务设计。
+
+### Revision-aware file edits
+
+A text `read` includes the path, SHA-256 of the complete file bytes, total
+line count, and displayed range. The `N | ` prefixes are display metadata.
+A terminating newline does not add a phantom line. An empty file has zero
+lines. Images keep their existing read format.
+
+For local code changes, send the latest revision and batch disjoint edits in
+one call. Each operation uses the original snapshot's 1-based line numbers.
+
+```json
+{
+  "path": "notes.txt",
+  "revision": "<64-character SHA-256 from read>",
+  "edits": [
+    {"type": "replace_lines", "start_line": 2, "end_line": 4, "new_text": "new text"},
+    {"type": "insert_after", "line": 9, "new_text": "another line"}
+  ]
+}
+```
+
+- `replace_lines` and `delete_lines` take inclusive ranges. Empty replacement
+  text deletes the range. Use a newline as replacement text for a blank line.
+- `insert_before` and `insert_after` take an existing line. Either operation
+  accepts line 1 in an empty file. An empty insertion makes no change. Inserting
+  between lines adds a separator when needed. Appending to an unterminated file
+  adds the separating newline and keeps the new last line unterminated unless
+  the replacement includes one.
+- `replace_text` takes `oldText` and `new_text` (or `newText`). An optional
+  inclusive line range restricts the search. Matches must be exact and unique
+  within the search range, including overlapping matches. Legacy untyped
+  `oldText` / `newText` calls still work without a revision. LF and CRLF are
+  equivalent for matching. Unicode and whitespace are otherwise exact.
+- Unmodified bytes and the UTF-8 BOM are preserved. New line breaks use the
+  target line's ending, or the preceding line when the target is unterminated.
+  A replacement that ends at a terminated line keeps its boundary.
+- Conflicting ranges and duplicate insertion positions fail as a batch.
+  Insertion at a replacement boundary is allowed and occurs between the ranges.
+
+A successful response returns the new revision, actual edit count, a unified
+diff and updated excerpts subject to size limits. Error results identify the
+failure and provide the current revision and nearby lines when available.
+`no_op` and `already_applied` apply zero edits. The latter requires an exact
+successful request recorded in this process and an exact match of its resulting
+file revision. Reread the relevant lines when the response does not locate
+them reliably.
+
+Edits use a same-directory temporary file and rename after rechecking the
+resolved path, original identity, permissions and bytes. The same Hoshi
+process serializes its file mutations and dispatches full-harness Shell calls
+serially. Symlink targets use the normal approval boundary. Multiply linked
+files are rejected because replacement would unlink an alias from the original
+inode. The final check and rename are separate filesystem operations, so an
+external writer can win that race. Atomic replacement relies on the operating
+system and filesystem's rename semantics. Basic permission bits are retained;
+atomic replacement creates a new inode and does not copy extended metadata.
+Shell results provide exit status on failure alongside bounded stdout and
+stderr. The per-turn file summary covers file tools with known before/after
+data. Arbitrary shell effects are outside that summary.

@@ -38,6 +38,9 @@ func (a *app) authorizeFullTool(ctx context.Context, call chat.ToolCall) error {
 		if err != nil {
 			return err
 		}
+		if target, ok := ctx.Value(editTargetKey{}).(string); ok && target != path {
+			return errEditRace
+		}
 		root, err := os.Getwd()
 		if err != nil {
 			return err

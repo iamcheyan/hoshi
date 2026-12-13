@@ -6,6 +6,7 @@ import (
 	"io"
 	"strings"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/iamcheyan/hoshi/internal/theme"
 )
 
@@ -103,20 +104,21 @@ type backgroundWriter struct {
 }
 
 func (b *backgroundWriter) Write(p []byte) (int, error) {
+	bg := b.bg
 	if b.dynamic {
-		b.bg = themeBackground()
+		bg = themeBackground()
 	}
-	if b.bg == "" || len(p) == 0 {
+	if bg == "" || len(p) == 0 {
 		return b.w.Write(p)
 	}
-	out := make([]byte, 0, len(p)+len(b.bg)*2)
-	out = append(out, b.bg...)
+	out := make([]byte, 0, len(p)+len(bg)*2)
+	out = append(out, bg...)
 	for i := 0; i < len(p); {
 		// A full reset clears the background for any cell printed afterwards,
 		// so re-arm it right after the complete "\x1b[0m" sequence.
 		if bytes.HasPrefix(p[i:], []byte("\x1b[0m")) {
 			out = append(out, "\x1b[0m"...)
-			out = append(out, b.bg...)
+			out = append(out, bg...)
 			i += 4
 			continue
 		}
@@ -128,6 +130,28 @@ func (b *backgroundWriter) Write(p []byte) (int, error) {
 		return 0, err
 	}
 	return len(p), nil
+}
+
+// Write the completed frame as one terminal update. Terminals without
+// synchronized-output support still receive only the final cell contents.
+func writeSynchronizedFrame(out io.Writer, frame string) error {
+	if frame == "" {
+		return nil
+	}
+	_, err := io.WriteString(out, "\x1b[?2026h"+frame+"\x1b[?2026l")
+	return err
+}
+
+// Replace the text first, then clear the unused tail. Clearing the whole row
+// first briefly exposes a blank line during rapid repaints.
+func writeVisibleRow(frame *strings.Builder, row string, width int, background string) {
+	row = ansi.Truncate(row, width, "")
+	frame.WriteString(row)
+	frame.WriteString("\x1b[0m")
+	if ansi.StringWidth(row) < width {
+		frame.WriteString(background)
+		frame.WriteString("\x1b[K")
+	}
 }
 
 // RegionWriter prints body text inside the scrolling region instead of at the

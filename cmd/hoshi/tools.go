@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -140,7 +141,7 @@ var workspaceTools = []chat.ToolDefinition{
 	},
 	{
 		Name:        "read",
-		Description: "Read UTF-8 text or an image. For large files use offset and limit.",
+		Description: "Read UTF-8 text with line numbers and its full-file revision, or read an image. Use offset and limit for a focused text range.",
 		Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -453,11 +454,25 @@ func formatToolCallSummary(call chat.ToolCall) string {
 	}
 }
 
+func editResultLabel(call chat.ToolCall, out chat.ToolOutput) string {
+	var result editResult
+	if call.Name != "edit" || json.Unmarshal(out.Details, &result) != nil || result.Status == "" {
+		return ""
+	}
+	if result.Applied > 0 {
+		return fmt.Sprintf("%d edits", result.Applied)
+	}
+	return result.Status
+}
+
 func formatToolResultLine(call chat.ToolCall, elapsed time.Duration, out chat.ToolOutput, err error) string {
 	summary := formatToolCallSummary(call)
 	dur := formatToolDuration(elapsed)
 	if err != nil {
 		return fmt.Sprintf("✗ %s · %s · %s", summary, dur, clean(err.Error()))
+	}
+	if label := editResultLabel(call, out); label != "" {
+		return fmt.Sprintf("· %s · %s · %s", summary, dur, label)
 	}
 	if len(out.Images) > 0 {
 		return fmt.Sprintf("✓ %s · %s · %s", summary, dur, clean(out.Text))
@@ -493,6 +508,12 @@ func formatToolResultStyled(call chat.ToolCall, elapsed time.Duration, out chat.
 	markStyled := "\x1b[" + pal.Success + "m" + mark + "\x1b[0m"
 	if toolName == "XERJ" {
 		markStyled = "\x1b[" + pal.ToolAccent + "m" + mark + "\x1b[0m"
+	}
+	if label := editResultLabel(call, out); label != "" {
+		if label == "no_op" || label == "already_applied" {
+			markStyled = "\x1b[" + pal.Muted + "m·\x1b[0m"
+		}
+		return fmt.Sprintf("  %s %s · %s · %s", markStyled, nameStyled, dur, label)
 	}
 	if len(out.Images) > 0 {
 		return fmt.Sprintf("  %s %s  \x1b["+pal.Muted+"m%s · %s\x1b[0m", markStyled, nameStyled, clean(out.Text), dur)
@@ -1415,9 +1436,9 @@ func runReadTool(ctx context.Context, rawArgs string, limits toolLimits) (string
 
 	// Bound the read to the original size for ordinary files, even if they grow.
 	var source io.Reader = file
-	if info.Size() > 0 {
-		source = io.LimitReader(file, info.Size())
-	}
+	source = io.LimitReader(file, info.Size())
+	hash := sha256.New()
+	source = io.TeeReader(source, hash)
 	reader := bufio.NewReader(textunicode.UTF8.NewDecoder().Reader(source))
 	start := float64(0)
 	if args.Offset != nil {
@@ -1428,6 +1449,8 @@ func runReadTool(ctx context.Context, rawArgs string, limits toolLimits) (string
 	var line strings.Builder
 	lineBytes, outputBytes, lines := 0, 0, 0
 	lineHasBytes := false
+	pendingCR := false
+	firstChunk := true
 	emptyAfterRows := -1
 	firstLineBytes := 0
 	for {
@@ -1435,10 +1458,26 @@ func runReadTool(ctx context.Context, rawArgs string, limits toolLimits) (string
 			return "", err
 		}
 		chunk, err := reader.ReadSlice('\n')
+		if firstChunk {
+			chunk = bytes.TrimPrefix(chunk, []byte("\ufeff"))
+			firstChunk = false
+		}
 		if bytes.IndexByte(chunk, 0) >= 0 {
 			return "", errors.New("read only returns text files")
 		}
-		chunk = bytes.TrimSuffix(chunk, []byte("\n"))
+		if errors.Is(err, io.EOF) && len(chunk) == 0 && !lineHasBytes && !pendingCR {
+			break
+		}
+		if pendingCR && !bytes.Equal(chunk, []byte("\n")) {
+			chunk = append([]byte{'\r'}, chunk...)
+		}
+		pendingCR = errors.Is(err, bufio.ErrBufferFull) && bytes.HasSuffix(chunk, []byte("\r"))
+		if pendingCR {
+			chunk = chunk[:len(chunk)-1]
+		}
+		if bytes.HasSuffix(chunk, []byte("\n")) {
+			chunk = bytes.TrimSuffix(bytes.TrimSuffix(chunk, []byte("\n")), []byte("\r"))
+		}
 		lineHasBytes = lineHasBytes || len(chunk) > 0
 		storeLine := lines >= startLine && len(rows) < limits.readDefault && firstLineBytes == 0 && outputBytes <= limits.readChars
 		if storeLine {
@@ -1479,7 +1518,11 @@ func runReadTool(ctx context.Context, rawArgs string, limits toolLimits) (string
 			break
 		}
 	}
-	if start >= float64(lines) {
+	now, statErr := file.Stat()
+	if statErr != nil || now.Size() != info.Size() || !now.ModTime().Equal(info.ModTime()) {
+		return "", errors.New("file changed during read; read the range again")
+	}
+	if start > 0 && start >= float64(lines) {
 		return "", fmt.Errorf("Offset %g is beyond end of file (%d lines total)", *args.Offset, lines)
 	}
 	end := lines
@@ -1493,16 +1536,25 @@ func runReadTool(ctx context.Context, rawArgs string, limits toolLimits) (string
 	selected := end - startLine
 	if selected > 0 && firstLineBytes > 0 {
 		// Hoshi's default harness can only read whole lines through this tool.
-		return fmt.Sprintf("[Line %d is %s, exceeds %s limit. Use offset=%d to continue with the next line.]", startLine+1, piByteSize(firstLineBytes), piByteSize(limits.readChars), startLine+2), nil
+		return fmt.Sprintf("Path: %q | Revision: %x | Total lines: %d | Range: none\n[Line %d is %s, exceeds %s limit. Use offset=%d to continue with the next line.]", args.Path, hash.Sum(nil), lines, startLine+1, piByteSize(firstLineBytes), piByteSize(limits.readChars), startLine+2), nil
 	}
 	rows = rows[:min(selected, len(rows))]
-	output := strings.Join(rows, "\n")
 	shownEnd := startLine + len(rows)
-	// The selected text can end in a newline even when the file continues.
-	if shownEnd == end-1 && emptyAfterRows == shownEnd && len(output) < limits.readChars && len(rows) > 0 {
-		output += "\n"
+	// A blank line at the cap still fits in the selected excerpt.
+	if shownEnd == end-1 && emptyAfterRows == shownEnd && outputBytes < limits.readChars && len(rows) > 0 {
+		rows = append(rows, "")
 		shownEnd++
 	}
+	rangeLabel := "none"
+	if len(rows) > 0 {
+		rangeLabel = fmt.Sprintf("%d-%d", startLine+1, shownEnd)
+	}
+	var view strings.Builder
+	fmt.Fprintf(&view, "Path: %q | Revision: %x | Total lines: %d | Range: %s", args.Path, hash.Sum(nil), lines, rangeLabel)
+	for i, row := range rows {
+		fmt.Fprintf(&view, "\n%d | %s", startLine+i+1, row)
+	}
+	output := view.String()
 	if shownEnd < end {
 		cap := ""
 		if len(rows) < limits.readDefault {

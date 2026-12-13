@@ -8,6 +8,7 @@ import (
 )
 
 type piEditDiffDetails struct {
+	Added, Removed   *int   `json:"-"`
 	Diff             string `json:"diff"`
 	Patch            string `json:"patch"`
 	FirstChangedLine *int   `json:"firstChangedLine,omitempty"`
@@ -19,7 +20,9 @@ type diffRow struct {
 	old, new int
 }
 
-func editDiff(path, before, after string) piEditDiffDetails {
+type diffAnchor struct{ before, after int } // Number of complete lines before a shared boundary.
+
+func editDiff(path, before, after string, anchors ...diffAnchor) piEditDiffDetails {
 	oldLines, newLines := patchLines(before), patchLines(after)
 	width := len(fmt.Sprint(max(strings.Count(before, "\n"), strings.Count(after, "\n")) + 1))
 	// Retain enough context for stable alignment without diffing the entire file.
@@ -35,13 +38,28 @@ func editDiff(path, before, after string) piEditDiffDetails {
 	start, tail := max(0, prefix-margin), max(0, suffix-margin)
 	oldLines = oldLines[start : len(oldLines)-tail]
 	newLines = newLines[start : len(newLines)-tail]
-	if (len(oldLines) + 1) > 400000/(len(newLines)+1) {
-		return piEditDiffDetails{Diff: "(diff omitted: file exceeds the Hoshi preview limit)"}
+	var rows []diffRow
+	prev := diffAnchor{start, start}
+	final := diffAnchor{start + len(oldLines), start + len(newLines)}
+	for _, next := range append(anchors, final) {
+		if next.before < prev.before || next.after < prev.after || next.before > final.before || next.after > final.after {
+			continue
+		}
+		section, ok := compareEditSection(oldLines[prev.before-start:next.before-start], newLines[prev.after-start:next.after-start], prev)
+		if !ok {
+			return piEditDiffDetails{Diff: "(diff omitted: file exceeds the Hoshi preview limit)"}
+		}
+		rows = append(rows, section...)
+		prev = next
 	}
-	rows := compareDiffLines(oldLines, newLines)
-	for i := range rows {
-		rows[i].old += start
-		rows[i].new += start
+	added, removed := 0, 0
+	for _, row := range rows {
+		switch row.mark {
+		case '+':
+			added++
+		case '-':
+			removed++
+		}
 	}
 	var display, patch strings.Builder
 	fmt.Fprintf(&patch, "--- %s\n+++ %s\n", path, path)
@@ -55,7 +73,7 @@ func editDiff(path, before, after string) piEditDiffDetails {
 			line := row.new
 			first = &line
 		}
-		start := max(0, i-4)
+		start := max(end, i-4)
 		if start > end {
 			fmt.Fprintf(&display, " %*s ...\n", width, "")
 		}
@@ -90,6 +108,10 @@ func editDiff(path, before, after string) piEditDiffDetails {
 		}
 		fmt.Fprintf(&patch, "@@ -%d,%d +%d,%d @@\n", oldStart, oldCount, newStart, newCount)
 		for _, line := range hunk {
+			if patch.Len()+len(line.text)+32 > 64<<10 {
+				patch.Reset()
+				return piEditDiffDetails{Diff: strings.TrimSuffix(display.String(), "\n"), FirstChangedLine: first, Added: &added, Removed: &removed}
+			}
 			fmt.Fprintf(&patch, "%c%s", line.mark, line.text)
 			if !strings.HasSuffix(line.text, "\n") {
 				patch.WriteString("\n\\ No newline at end of file\n")
@@ -106,7 +128,36 @@ func editDiff(path, before, after string) piEditDiffDetails {
 	if len(patchText) > 64<<10 || strings.ContainsAny(path, "\r\n\t") {
 		patchText = ""
 	}
-	return piEditDiffDetails{Diff: strings.TrimSuffix(display.String(), "\n"), Patch: patchText, FirstChangedLine: first}
+	return piEditDiffDetails{Diff: strings.TrimSuffix(display.String(), "\n"), Patch: patchText, FirstChangedLine: first, Added: &added, Removed: &removed}
+}
+
+// Trim equal lines before spending the bounded alignment budget on a section.
+func compareEditSection(before, after []string, base diffAnchor) ([]diffRow, bool) {
+	common := min(len(before), len(after))
+	prefix, suffix := 0, 0
+	for prefix < common && before[prefix] == after[prefix] {
+		prefix++
+	}
+	for suffix < common-prefix && before[len(before)-suffix-1] == after[len(after)-suffix-1] {
+		suffix++
+	}
+	oldMiddle, newMiddle := before[prefix:len(before)-suffix], after[prefix:len(after)-suffix]
+	if len(oldMiddle)+1 > 400000/(len(newMiddle)+1) {
+		return nil, false
+	}
+	rows := make([]diffRow, 0, prefix+max(len(oldMiddle), len(newMiddle))+suffix)
+	for i, line := range before[:prefix] {
+		rows = append(rows, diffRow{' ', line, base.before + i + 1, base.after + i + 1})
+	}
+	for _, row := range compareDiffLines(oldMiddle, newMiddle) {
+		row.old += base.before + prefix
+		row.new += base.after + prefix
+		rows = append(rows, row)
+	}
+	for i, line := range before[len(before)-suffix:] {
+		rows = append(rows, diffRow{' ', line, base.before + len(before) - suffix + i + 1, base.after + len(after) - suffix + i + 1})
+	}
+	return rows, true
 }
 
 func patchLines(content string) []string {

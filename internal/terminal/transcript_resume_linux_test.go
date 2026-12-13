@@ -5,12 +5,16 @@ package terminal
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
+	"github.com/iamcheyan/hoshi/internal/chat"
 	"golang.org/x/sys/unix"
 	"golang.org/x/term"
 )
@@ -64,7 +68,7 @@ func waitForPTYSequence(t *testing.T, master int, sequence string) string {
 		n, err := unix.Read(master, buffer)
 		if err == nil && n > 0 {
 			output.Write(buffer[:n])
-			if strings.Contains(output.String(), sequence) {
+			if strings.Contains(output.String(), sequence) || strings.Contains(ansi.Strip(output.String()), sequence) {
 				return output.String()
 			}
 		} else if err != nil && err != unix.EAGAIN && err != unix.EWOULDBLOCK {
@@ -101,6 +105,74 @@ func TestPTYDecodesStandaloneEscapeAfterMouseWheel(t *testing.T) {
 	}
 }
 
+func TestFullscreenReaderKeepsImageDraft(t *testing.T) {
+	master, slave := openScrollPTY(t)
+	ed := New(slave, slave)
+	ed.InAltScreen, ed.ComposerRows = true, 1
+	ed.SetBottom(func(int) []string { return []string{"footer"} })
+	policy := DefaultBrowserPolicy()
+	ed.BrowserPolicy = &policy
+	ed.Transcript = func(int) string { return "conversation" }
+	ed.ImageLabel = func(img chat.Image) string { return "[" + img.Name + "]" }
+	img := &chat.Image{Name: "draft.png", Data: []byte{1, 2, 3}}
+	initial := []Part{{Text: "draft text\n    code\n"}, {Image: img}}
+	result := make(chan struct {
+		parts []Part
+		err   error
+	}, 1)
+	go func() {
+		parts, err := ed.Read(initial, nil, nil)
+		result <- struct {
+			parts []Part
+			err   error
+		}{parts, err}
+	}()
+	waitForPTYSequence(t, master, "[draft.png]")
+	if _, err := unix.Write(master, []byte("\x1b")); err != nil {
+		t.Fatal(err)
+	}
+	frame := waitForPTYSequence(t, master, "conversation")
+	if strings.Contains(frame, "\x1b[2J") || strings.Contains(frame, "\x1b[23;1H\x1b[2K") {
+		t.Fatalf("reader repainted the image row or cleared the screen: %q", frame)
+	}
+	if _, err := unix.Write(master, []byte("q\r")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-result:
+		if got.err != nil || len(got.parts) != 2 || got.parts[0].Text != initial[0].Text || got.parts[1].Image != img {
+			t.Fatalf("draft changed after reading: %#v, %v", got.parts, got.err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("editor did not submit draft")
+	}
+}
+
+func TestReaderLeaderQuit(t *testing.T) {
+	master, slave := openScrollPTY(t)
+	var out lockedOutput
+	editor := New(slave, &out)
+	policy := DefaultBrowserPolicy()
+	editor.BrowserPolicy = &policy
+	editor.Suggest = func(string) []Completion { return []Completion{{Value: "/quit", Label: "/quit Quit Hoshi"}} }
+	done := make(chan error, 1)
+	go func() { done <- editor.BrowseTranscript(func(int) string { return "hello" }) }()
+	waitForRawPTY(t, slave)
+	if _, err := unix.Write(master, []byte(" qq")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if !errors.Is(err, io.EOF) {
+			t.Fatalf("quit = %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("reader did not quit")
+	}
+	if !strings.Contains(out.String(), "Quit Hoshi") {
+		t.Fatal("leader menu missing")
+	}
+}
 func TestReaderClickAfterScrollUsesDocumentRow(t *testing.T) {
 	master, slave := openScrollPTY(t)
 	var out bytes.Buffer
@@ -308,6 +380,113 @@ func TestBusyWheelUpOpensReaderAndBottomReturnsToGeneration(t *testing.T) {
 	}
 }
 
+func TestBusyWheelReturnRestoresDraftAndSlashCompletion(t *testing.T) {
+	master, slave := openScrollPTY(t)
+	editor := New(slave, slave)
+	policy := DefaultBrowserPolicy()
+	editor.BrowserPolicy = &policy
+	editor.ComposerRows = 1
+	editor.BusyPlaceholder = "Generating · Enter queues a message"
+	editor.CanScrollUp = func() bool { return true }
+	editor.Suggest = func(input string) []Completion {
+		if input == "/" {
+			return []Completion{{Value: "/help ", Label: "/help Help"}, {Value: "/session ", Label: "/session Session"}}
+		}
+		return nil
+	}
+	editor.Transcript = func(int) string { return strings.Repeat("history line\n", 80) }
+	queued := make(chan []Part, 1)
+	editor.BusyQueue = func(parts []Part, _ bool) { queued <- parts }
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	stop := make(chan struct{})
+	done := make(chan error, 1)
+	var saved []Part
+	go func() {
+		done <- editor.WatchBusyBrowser(ctx, stop, nil, nil, nil, cancel, &saved, func() func() { return func() {} })
+	}()
+	waitForRawPTY(t, slave)
+	if _, err := unix.Write(master, []byte("\x1b[<64;12;8M")); err != nil {
+		t.Fatal(err)
+	}
+	waitForPTYSequence(t, master, "history line")
+	if _, err := unix.Write(master, []byte(strings.Repeat("\x1b[<65;12;8M", 40))); err != nil {
+		t.Fatal(err)
+	}
+	waitForPTYSequence(t, master, "Generating · Enter queues a message")
+	if _, err := unix.Write(master, []byte("/")); err != nil {
+		t.Fatal(err)
+	}
+	waitForPTYSequence(t, master, "/session Session")
+	if _, err := unix.Write(master, []byte("\x1b[B\t")); err != nil {
+		t.Fatal(err)
+	}
+	waitForPTYSequence(t, master, "/session ")
+	if _, err := unix.Write(master, []byte(strings.Repeat("\x7f", len("/session "))+"hello\r")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case parts := <-queued:
+		if len(parts) != 1 || parts[0].Text != "hello" {
+			t.Fatalf("queued=%#v", parts)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("input after reader return was not accepted")
+	}
+	close(stop)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("busy watcher did not stop")
+	}
+}
+
+func TestBusySlashCommandRemainsForIdleEditor(t *testing.T) {
+	master, slave := openScrollPTY(t)
+	editor := New(slave, slave)
+	editor.ComposerRows = 1
+	editor.Transcript = func(int) string { return "history" }
+	editor.BusyQueue = func([]Part, bool) { t.Error("slash command must not be queued as a model prompt") }
+	editor.Suggest = func(input string) []Completion {
+		if input == "/" {
+			return []Completion{{Value: "/help ", Label: "/help Help"}}
+		}
+		return nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	stop := make(chan struct{})
+	done := make(chan error, 1)
+	var saved []Part
+	go func() {
+		done <- editor.WatchBusyBrowser(ctx, stop, nil, nil, nil, cancel, &saved, func() func() { return func() {} })
+	}()
+	waitForRawPTY(t, slave)
+	if _, err := unix.Write(master, []byte("/")); err != nil {
+		t.Fatal(err)
+	}
+	waitForPTYSequence(t, master, "/help Help")
+	if _, err := unix.Write(master, []byte("\r")); err != nil {
+		t.Fatal(err)
+	}
+	waitForPTYSequence(t, master, "/help ")
+	close(stop)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("busy watcher did not stop")
+	}
+	if len(saved) != 1 || saved[0].Text != "/help " {
+		t.Fatalf("command draft lost: %#v", saved)
+	}
+}
+
 func TestBusyGenerationEndingWhileReadingReleasesWatcher(t *testing.T) {
 	master, slave := openScrollPTY(t)
 	var output bytes.Buffer
@@ -426,7 +605,7 @@ func TestBusyGenerationCanAcceptInputAfterLeavingReader(t *testing.T) {
 	}
 }
 
-func TestIdleEditorIgnoresAltVAndEsc(t *testing.T) {
+func TestIdleEditorEscTogglesReader(t *testing.T) {
 	master, slave := openScrollPTY(t)
 	var out bytes.Buffer
 	editor := New(slave, &out)
@@ -461,9 +640,13 @@ func TestIdleEditorIgnoresAltVAndEsc(t *testing.T) {
 	}
 	select {
 	case <-entered:
-		t.Fatal("idle Esc opened the reader")
-	case <-time.After(200 * time.Millisecond):
+	case <-time.After(2 * time.Second):
+		t.Fatal("idle Esc did not open the reader")
 	}
+	if _, err := unix.Write(master, []byte("\x1b")); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(150 * time.Millisecond)
 	if _, err := unix.Write(master, []byte("hello\r")); err != nil {
 		t.Fatal(err)
 	}
@@ -654,8 +837,8 @@ func TestBusyGenerationEscapeStopsRapidWheelBurst(t *testing.T) {
 	}
 	select {
 	case <-interrupted:
-	case <-time.After(time.Second):
-		t.Fatal("normal Esc should also interrupt generation")
+		t.Fatal("Esc must not interrupt generation")
+	case <-time.After(150 * time.Millisecond):
 	}
 	close(stop)
 	select {

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/iamcheyan/hoshi/internal/chat"
 	"github.com/iamcheyan/hoshi/internal/pimsg"
 	pisession "github.com/iamcheyan/hoshi/internal/session"
 	"github.com/iamcheyan/hoshi/internal/store"
@@ -29,6 +30,10 @@ func hoshiSessionDir(explicit string, settings ...*string) string {
 
 func piProviderAPI(provider string) string {
 	switch provider {
+	case chat.CodexProvider:
+		return "openai-codex-responses"
+	case chat.XAIProvider:
+		return "openai-responses"
 	case "anthropic":
 		return "anthropic-messages"
 	case "bedrock":
@@ -39,7 +44,9 @@ func piProviderAPI(provider string) string {
 }
 
 func piProviderForSettings(cfg store.Settings) string {
-	if cfg.PiProvider != "" { return cfg.PiProvider }
+	if cfg.PiProvider != "" {
+		return cfg.PiProvider
+	}
 	return cfg.Provider
 }
 

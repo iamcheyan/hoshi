@@ -1,0 +1,153 @@
+<div align="center">
+
+<h1>hoshi</h1>
+
+<strong>Cross-platform Terminal AI Chat Tool</strong>
+
+Linux · macOS · Windows
+
+[![Release](https://img.shields.io/github/v/release/iamcheyan/hoshi)](https://github.com/iamcheyan/hoshi/releases)
+[![Go](https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&logoColor=white)](go.mod)
+[![License](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
+
+[Install](#install) · [Quick Start](#quick-start) · [Features](#features) · [Commands](#commands) · [Docs](#docs)
+
+</div>
+
+Launches straight into an input prompt, streams Markdown in real time, and shows usage and cost in the status bar.
+Supports AWS Bedrock · OpenAI-compatible APIs (incl. local Ollama) · Anthropic native protocol · Intel NPU local inference.
+
+## Experimental Codex subscription
+
+Sign in with `hoshi auth codex login` (or `/login` in Hoshi), then select Codex in `/model` or start with `hoshi --provider openai-codex --model <model>`. Use `hoshi auth codex status` or `hoshi auth codex logout` to manage Hoshi's separate credentials. No proxy or imported CLI credentials are needed. Subscription eligibility and model availability depend on OpenAI; real-account verification is still pending. See [Codex OAuth](docs/codex-oauth.md) for limitations.
+
+## Experimental xAI subscription
+
+Run `hoshi auth xai login` or `/login xai`, then select xAI in `/model`, or start with `--provider xai-oauth --model <model>`. Use `hoshi auth xai status` and `hoshi auth xai logout` to manage local credentials. No proxy is required. Real-account verification is pending; account eligibility and model availability depend on xAI. See [xAI OAuth](docs/xai-oauth.md).
+
+## Install
+
+```bash
+# Download from GitHub Releases (replace with your platform)
+asset=hoshi-linux-amd64
+awk -v f="$asset" '$2 == f { print }' SHA256SUMS | sha256sum --check - &&
+  install -D -m 755 "$asset" "$HOME/.local/bin/hoshi"
+hoshi --version
+```
+
+```bash
+# Build from source
+git clone -b main https://github.com/iamcheyan/hoshi.git
+cd hoshi && go test ./... && go build -o ./dist/hoshi ./cmd/hoshi
+```
+
+## Quick Start
+
+```bash
+# AWS Bedrock (default backend)
+aws sso login --profile work-sso
+hoshi --profile work-sso --region us-east-1 --model amazon.nova-lite-v1:0
+
+# OpenAI-compatible / Ollama
+hoshi --provider openai --model qwen2.5:1.5b
+
+# Single-shot query
+hoshi -p "Explain this log" < input.log
+
+# With file attachment
+hoshi --name "Reading Notes" @notes.md "Summarize chapter 3"
+```
+
+On first launch without a configured model, an interactive selection menu appears.
+Type `/model` at any time to switch models.
+
+## Features
+
+| | |
+|---|---|
+| **Tool Modes** | `chat` (conversation only) · `readonly` (default: ls / find / grep / read) · `full` (+ write / edit / shell) |
+| **Cost Tracking** | Per-token pricing, cache hit rate, context usage, cumulative cost |
+| **Streaming Markdown** | Renders as it generates, history preserves original format |
+| **Reading Mode** | NORMAL is a Vim-style conversation view (`h/j/k/l`, `g/G`) |
+| **Task Queue** | Keep typing while generating; queued messages are injected at tool boundaries (steer / follow-up timing) |
+| **Plugin System** | JSON manifest, ships with `ollama-model-search` and `xerj` |
+| **Session Persistence** | Pi v3 JSONL with branching, fork, and `/history` search-and-resume |
+| **Web Chat** | `hoshi --web`, zero extra dependencies |
+| **Provider Auto-discovery** | Detects API keys in environment variables, queries model lists in parallel |
+| **Web Search** | Tavily · Brave · SearXNG |
+| **ECO Mode** | `/eco` adds adaptive context compaction for small local models |
+| **Self-update** | `hoshi update` or `/update`, SHA-256 verified |
+
+### Key Bindings
+
+| Key | Behavior |
+|-----|----------|
+| `Esc` | Return from INSERT to NORMAL or dismiss the active popup; never interrupts generation |
+| `Ctrl+C` | Interrupt generation; press twice on an empty prompt to quit |
+| `Enter` | Send; queues the message while generating |
+| `/` · `@file` | Command completion · attach a local file (text / PNG / JPEG, ≤ 16 MiB) |
+
+## Commands
+
+| Command | Description |
+|---------|-------------|
+| `/model` | Select or download a model (Ollama auto-detection) |
+| `/think on\|off\|auto` | Reasoning mode (default: off) |
+| `/style brief\|normal\|detailed` | Response style (`chat-only` only via `--style`) |
+| `/harness chat\|readonly\|full` | Tool permissions |
+| `/queue` | Manage queued messages (`steer` / `later` / `drop` / `clear`) |
+| `/session` · `/history` | Session info · search and resume sessions |
+| `/new` · `/fork` · `/tree` | New session · branch · switch branches |
+| `/compact` | Compact history into a summary |
+| `/tokens` · `/changes` | Token usage · file changes this turn |
+| `/index` | Workspace search (XERJ) |
+| `/eco on\|off\|status` | Local-model ECO mode |
+| `/export` · `/update` · `/lang` | Export · update · language |
+| `/theme` | Choose `default`, `blue`, or `kanagawa`. Unknown names use `default`. |
+
+## Providers
+
+| Type | Backend |
+|------|---------|
+| **Default** | AWS Bedrock (SSO / Profile / IAM) |
+| **OpenAI-compatible** | Anthropic · OpenAI · Gemini · DeepSeek · OpenRouter · Groq · Mistral · xAI · Moonshot · Together · Fireworks · Cerebras · NVIDIA · SiliconFlow · DashScope · Z.AI · Ollama |
+| **Local Inference** | Intel NPU (OpenVINO GenAI) |
+
+Auto-detected via environment variables (e.g. `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`).
+See **[Configuration Docs](docs/configuration.md)** for details.
+
+## Configuration
+
+| Path | Format | Purpose |
+|------|--------|---------|
+| `~/.config/hoshi/config.toml` | TOML | User config |
+| `~/.pi/agent/settings.json` | JSON | Pi-compatible config |
+| `.pi/settings.json` | JSON | Project config |
+| `~/.local/state/hoshi/runtime-preferences.json` | JSON | Runtime preferences (auto-saved) |
+
+Examples: [config.example.toml](config.example.toml) · [settings.example.json](settings.example.json)
+
+## Releases
+
+Push to `main` → tests → build 6-platform binaries + plugin packages → auto-create Release.
+Manual `workflow_dispatch` with bump type also available.
+
+## Docs
+
+| Document | Content |
+|----------|---------|
+| [Configuration](docs/configuration.md) | Full config reference |
+| [Tool Modes](docs/harness.md) | Security boundaries and permissions |
+| [Plugins](docs/plugins.md) | Install, packaging, and management |
+| [Terminal Interaction](docs/terminal-interaction.md) | Interaction spec and task queue |
+| [Tool Activity](docs/tool-activity-design.md) | Output and expansion rules |
+| [Session Compat](docs/session-compatibility.md) | Pi JSONL compatibility |
+| [Themes](docs/theme.md) | Color themes |
+
+---
+
+<div align="center">
+
+[English](README.en.md) · [日本語](README.ja.md) · [中文](README.md)
+
+</div>

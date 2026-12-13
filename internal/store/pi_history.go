@@ -5,7 +5,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/iamcheyan/hoshi/internal/chat"
@@ -109,6 +112,11 @@ func PiSessionView(manager *pisession.Manager) Session {
 				call := &turn.ToolRounds[len(turn.ToolRounds)-1].Calls[i]
 				if call.ID == message.ToolCallID {
 					call.Result = message.Text()
+					call.Failed = message.IsError
+					var details struct{ Diff string }
+					if json.Unmarshal(message.Details, &details) == nil {
+						call.Preview = details.Diff
+					}
 					break
 				}
 			}
@@ -212,34 +220,88 @@ func (s Store) OpenPiTarget(path string) (Session, error) {
 	return PiSessionView(manager), nil
 }
 
-func (s Store) piList(query string, includeTurns bool) ([]Session, error) {
+func (s Store) piList(query string, includeTurns bool, accept func(string) bool) ([]Session, error) {
+	return s.piListMode(query, includeTurns, accept, false)
+}
+
+func (s Store) piListMode(query string, includeTurns bool, accept func(string) bool, summary bool) ([]Session, error) {
 	if !s.Enabled {
 		return nil, nil
 	}
 	var results []Session
 	query = strings.ToLower(strings.TrimSpace(query))
-	cwd, err := os.Getwd()
+	entries, err := os.ReadDir(s.PiDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}
-	for _, info := range pisession.ListSessions(s.PiDir) {
-		if filepath.Clean(info.CWD) != filepath.Clean(cwd) {
+	// Filter projects serially: accept may maintain a caller-owned cache.
+	var paths []string
+	for _, entry := range entries {
+		if !entry.Type().IsRegular() || !strings.HasSuffix(entry.Name(), ".jsonl") {
 			continue
 		}
-		if !strings.Contains(strings.ToLower(info.ID+" "+info.Name+" "+info.AllText), query) {
-			continue
-		}
-		view := Session{ID: info.ID, Name: info.Name, Cwd: info.CWD, Updated: info.Modified.UTC().Format(time.RFC3339Nano)}
-		if includeTurns {
-			manager, err := pisession.OpenReadOnly(info.Path)
-			if err != nil {
+		path := filepath.Join(s.PiDir, entry.Name())
+		if accept != nil {
+			header, ok := pisession.ReadHeader(path)
+			if !ok || !accept(header.CWD) {
 				continue
 			}
-			view = PiSessionView(manager)
-			view.ExternalPi = !IsHoshiPiSession(manager)
 		}
-		results = append(results, view)
+		paths = append(paths, path)
 	}
+	// Parsing independent files concurrently preserves full transcript search while
+	// reducing the time before the selector can be displayed.
+	views := make([]Session, len(paths))
+	valid := make([]bool, len(paths))
+	jobs := make(chan int)
+	var workers sync.WaitGroup
+	for i := 0; i < min(len(paths), min(runtime.GOMAXPROCS(0), 4)); i++ {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			for index := range jobs {
+				path := paths[index]
+				var view Session
+				if !includeTurns || query != "" {
+					info, ok := pisession.ReadInfo(path)
+					if !ok || query != "" && !strings.Contains(strings.ToLower(info.ID+" "+info.Name+" "+info.AllText), query) {
+						continue
+					}
+					view = Session{ID: info.ID, Name: info.Name, Cwd: info.CWD, Updated: info.Modified.UTC().Format(time.RFC3339Nano)}
+				}
+				if includeTurns {
+					var ok bool
+					if summary {
+						view, ok = ResumeSummary(path)
+					} else {
+						view, ok = resumeProjection(path)
+					}
+					if !ok {
+						continue
+					}
+				}
+				views[index], valid[index] = view, true
+			}
+		}()
+	}
+	for i := range paths {
+		jobs <- i
+	}
+	close(jobs)
+	workers.Wait()
+	for i, view := range views {
+		if valid[i] && (accept == nil || accept(view.Cwd)) {
+			results = append(results, view)
+		}
+	}
+	slices.SortStableFunc(results, func(a, b Session) int {
+		left, _ := time.Parse(time.RFC3339Nano, a.Updated)
+		right, _ := time.Parse(time.RFC3339Nano, b.Updated)
+		return right.Compare(left)
+	})
 	return results, nil
 }
 

@@ -74,6 +74,59 @@ func cellsFor(text string) []cell {
 	return cells
 }
 
+// moveDraftVertical uses the same wrapping and display widths as the renderer.
+// A negative preferred column starts a new vertical movement sequence.
+func moveDraftVertical(d *draft, lead string, width int, label func(cell) string, direction int, preferred *int) bool {
+	rows, row, col := layout(lead, d.cells, d.pos, width, label)
+	if len(rows) <= 1 {
+		return false
+	}
+	if *preferred < 0 {
+		*preferred = col
+	}
+	target := row + direction
+	if target < 0 || target >= len(rows) {
+		return true
+	}
+	best, distance := d.pos, int(^uint(0)>>1)
+	// Cursor rows are monotonic. Binary-search the target row and then its
+	// nearest column, avoiding a full re-layout for every draft character.
+	position := func(i int) (int, int) {
+		_, r, c := layout(lead, d.cells, i, width, label)
+		return r, c
+	}
+	lo, hi := 0, len(d.cells)+1
+	for lo < hi {
+		mid := (lo + hi) / 2
+		r, _ := position(mid)
+		if r < target {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	for i := lo; i <= len(d.cells); i++ {
+		r, c := position(i)
+		if r != target {
+			break
+		}
+		delta := c - *preferred
+		if delta < 0 {
+			delta = -delta
+		}
+		if delta < distance {
+			best, distance = i, delta
+		}
+		if c >= *preferred {
+			break
+		}
+	}
+	if distance != int(^uint(0)>>1) {
+		d.pos = best
+	}
+	return true
+}
+
 func foldsPaste(text string) bool {
 	return pasteLines(text) > 10 || utf8.RuneCountInString(text) > 1000
 }
@@ -231,6 +284,16 @@ func (d *draft) parts() []Part {
 		result = append(result, Part{Text: text.String()})
 	}
 	return result
+}
+
+// hasMessageContent treats pasted text like typed text, while preserving attachments.
+func hasMessageContent(parts []Part) bool {
+	for _, p := range parts {
+		if p.Image != nil || p.File != nil || strings.TrimSpace(p.Text) != "" || (p.Paste != nil && strings.TrimSpace(*p.Paste) != "") {
+			return true
+		}
+	}
+	return false
 }
 
 func (d *draft) atBoundary() bool {
