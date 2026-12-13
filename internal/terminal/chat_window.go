@@ -516,12 +516,63 @@ func (v *ChatWindow) renderToolGroupLocked(group *toolGroup, width int) []string
 		header = ansi.Truncate(prefix+label(names, failed, stopped), width-1, "…")
 	}
 	rows := []string{header}
-	if group.expanded {
-		for _, card := range group.cards {
+	for _, card := range group.cards {
+		if group.expanded {
 			rows = append(rows, renderToolCard(card, true, width)...)
+		} else if card.Name == "edit" && card.Done && !card.Failed && !card.Stopped {
+			rows = append(rows, renderEditPreview(card, width, v.AnimateTools)...)
 		}
 	}
 	return rows
+}
+
+func renderEditPreview(card *ToolCard, width int, color bool) []string {
+	lines := strings.Split(strings.TrimSuffix(card.Output, "\n"), "\n")
+	added, removed := 0, 0
+	for _, line := range lines {
+		if strings.HasPrefix(line, "+") {
+			added++
+		} else if strings.HasPrefix(line, "-") {
+			removed++
+		}
+	}
+	if added+removed == 0 {
+		return nil
+	}
+	pal := theme.Current()
+	style := func(shade, text string) string {
+		if !color || shade == "" {
+			return text
+		}
+		return "\x1b[" + shade + "m" + text + "\x1b[0m"
+	}
+	limit := max(1, width-1)
+	title := safeTopLine(ansi.Strip(card.Title), 1<<20)
+	count := fmt.Sprintf(" (+%d/-%d)", added, removed)
+	if strings.HasSuffix(card.Output, "… diff truncated") {
+		count = fmt.Sprintf(" (+%d/-%d…)", added, removed)
+	}
+	header := ansi.Truncate("╭─ "+title, max(0, limit-visibleWidth(count)), "…") + count
+	rows := []string{style(pal.Tool, ansi.Truncate(header, limit, "…"))}
+	const maxPreviewRows = 16
+	for _, line := range lines {
+		shade := pal.DiffContext
+		switch {
+		case strings.HasPrefix(line, "+"):
+			shade = pal.DiffAdded
+		case strings.HasPrefix(line, "-"):
+			shade = pal.DiffRemoved
+		}
+		line = strings.ReplaceAll(line, "\t", "    ")
+		line = safeTopLine(line, 1<<20)
+		for _, part := range strings.Split(ansi.Hardwrap(line, max(1, limit-2), true), "\n") {
+			if len(rows) > maxPreviewRows {
+				return append(rows, style(pal.Muted, ansi.Truncate("╰─ … Ctrl+O", limit, "…")))
+			}
+			rows = append(rows, ansi.Truncate(style(pal.Tool, "│ ")+style(shade, part), limit, "…"))
+		}
+	}
+	return append(rows, style(pal.Tool, ansi.Truncate("╰─", limit, "")))
 }
 
 // toolShimmer moves a two-cell highlight across the title without splitting graphemes.

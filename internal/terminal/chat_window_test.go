@@ -90,6 +90,39 @@ func TestToolProgressUpdatesOneRowAndStopsAnimating(t *testing.T) {
 	}
 }
 
+func TestCollapsedToolGroupShowsEditDiffOnly(t *testing.T) {
+	var out bytes.Buffer
+	v := NewChatWindow(&out, func() (int, int, int) { return 80, 1, 24 })
+	v.AnimateTools = true
+	v.StartToolCard("read", "read", "read config.json", "", 10, false)
+	v.UpdateToolCard("read", "hidden read result", time.Second, false, true)
+	v.StartToolCard("edit", "edit", "edit config.json", "", 10, false)
+	v.UpdateToolCard("edit", " 5 context\n-6 old value\n+6 new value", time.Second, false, true)
+	for _, finished := range []bool{false, true} {
+		if finished {
+			v.EndToolTurn()
+		}
+		styled := v.Transcript(80)
+		pal := theme.Current()
+		if !strings.Contains(styled, "\x1b["+pal.DiffAdded+"m+6 new value") || !strings.Contains(styled, "\x1b["+pal.DiffRemoved+"m-6 old value") {
+			t.Fatalf("missing diff colors: %q", styled)
+		}
+		got := ansi.Strip(styled)
+		for _, want := range []string{"▸", "edit config.json (+1/-1)", "-6 old value", "+6 new value"} {
+			if !strings.Contains(got, want) {
+				t.Fatalf("missing %q in collapsed group: %q", want, got)
+			}
+		}
+		if strings.Contains(got, "hidden read result") {
+			t.Fatalf("read output was expanded: %q", got)
+		}
+	}
+	v.SetToolsExpanded(true)
+	if got := ansi.Strip(v.Transcript(80)); strings.Count(got, "+6 new value") != 1 || !strings.Contains(got, "hidden read result") {
+		t.Fatalf("expanded group duplicated the diff or hid the read result: %q", got)
+	}
+}
+
 func TestToolCardsCollapseAndExpandTogether(t *testing.T) {
 	var out bytes.Buffer
 	v := NewChatWindow(&out, func() (int, int, int) { return 80, 1, 30 })
