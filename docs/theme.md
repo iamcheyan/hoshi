@@ -1,65 +1,50 @@
-# Hoshi 配色主题
+# Hoshi color themes
 
-主题按“角色”定义颜色，而不是按具体色号散落在渲染代码里。这样切换主题时，输入区、状态栏、通知、Markdown、diff、阅读模式焦点行会一起变化，而不是只换一两个地方。
+A theme defines colors for the composer, status bar, menus, notifications, Markdown, diffs, and the selected row in reading mode.
 
-## 使用
+## Choose a theme
 
-```bash
-hoshi --theme blue        # 本次启动使用 blue
+```sh
+hoshi --theme kanagawa
 ```
 
-交互中随时切换并记住选择：
+Run `/theme` to open the theme picker, or enter `/theme kanagawa` to switch directly. Hoshi saves this choice in runtime preferences when history is enabled. The `--theme` flag overrides the saved choice for the current run.
 
-```text
-/theme            # 打开主题列表
-/theme blue
-/theme default
-```
-
-也可写在配置里：
+In `settings.json`, set `hoshi.ui.theme` to `"kanagawa"`. For TOML configuration, use the `theme` key under `[ui]`.
 
 ```toml
 [ui]
-theme = "default"
+theme = "kanagawa"
 ```
 
-选择会写入运行时偏好，下次启动沿用；命令行 `--theme` 覆盖本次启动。
+An unrecognized theme name selects `default`. This applies to the startup flag, configuration, saved preferences, and the `/theme` command.
 
-## 角色
+## Available themes
 
-| 角色 | 影响区域 |
+- **default** uses Hoshi's original magenta prompt, cyan tool names, and gray secondary text. The status bar uses the terminal background.
+- **blue** adapts Vim's built-in `blue` scheme with a deep blue background, cyan links, and yellow status text.
+- **kanagawa** uses an ink-dark background, warm white text, blue and violet accents, and dark green and red diff backgrounds. It uses 24-bit terminal color. [Kanagawa.nvim Wave palette](https://github.com/rebelot/kanagawa.nvim/blob/master/lua/kanagawa/colors.lua)
+
+## Color roles
+
+| Role | UI element |
 | --- | --- |
-| `Prompt` / `Accent` | 输入提示符 `❯`、标题、强调文字 |
-| `Info` | 斜杠命令选中项、复选清单焦点、阅读模式帮助行 |
-| `Muted` | 状态文字、耗时、占位提示、代码围栏、diff 上下文 |
-| `Success` / `Error` / `Warning` | 工具成功标记、错误文本、上下文用量告警 |
-| `Tool` / `ToolAccent` | 普通工具名、XERJ 与索引进度 |
-| `MarkdownMuted` / `MarkdownMarker` / `MarkdownHeading` / `MarkdownLink` / `MarkdownCode` / `MarkdownString` | 回复中的引用、列表符号、标题、链接、代码 |
-| `DiffAdded` / `DiffRemoved` / `DiffContext` | `write`/`edit` 的差异预览 |
-| `FocusBG` | 阅读模式当前行整行背景 |
-| `NoticeFG` / `NoticeBG` | 右上角浮动通知 |
-| `FooterFG` / `FooterBG` | 固定状态栏（为空表示不填充背景） |
+| `Foreground` / `Background` | Full-screen text and background |
+| `Prompt` / `Accent` | Input prompt, titles, and emphasis |
+| `Info` / `Muted` | Selection hints, placeholders, timings, and secondary text |
+| `Success` / `Error` / `Warning` | Tool success, errors, and context usage warnings |
+| `Tool` / `ToolAccent` | Tool names and semantic search progress |
+| `MarkdownMuted` / `MarkdownMarker` / `MarkdownHeading` / `MarkdownLink` / `MarkdownCode` / `MarkdownString` | Markdown blocks, lists, headings, links, and code |
+| `DiffAdded` / `DiffRemoved` / `DiffContext` | File changes in `write` and `edit` previews |
+| `MenuFG` / `MenuBG` / `MenuSelectedFG` / `MenuSelectedBG` | Menu text, background, and selected rows |
+| `FocusBG` | Current row in reading mode |
+| `NoticeFG` / `NoticeBG` | Floating notifications |
+| `FooterFG` / `FooterBG` | Pinned status bar |
 
-角色值保存为 SGR 参数（例如 `38;5;110`），不加转义前缀，由渲染处决定复位方式。
+To add a theme, define its roles in `internal/theme` and register its name. Colors are stored as SGR parameters such as `38;5;110`. The renderer adds escape sequences and resets.
 
-## 现有主题
+## Terminal behavior
 
-- **default**：Hoshi 原有配色，品红提示符、青色工具名、灰色次要文字，状态栏不填充背景。
-- **blue**：参考 Vim 内置 `blue` 配色。深色背景上一套蓝色系界面：亮蓝提示符与标题、青色信息与链接、蓝底黄字状态栏、蓝色焦点行与通知配色；diff 采用 Vim blue 的蓝 / 紫 / 青底纹。
+In full-screen mode, Hoshi uses the terminal's alternate screen with a fixed header, composer, and status bar. Changing the theme repaints the visible transcript and controls. In inline mode, earlier output keeps its original colors in terminal scrollback.
 
-新增主题只需在 `internal/theme` 里提供一个构造函数并登记名称，不需要改渲染代码。
-
-## 全屏界面
-
-交互模式默认使用全屏界面：进入时切换到终端备用屏，整屏铺主题背景色，顶部一行标题栏，正文在自己的滚动区里滚动，输入区固定在正文下方，状态栏固定在最后一行。正文不会再写进终端历史滚动区。
-
-- 关闭：`--no-fullscreen` 或配置 `ui.fullscreen = false`。
-- 阅读模式、命令菜单、插件复选都在同一屏内绘制。
-- 切换主题后会立即重绘顶部栏、正文历史、输入区和状态栏。
-- 窗口尺寸变化时会重绘顶部栏与状态栏，并按新宽度回放最近的历史行。
-
-## 边界
-
-- 主题只改变今后绘制的内容。切换主题后，已经滚出屏幕的旧回复保留当时颜色，不会重绘历史。
-- 状态栏与通知的背景填充依赖终端支持真彩色或 256 色；`NO_COLOR=1` 或非终端输出时不着色。
-- 主题不是安全设置，不影响工具权限。
+Use `--no-fullscreen` or set `ui.fullscreen = false` to use inline mode. `NO_COLOR=1` and non-terminal output disable color.

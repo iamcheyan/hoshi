@@ -145,7 +145,7 @@ hoshi --provider openai --model qwen2.5:1.5b
 | 查看或切换模型推理 | `/think`、`/think on`、`/think off`、`/think auto` |
 | 省 Token 回答 | `/style brief`，要求模型优先给结论、保留必要细节并尽快结束 |
 | 回答风格 | `/style`、`/style brief`、`/style normal`、`/style detailed`、`/style chat-only`（也可用 `--style`） |
-| 配色主题 | `/theme [default|blue]`，或 `--theme blue`；默认沿用原配色，blue 参考 Vim 内置 blue |
+| Color theme | Choose `default`, `blue`, or `kanagawa` from `/theme`, or start with `--theme kanagawa`. Unknown names use `default`. |
 | 全屏界面 | 交互模式默认整屏（顶部栏 + 正文区 + 输入区 + 状态栏），背景随主题铺满；`--no-fullscreen` 或 `ui.fullscreen=false` 回到旧模式 |
 | 纯聊天与工具边界 | `/harness chat|readonly|full`（默认 readonly；full 可写文件和执行 shell，不是沙箱）；`--no-tools` 禁用工具，`--no-read-outside` 限制只读工具在工作区 |
 | XERJ | 在设置中选择开启、关闭并保留数据，或关闭并清除数据 |

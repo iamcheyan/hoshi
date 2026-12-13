@@ -73,7 +73,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	flags.StringVar(&opt.Model, "model", "", "model ID or alias")
 	flags.StringVar(&opt.Thinking, "thinking", "", "model thinking: auto, on, or off")
 	flags.StringVar(&opt.Style, "style", "", "response style: brief, normal, detailed, or chat-only")
-	flags.StringVar(&opt.Theme, "theme", "", "color theme: default or blue")
+	flags.StringVar(&opt.Theme, "theme", "", "color theme: "+strings.Join(theme.Names(), ", ")+" (unknown names use default)")
 	flags.BoolVar(&noFullscreen, "no-fullscreen", false, "keep the inline transcript instead of the full-screen interface")
 	flags.StringVar(&opt.Harness, "harness", "", "harness mode: chat, readonly (default), or full")
 	flags.StringVar(&opt.ResponseTimeout, "response-timeout", "", "OpenAI-compatible response idle timeout, e.g. 5m or 10m")
@@ -116,6 +116,10 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		switch f.Name {
 		case "system-prompt":
 			systemSet = true
+		case "theme":
+			if opt.Theme == "" {
+				opt.Theme = theme.Default().Name
+			}
 		case "max-output-tokens":
 			opt.MaxOutputSet = true
 		case "save-images":
@@ -2237,21 +2241,19 @@ func (a *app) command(msg string) bool {
 			}
 			choice = names[idx]
 		} else if len(args) == 1 {
-			choice = strings.ToLower(args[0])
+			choice = args[0]
 		} else {
 			a.line("Usage: /theme [" + strings.Join(names, "|") + "]")
 			break
 		}
-		if !theme.Set(choice) {
-			a.problem(errors.New("unknown theme; available: " + strings.Join(names, ", ")))
-			break
-		}
-		a.cfg.Theme = choice
+		palette, _ := theme.Lookup(choice)
+		theme.SetTheme(palette)
+		a.cfg.Theme = palette.Name
 		a.problem(a.prefs.UpdateRuntimePreferences(func(p *store.RuntimePreferences) error {
-			p.Theme = choice
+			p.Theme = palette.Name
 			return nil
 		}))
-		a.line(a.tr("配色主题：", "Color theme: ", "カラーテーマ：") + choice)
+		a.line(a.tr("配色主题：", "Color theme: ", "カラーテーマ：") + palette.Name)
 		a.repaintFrame()
 		if a.editor != nil {
 			a.editor.PaintBottom()

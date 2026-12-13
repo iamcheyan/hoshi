@@ -7,17 +7,19 @@ import (
 
 func TestNamesAndLookup(t *testing.T) {
 	names := Names()
-	if len(names) < 2 || names[0] != "default" {
+	if want := []string{"default", "blue", "kanagawa"}; !reflect.DeepEqual(names, want) {
 		t.Fatalf("names = %v", names)
 	}
 	if got, ok := Lookup("  BLUE "); !ok || got.Name != "blue" {
 		t.Fatalf("lookup blue = %+v, %v", got, ok)
 	}
+	if got, ok := Lookup("  KANAGAWA "); !ok || got != Kanagawa() {
+		t.Fatalf("lookup kanagawa = %+v, %v", got, ok)
+	}
 	if got, ok := Lookup("missing"); ok || got.Name != "default" {
 		t.Fatalf("unknown lookup = %+v, %v", got, ok)
 	}
-	want := Names()
-	if !reflect.DeepEqual(want, Names()) {
+	if !reflect.DeepEqual(names, Names()) {
 		t.Fatal("Names must be stable")
 	}
 }
@@ -37,8 +39,8 @@ func TestSetSwitchesCurrentTheme(t *testing.T) {
 }
 
 func TestThemesFillEveryRole(t *testing.T) {
-	for _, factory := range []func() Theme{Default, Blue} {
-		pal := factory()
+	for _, name := range Names() {
+		pal, _ := Lookup(name)
 		check := func(name, value string) {
 			if value == "" {
 				t.Errorf("%s: %s is empty", pal.Name, name)
