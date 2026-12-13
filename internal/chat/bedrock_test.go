@@ -76,6 +76,36 @@ func TestBedrockVisionRequestAndTextEvents(t *testing.T) {
 	}
 }
 
+func TestBedrockThinkingStream(t *testing.T) {
+	for _, mode := range []Thinking{ThinkingOn, ThinkingOff} {
+		t.Run(string(mode), func(t *testing.T) {
+			delta := func(index int32, value types.ContentBlockDelta) types.ConverseStreamOutput {
+				return &types.ConverseStreamOutputMemberContentBlockDelta{Value: types.ContentBlockDeltaEvent{ContentBlockIndex: &index, Delta: value}}
+			}
+			backend := NewBedrock("", "")
+			backend.client = func(context.Context, *bedrockruntime.ConverseStreamInput) (*bedrockruntime.ConverseStreamEventStream, error) {
+				return sdkStream(sdkEvents(nil,
+					delta(0, &types.ContentBlockDeltaMemberReasoningContent{Value: &types.ReasoningContentBlockDeltaMemberText{Value: "thought"}}),
+					delta(0, &types.ContentBlockDeltaMemberReasoningContent{Value: &types.ReasoningContentBlockDeltaMemberSignature{Value: "signature"}}),
+					delta(1, &types.ContentBlockDeltaMemberReasoningContent{Value: &types.ReasoningContentBlockDeltaMemberRedactedContent{Value: []byte("opaque")}}),
+					delta(2, &types.ContentBlockDeltaMemberText{Value: "answer"}),
+					&types.ConverseStreamOutputMemberMessageStop{Value: types.MessageStopEvent{StopReason: types.StopReasonEndTurn}},
+				)), nil
+			}
+			var thought strings.Builder
+			result := backend.Send(context.Background(), Request{Model: "anthropic.claude-sonnet-4-6", Text: "hi", Thinking: mode, OnThinking: func(s string) { thought.WriteString(s) }}, nil)
+			want := "thought"
+			if mode == ThinkingOff {
+				want = ""
+			}
+			blocks := result.AssistantBlocks
+			if result.Err != nil || result.Text != "answer" || thought.String() != want || len(blocks) != 3 || blocks[0].ThinkingSignature != "signature" || !blocks[1].Redacted {
+				t.Fatalf("wrong visible or replayable content: %+v, thinking=%q", result, thought.String())
+			}
+		})
+	}
+}
+
 func TestBedrockIncompleteAndSafeStreamErrors(t *testing.T) {
 	for _, tc := range []struct {
 		name string

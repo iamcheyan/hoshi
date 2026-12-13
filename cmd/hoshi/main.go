@@ -179,12 +179,10 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	}
 	model := cfg.Model
 	if opt.Model == "" && !cfg.PiModelConfigured && cfg.Provider != chat.NPUProvider {
-		if last := h.LastModel(); last != "" {
+		if last := p.LastModel(); last != "" {
 			model = last
-		} else if startup.noSession {
-			if last := p.LastModel(); last != "" {
-				model = last
-			}
+		} else if last := h.LastModel(); last != "" {
+			model = last
 		}
 	}
 	hasTerminal := in != nil && term.IsTerminal(int(in.Fd()))
@@ -214,7 +212,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		for _, provider := range detected {
 			services = append(services, provider.Name)
 		}
-		idx, err := editor.Select(ui.tr("首次使用 · 选择模型服务", "First use · Choose a model service", "初回設定 · モデルサービスを選択"), services)
+		idx, err := editor.SelectSetting(ui.tr("首次使用 · 选择模型服务", "First use · Choose a model service", "初回設定 · モデルサービスを選択"), services)
 
 		if err != nil || idx < 0 {
 			return 0
@@ -232,7 +230,9 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 			}
 			h = store.Store{Root: cfg.ConversationDir, PiDir: hoshiSessionDir(startup.sessionDir, cfg.PiSessionDir), Enabled: cfg.History && !startup.noSession, SaveImages: cfg.SaveImages}
 			model = cfg.Model
-			if last := h.LastModel(); last != "" {
+			if last := p.LastModel(); last != "" {
+				model = last
+			} else if last := h.LastModel(); last != "" {
 				model = last
 			}
 		}
@@ -241,6 +241,24 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		cfg.Fullscreen = false
 	}
 	applyPluginAvailability(&cfg)
+	if opt.Provider == "" && opt.Endpoint == "" && cfg.Provider != chat.NPUProvider && cfg.Provider != "bedrock" {
+		models, loadErr := chat.LoadPiModels()
+		if loadErr != nil {
+			fmt.Fprintln(stderr, clean(loadErr.Error()))
+			return 2
+		}
+		for _, modelConfig := range models {
+			if modelConfig.Provider == cfg.PiProvider && modelConfig.ID == model {
+				resolved, resolveErr := cfg.WithOpenAIEndpoint(modelConfig.Endpoint)
+				if resolveErr != nil {
+					fmt.Fprintln(stderr, clean(resolveErr.Error()))
+					return 2
+				}
+				cfg = resolved
+				break
+			}
+		}
+	}
 	if !theme.Set(cfg.Theme) {
 		theme.Set("default")
 	}
@@ -325,6 +343,32 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	}
 	if !startup.noSession && a.session.Pi != nil {
 		state := a.session.Pi.ContextState()
+		if state.Model != nil && opt.Provider == "" && opt.Endpoint == "" {
+			models, loadErr := chat.LoadPiModels()
+			if loadErr != nil {
+				fmt.Fprintln(stderr, clean(loadErr.Error()))
+				return 1
+			}
+			for _, m := range models {
+				if m.Provider != state.Model.Provider || m.ID != state.Model.ModelID {
+					continue
+				}
+				backend, e := chat.NewPiModelBackend(m, a.cfg.Stream, a.cfg.ResponseTimeout)
+				if e != nil {
+					fmt.Fprintln(stderr, clean(e.Error()))
+					return 1
+				}
+				cfg, e := a.cfg.WithOpenAIEndpoint(m.Endpoint)
+				if e != nil {
+					fmt.Fprintln(stderr, clean(e.Error()))
+					return 1
+				}
+				cfg.PiProvider = m.Provider
+				a.cfg = cfg
+				a.backend = backend
+				break
+			}
+		}
 		hasPiProvider := false
 		if state.Model != nil {
 			_, hasPiProvider = chat.PiProviderEndpoint(state.Model.Provider)
@@ -348,7 +392,11 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 				a.backend = chat.NewOpenAIWithReadTimeout(restored.Endpoint, restored.Stream, restored.ResponseTimeout)
 			}
 		}
-		if opt.Thinking == "" && state.ThinkingLevel != "" {
+		// A restored provider may reload settings, but the user's latest thinking
+		// preference and explicit command-line override remain authoritative.
+		a.cfg.Thinking = cfg.Thinking
+		prefs, _ := a.prefs.RuntimePreferences()
+		if opt.Thinking == "" && prefs.Thinking == "" && state.ThinkingLevel != "" {
 			switch state.ThinkingLevel {
 			case "off":
 				a.cfg.Thinking = chat.ThinkingOff
@@ -368,6 +416,10 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		selected, ok := a.chooseModel()
 		if ok {
 			if err := a.history.SaveModel(selected); err != nil {
+				fmt.Fprintln(stderr, clean(err.Error()))
+				return 1
+			}
+			if err := a.prefs.SaveModel(selected); err != nil {
 				fmt.Fprintln(stderr, clean(err.Error()))
 				return 1
 			}
@@ -446,9 +498,6 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	}
 	a.editor.TranscriptExport = func() (string, error) { return a.exportSession(nil) }
 	a.editor.TranscriptCopy = copyText
-	a.editor.TranscriptHelp = func() string {
-		return a.tr("正在阅读会话  ·  hjkl 移动  ·  v 字符选择  ·  V 整行选择  ·  y 复制  ·  Esc 返回", "Reading session  ·  hjkl move  ·  v select  ·  V line select  ·  y copy  ·  Esc return", "会話を閲覧中  ·  hjkl 移動  ·  v 文字選択  ·  V 行選択  ·  y コピー  ·  Esc 戻る")
-	}
 	a.editor.TranscriptLiveHint = func(rows int) string {
 		return fmt.Sprintf(a.tr("下方新增 %d 行 · G 跟随最新", "%d new rows below · G follows latest", "下に %d 行追加 · G で最新へ"), rows)
 	}
@@ -490,7 +539,6 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		if a.chatWindow != nil {
 			a.chatWindow.SetReading(reading)
 		}
-		a.editor.PaintBottom()
 	}
 	a.editor.ReadFile = a.readFile
 	a.editor.Suggest = a.commandSuggestions
@@ -506,7 +554,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	a.editor.BusyPaste = a.paste
 	a.editor.BusyError = a.problem
 	a.editor.Placeholder = a.tr("输入问题或描述任务 ↵", "Ask a question or describe a task ↵", "質問またはタスクを入力 ↵")
-	a.editor.ReadingPlaceholder = a.tr("‹ 正在阅读会话  ·  j/k 浏览  ·  Esc/回车/i 返回", "‹ Reading session  ·  j/k browse  ·  Esc/Enter/i return", "‹ 会話を閲覧中  ·  j/k 閲覧  ·  Esc/Enter/i で戻る")
+	a.editor.BusyPlaceholder = a.tr("正在生成 · Enter 插话 · Alt+Enter 后续 · Ctrl+C 中断", "Generating · Enter to steer · Alt+Enter for follow-up · Ctrl+C to interrupt", "生成中 · Enter で指示 · Alt+Enter でフォローアップ · Ctrl+C で中断")
 	a.editor.ImageLabel = func(img chat.Image) string {
 		name := img.Name
 		if name == "" {
@@ -523,6 +571,12 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		}
 		return fmt.Sprintf(a.tr("[粘贴 #%d · %d 字符]", "[Pasted #%d · %d chars]", "[貼り付け #%d · %d 文字]"), number, chars)
 	}
+	showResumeHint := false
+	defer func() {
+		if showResumeHint {
+			a.printResumeHint(out, startup.sessionDir)
+		}
+	}()
 	if interactive && a.replySize != nil && cfg.Fullscreen {
 		fs := &terminal.FullScreen{Out: out}
 		if err := fs.Enter(); err != nil {
@@ -542,6 +596,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		a.chatWindow.ToolGroupLabel = a.toolGroupLabel
 		a.chatWindow.AnimateTools = a.color
 		a.editor.ApprovalNotice = a.chatWindow.SetApprovalNotice
+		a.editor.InlineSelection = a.chatWindow.SetInlineSelection
 		a.chatWindow.Title = a.headerBar
 		a.chatWindow.StatusText = func(rows int) string {
 			return fmt.Sprintf(a.tr("↑ 浏览历史 · 下方还有 %d 行 · PgDn 回到底部", "↑ Browsing history · %d rows below · PgDn to latest", "↑ 履歴を閲覧中 · 下に %d 行 · PgDn で最新へ"), rows)
@@ -610,18 +665,9 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	if !interactive {
 		return 0
 	}
-	a.editor.VimMode = false
+	a.editor.VimMode = cfg.VimMode
 	policy := terminal.DefaultBrowserPolicy()
 	a.editor.BrowserPolicy = &policy
-	if browserRoot, err := pluginManager().PackagePath("vim-browser"); err == nil && cfg.VimMode {
-		policyFile := filepath.Join(browserRoot, "browser.json")
-		if raw, readErr := os.ReadFile(policyFile); readErr == nil {
-			if policy, parseErr := terminal.ParseBrowserPolicy(raw); parseErr == nil {
-				a.editor.BrowserPolicy = &policy
-				a.editor.VimMode = true
-			}
-		}
-	}
 	a.editor.PaintBottom()
 	var lastEmptyCtrlC time.Time
 	for {
@@ -630,11 +676,13 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		}
 		parts, e := a.editor.Read(a.draft, a.paste, func(e error) { a.problem(e) })
 		if errors.Is(e, io.EOF) {
+			showResumeHint = true
 			return 0
 		}
 		if errors.Is(e, terminal.ErrInterruptedEmpty) {
 			a.draft = nil
 			if !lastEmptyCtrlC.IsZero() && time.Since(lastEmptyCtrlC) < 1500*time.Millisecond {
+				showResumeHint = true
 				return 0
 			}
 			lastEmptyCtrlC = time.Now()
@@ -652,6 +700,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		}
 		lastEmptyCtrlC = time.Time{}
 		if !a.dispatch(parts) {
+			showResumeHint = true
 			return 0
 		}
 		a.editor.PaintBottom()
@@ -665,8 +714,11 @@ type queuedMessage struct {
 }
 
 type app struct {
+	lastChanges      terminal.Activity
+	changeSession    string
 	cfg              store.Settings
 	history, prefs   store.Store
+	resumeDefault    *store.Store
 	session          store.Session
 	lang             string
 	backend          chat.Backend
@@ -761,6 +813,15 @@ func clean(s string) string {
 	}, strings.ReplaceAll(s, "\r\n", "\n"))
 }
 
+func (a *app) echoSupplement(text string) {
+	prefix := terminal.PromptPrefix
+	if a.color {
+		prefix = "\x1b[" + theme.Current().Prompt + "m" + prefix + "\x1b[0m"
+	}
+	body := strings.ReplaceAll(clean(text), "\n", "\n"+terminal.ChatIndent)
+	fmt.Fprintf(a.out, "\n%s%s\n\n", prefix, body)
+}
+
 // line prints application text, not the user's message or the model's reply.
 func (a *app) line(s string) {
 	s = strings.TrimLeft(s, " ")
@@ -768,6 +829,11 @@ func (a *app) line(s string) {
 		s = "▸ " + s
 	}
 	fmt.Fprintln(a.out, a.statusText(s))
+}
+
+// imageStatus places a single picture icon in the gutter, with text at column three.
+func (a *app) imageStatus(s string) {
+	fmt.Fprintln(a.out, a.statusText(" "+s))
 }
 
 func (a *app) statusText(s string) string {
@@ -779,6 +845,7 @@ func (a *app) statusText(s string) string {
 }
 
 func (a *app) accent(text string) {
+	text = terminal.ChatIndent + text
 	if a.color {
 		fmt.Fprintf(a.out, "\x1b["+theme.Current().Accent+"m%s\x1b[0m\n", text)
 	} else {
@@ -804,7 +871,9 @@ func (a *app) effectiveModel() string {
 	return a.session.Model
 }
 
-func (a *app) showModel() {
+func (a *app) showModel() { a.line(a.modelStatus()) }
+
+func (a *app) modelStatus() string {
 	model := a.effectiveModel()
 	if model != a.session.Model {
 		model += " (" + a.session.Model + " · /think off)"
@@ -812,7 +881,11 @@ func (a *app) showModel() {
 	if model == "" {
 		model = a.tr("未设置", "not set", "未設定")
 	}
-	a.line(a.tr("当前模型：", "Current model: ", "現在のモデル：") + model + " · " + a.cfg.Provider)
+	provider := a.cfg.Provider
+	if a.cfg.PiProvider != "" {
+		provider = a.cfg.PiProvider
+	}
+	return a.tr("当前模型：", "Current model: ", "現在のモデル：") + model + " · " + provider
 }
 func (a *app) showThinking() {
 	mode := a.cfg.Thinking
@@ -1026,6 +1099,19 @@ func (a *app) assistantMarker() string {
 	return "✦ "
 }
 
+func (a *app) formatThinking(s string) string {
+	s = strings.TrimSpace(clean(s))
+	if s == "" {
+		return ""
+	}
+	label := a.tr("思考", "Thinking", "思考")
+	text := label + "\n" + terminal.ChatIndent + strings.ReplaceAll(s, "\n", "\n"+terminal.ChatIndent)
+	if a.color {
+		text = "\x1b[" + theme.Current().Muted + "m" + text + "\x1b[0m"
+	}
+	return text + "\n\n"
+}
+
 func (a *app) renderReply(s string) { fmt.Fprint(a.out, a.formatReply(s)) }
 func (a *app) textOnly() bool {
 	v := a.cfg.ModelInfo(a.session.Model).Vision
@@ -1103,8 +1189,8 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		if len(inlineImgs) > 0 {
 			msg = rewritten
 			for _, img := range inlineImgs {
-				a.line(fmt.Sprintf(
-					a.tr("· 已附加图片：%s (%d×%d · %.1f KiB)", "· Attached image: %s (%d×%d · %.1f KiB)", "· 画像を添付：%s (%d×%d · %.1f KiB)"),
+				a.imageStatus(fmt.Sprintf(
+					a.tr("已附加图片：%s (%d×%d · %.1f KiB)", "Attached image: %s (%d×%d · %.1f KiB)", "画像を添付：%s (%d×%d · %.1f KiB)"),
 					img.Name, img.Width, img.Height, float64(len(img.Data))/1024,
 				))
 				imgs = append(imgs, img)
@@ -1180,7 +1266,7 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	if backend, ok := a.backend.(toolCapable); ok && backend.SupportsTools() && a.toolsEnabled() && !plainGreeting {
 		rag, web := a.ragAvailable(), a.webSearchAvailable()
 		if a.cfg.Harness == store.HarnessFull {
-			req.System = appendSystemInstruction(req.System, "You are a local coding assistant. Use the available file and shell tools to fulfill the user's request; report results accurately.")
+			req.System = appendSystemInstruction(req.System, "You are a local coding assistant. Read the relevant lines and batch disjoint line edits using the latest revision. Correct failed edits using the returned code or a focused reread; do not repeat an unchanged request or bypass validation with shell scripts. Run formatting, diff checks, and tests separately.")
 			projectBudget := 0
 			if a.ecoActive() {
 				projectBudget = 3 << 10
@@ -1343,11 +1429,15 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 				preview.reset()
 				preview.feed(answer.String())
 				busyBrowsing = false
+				if !composerStatus && a.markdown != nil && strings.TrimSpace(answer.String()) == "" {
+					setSpinner(preview.showSpinner(a.tr("正在生成回答…", "Generating response…", "回答を生成中…")))
+				}
 				uiMu.Unlock()
 			}, cancel, &busyDraft, func() func() { uiMu.Lock(); return uiMu.Unlock })
 			watchErr <- err
 		}()
 	}
+	var activities activityBook
 	var toolRefreshStop chan struct{}
 	var toolRefreshDone chan struct{}
 	if a.chatWindow != nil {
@@ -1366,14 +1456,57 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 			}
 		}()
 	}
+	thinkingView := replyPreview{out: a.out, size: a.replySize, render: a.formatThinking, color: a.color, immediate: a.replySize != nil, paint: preview.paint}
+	finishThinking := func() {
+		if thinkingView.text.Len() == 0 {
+			return
+		}
+		if a.markdown != nil {
+			text := thinkingView.text.String()
+			thinkingView.reset()
+			fmt.Fprint(a.out, a.formatThinking(text))
+		} else {
+			fmt.Fprint(a.out, "\n\n")
+			thinkingView.text.Reset()
+		}
+	}
+	if thinking != chat.ThinkingOff {
+		req.OnThinking = func(s string) {
+			uiMu.Lock()
+			defer uiMu.Unlock()
+			if s == "" {
+				return
+			}
+			stopCurrentSpinner()
+			if busyBrowsing && a.chatWindow == nil && a.markdown != nil {
+				thinkingView.text.WriteString(s)
+				return
+			}
+			if a.markdown != nil {
+				thinkingView.feed(s)
+			} else {
+				if thinkingView.text.Len() == 0 {
+					fmt.Fprint(a.out, a.tr("思考\n", "Thinking\n", "思考\n"))
+				}
+				thinkingView.text.WriteString(s)
+				fmt.Fprint(a.out, clean(s))
+			}
+		}
+	}
 	if len(req.Tools) > 0 {
 		req.OnToolCall = func(call chat.ToolCall) {
 			uiMu.Lock()
+			boundary := answer.Len() > 0
 			defer uiMu.Unlock()
+			finishThinking()
 			if !busyBrowsing {
 				stopCurrentSpinner()
 			}
 			if text := strings.TrimSpace(answer.String()); text != "" {
+				if a.chatWindow != nil && a.markdown != nil {
+					preview.reset()
+					a.renderReply(text)
+				}
 				if earlierAnswer.Len() > 0 {
 					earlierAnswer.WriteString("\n\n")
 				}
@@ -1384,11 +1517,7 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 				preview.reset()
 			}
 			if a.chatWindow != nil {
-				previewLines, tail := 10, false
-				if call.Name == "shell" || call.Name == "bash" {
-					previewLines, tail = 20, true
-				}
-				a.chatWindow.StartToolCard(call.ID, call.Name, formatToolCallSummary(call), formatToolCardArguments(call), previewLines, tail)
+				activities.start(a, call, boundary)
 			}
 			streamed, assistantMarked = false, false
 			if a.markdown != nil && !busyBrowsing && a.chatWindow == nil {
@@ -1418,18 +1547,7 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 				preview.reset()
 			}
 			if a.chatWindow != nil {
-				text := out.Text
-				if out.Preview != "" {
-					text = out.Preview
-				}
-				if err != nil {
-					if text != "" {
-						text = err.Error() + "\n" + text
-					} else {
-						text = err.Error()
-					}
-				}
-				a.chatWindow.UpdateToolCard(call.ID, text, elapsed, err != nil, true)
+				activities.finish(a, call, out, err, elapsed)
 			} else if !busyBrowsing && a.printErrors == nil {
 				fmt.Fprintln(a.out, formatToolResultStyled(call, elapsed, out, err, a.color))
 				if err == nil && out.Preview != "" {
@@ -1446,7 +1564,11 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 			}
 			uiMu.Lock()
 			defer uiMu.Unlock()
-			a.chatWindow.UpdateToolCard(call.ID, out.Text, 0, false, false)
+			if g := activities.pending[call.ID]; g != nil {
+				i := g.ids[call.ID]
+				g.items[i].Note = displaySafe(lastActivityLine(out.Text))
+				g.paint(a)
+			}
 		}
 	}
 	if a.interactive {
@@ -1455,8 +1577,9 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		req.OnPrompts = func(result chat.Result, prompts []chat.Prompt) {
 			uiMu.Lock()
 			defer uiMu.Unlock()
+			finishThinking()
 			if a.chatWindow != nil {
-				a.chatWindow.EndToolTurn()
+				activities.last = nil // Break grouping, but keep the task’s cumulative file changes.
 			}
 			if !busyBrowsing {
 				stopCurrentSpinner()
@@ -1465,7 +1588,7 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 					a.renderReply(result.Text)
 				}
 				for _, prompt := range prompts {
-					a.line("› " + clean(prompt.Text))
+					a.echoSupplement(prompt.Text)
 				}
 			}
 			answer.Reset()
@@ -1487,6 +1610,7 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 			if !busyBrowsing {
 				stopCurrentSpinner()
 				preview.reset()
+				thinkingView.reset()
 				label := a.tr("模型请求重试 %d/%d，等待 %s", "Retrying model request %d/%d in %s", "モデル要求を再試行 %d/%d（%s 後）")
 				a.line(fmt.Sprintf(label, attempt, limit, delay))
 			}
@@ -1497,6 +1621,7 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		req.OnContextRetry = func() error {
 			uiMu.Lock()
 			defer uiMu.Unlock()
+			thinkingView.reset()
 			answer.Reset()
 			streamed, answerShown, assistantMarked = false, false, false
 			if !busyBrowsing {
@@ -1510,6 +1635,7 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	result := a.backend.Send(ctx, req, func(s string) {
 		uiMu.Lock()
 		defer uiMu.Unlock()
+		finishThinking()
 		answer.WriteString(s)
 		if busyBrowsing {
 			if a.markdown != nil && a.chatWindow != nil {
@@ -1572,7 +1698,7 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	if toolRefreshStop != nil {
 		close(toolRefreshStop)
 		<-toolRefreshDone
-		a.chatWindow.EndToolTurn()
+		activities.end(a)
 	}
 	a.busyGenerating = false
 	stopCurrentSpinner()
@@ -1584,14 +1710,16 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		streamViewport = a.chatWindow.ScrolledTop()
 	}
 	uiMu.Lock()
+	finishThinking()
 	preview.clear()
 	uiMu.Unlock()
 	interrupted := canceled || result.StopReason == "interrupted"
+	lastReplyOutput := ""
 	if interrupted && answerShown {
 		if result.Text == "" {
 			result.Text = answer.String()
 		}
-		if earlierAnswer.Len() > 0 {
+		if earlierAnswer.Len() > 0 && a.chatWindow == nil {
 			if strings.TrimSpace(result.Text) != "" {
 				earlierAnswer.WriteString("\n\n" + result.Text)
 			}
@@ -1599,11 +1727,14 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		}
 	}
 	if a.markdown != nil && result.Text != "" {
-		a.renderReply(result.Text)
+		lastReplyOutput = a.formatReply(result.Text)
+		fmt.Fprint(a.out, lastReplyOutput)
 	} else if streamed || (interrupted && answerShown) {
+		lastReplyOutput = answer.String() + "\n"
 		fmt.Fprintln(a.out)
 	} else if result.Text != "" {
-		a.renderReply(result.Text)
+		lastReplyOutput = a.formatReply(result.Text)
+		fmt.Fprint(a.out, lastReplyOutput)
 	}
 	if streamViewport >= 0 && a.chatWindow != nil {
 		width, _ := a.replySize()
@@ -1677,7 +1808,14 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	if a.printErrors != nil {
 		return true
 	}
-	a.line(liveTurnSummary(t))
+	if summary := liveTurnSummary(t); summary != "" {
+		if a.chatWindow != nil {
+			a.chatWindow.EnsureBlankLine()
+		} else if result.Err != nil || result.StopReason == "max_tokens" || !endsWithBlankLine(lastReplyOutput) {
+			fmt.Fprintln(a.out)
+		}
+		fmt.Fprintln(a.out, a.statusText(turnSummaryLine(summary)))
+	}
 	if a.replySize != nil {
 		fmt.Fprintln(a.out)
 	} else {
@@ -1696,7 +1834,7 @@ func storeToolRounds(turns []chat.ToolTurn) []store.ToolRound {
 	for _, turn := range turns {
 		round := store.ToolRound{Text: limitSavedToolText(turn.Text), Calls: make([]store.ToolCallTrace, 0, len(turn.Calls))}
 		for _, call := range turn.Calls {
-			round.Calls = append(round.Calls, store.ToolCallTrace{ID: call.ID, Name: call.Name, Arguments: limitSavedToolText(call.Arguments), Result: limitSavedToolText(turn.Results[call.ID])})
+			round.Calls = append(round.Calls, store.ToolCallTrace{ID: call.ID, Name: call.Name, Arguments: limitSavedToolText(call.Arguments), Failed: turn.ResultErrors[call.ID], Result: limitSavedToolText(turn.Results[call.ID])})
 		}
 		out = append(out, round)
 	}
@@ -1829,67 +1967,177 @@ func (a *app) chooseSession(title, query string, all ...bool) (store.Session, bo
 		options = append(options, sessionChoice(s, a.session.ID, now))
 	}
 	initial := slices.IndexFunc(sessions, func(s store.Session) bool { return s.ID == a.session.ID })
-	idx, err := a.editor.SelectSessions(title, options, initial)
+	idx, err := a.editor.SelectMenu(title, options, a.menuOptions(true), initial)
 	if err != nil || idx < 0 || idx >= len(sessions) {
 		return store.Session{}, false
 	}
-	if sessions[idx].ExternalPi {
-		if a.history.PiDir != "" && a.history.Enabled && sessions[idx].Pi != nil {
-			return sessions[idx], true
+	selected := sessions[idx]
+	if selected.ExternalPi {
+		if a.defaultHistory().PiDir != "" && a.defaultHistory().Enabled && selected.Pi != nil {
+			return selected, true
 		}
-		a.browsePiSession(sessions[idx])
+		a.browsePiSession(selected)
 		return store.Session{}, false
 	}
-	selected, err := a.history.Load(sessions[idx].ID)
-	if err != nil {
-		a.problem(err)
-		return store.Session{}, false
+	if selected.Pi != nil {
+		loaded, err := store.OpenPiPath(selected.Pi.Path())
+		if err != nil {
+			a.problem(err)
+			return store.Session{}, false
+		}
+		return loaded, true
 	}
 	return selected, true
 }
 
-// resumeSessions merges recorded Hoshi sessions with read-only Pi sessions for
-// the current project. Pi sessions are plain files, so they remain available
-// when Hoshi history recording is disabled.
-func (a *app) resumeSessions(query string, all bool) ([]store.Session, error) {
-	sessions, err := a.history.ListTranscripts(query)
-	if err != nil {
-		if a.cfg.History {
-			return nil, err
-		}
-		sessions = nil
+func (a *app) defaultHistory() store.Store {
+	if a.resumeDefault != nil {
+		return *a.resumeDefault
 	}
-	if !all {
-		want := a.cwd()
-		kept := sessions[:0]
-		for _, s := range sessions {
-			// Sessions recorded before cwd tracking have no project; keep the
-			// active one visible, hide the rest behind /resume --all.
-			if s.Cwd != "" && canonicalProjectPath(s.Cwd) == want || s.Cwd == "" && s.ID == a.session.ID {
-				kept = append(kept, s)
+	return a.history
+}
+
+func (a *app) sessionHistory(s store.Session) store.Store {
+	history := a.defaultHistory()
+	if s.HistoryRoot != "" {
+		history.Root, history.PiDir = s.HistoryRoot, ""
+	}
+	return history
+}
+
+func (a *app) activateSessionHistory(s store.Session) {
+	next := a.sessionHistory(s)
+	if s.HistoryRoot != "" {
+		base := a.defaultHistory()
+		a.resumeDefault = &base
+	} else {
+		a.resumeDefault = nil
+	}
+	a.history = next
+}
+
+// resumeSessions gathers each supported history source before filtering by cwd.
+func (a *app) resumeSessions(query string, all bool) ([]store.Session, error) {
+	history := a.defaultHistory()
+	var sessions []store.Session
+	seen := make(map[string]bool)
+	want := a.cwd()
+	add := func(part []store.Session, root string) {
+		for _, s := range part {
+			if !all && (s.Cwd == "" || canonicalProjectPath(s.Cwd) != want) {
+				continue
+			}
+			key := s.ID
+			if s.Pi != nil {
+				key = canonicalProjectPath(s.Pi.Path())
+			}
+			if !seen[key] {
+				seen[key] = true
+				s.HistoryRoot = root
+				sessions = append(sessions, s)
 			}
 		}
-		sessions = kept
 	}
-	seen := make(map[string]bool)
-	for _, s := range sessions {
-		if s.Pi != nil {
-			seen[canonicalProjectPath(s.Pi.Path())] = true
+	if history.PiDir != "" {
+		part, err := history.ListTranscripts(query)
+		if err != nil {
+			return nil, err
 		}
+		add(part, "")
 	}
-	for _, s := range currentProjectPiSessions(query) {
-		path := canonicalProjectPath(s.Pi.Path())
-		if !seen[path] {
-			seen[path] = true
-			sessions = append(sessions, s)
+	for _, root := range legacyHistoryRoots(a.cfg.StateDir, history.Root) {
+		part, err := (store.Store{Root: root, Enabled: history.Enabled}).ListTranscripts(query)
+		if err != nil {
+			if history.Enabled && root == history.Root {
+				return nil, err
+			}
+			continue
 		}
+		add(part, root)
 	}
+	add(currentProjectPiSessions(query), "")
 	slices.SortStableFunc(sessions, func(left, right store.Session) int {
 		leftTime, _ := time.Parse(time.RFC3339Nano, left.Updated)
 		rightTime, _ := time.Parse(time.RFC3339Nano, right.Updated)
 		return rightTime.Compare(leftTime)
 	})
 	return sessions, nil
+}
+
+func legacyHistoryRoots(state, current string) []string {
+	var roots []string
+	seen := make(map[string]bool)
+	add := func(path string) {
+		if path == "" {
+			return
+		}
+		key := canonicalProjectPath(path)
+		if !seen[key] {
+			seen[key] = true
+			roots = append(roots, path)
+		}
+	}
+	add(current)
+	add(state)
+	base := state
+	if base == "" {
+		base = current
+	}
+	if base == "" {
+		return roots
+	}
+	parent := filepath.Dir(base)
+	names := []string{filepath.Base(base), "hoshi", "hanashi"}
+	entries, _ := os.ReadDir(parent)
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		for _, name := range names {
+			if strings.HasPrefix(entry.Name(), name+"-openai-") || strings.HasPrefix(entry.Name(), name+"-npu-") {
+				add(filepath.Join(parent, entry.Name()))
+				break
+			}
+		}
+	}
+	return roots
+}
+
+func (a *app) findWorkspaceSession(id string) (store.Session, error) {
+	sessions, err := a.resumeSessions("", false)
+	if err != nil {
+		return store.Session{}, err
+	}
+	var match store.Session
+	for _, s := range sessions {
+		if s.ID == id {
+			match = s
+			break
+		}
+	}
+	if match.ID == "" {
+		for _, s := range sessions {
+			if strings.HasPrefix(s.ID, id) {
+				if match.ID != "" {
+					return store.Session{}, errors.New("ambiguous session prefix")
+				}
+				match = s
+			}
+		}
+	}
+	if match.ID == "" {
+		// An explicit ID can still open a legacy record without cwd metadata
+		// from the active store. Such records stay out of the workspace picker.
+		selected, err := a.history.Load(id)
+		if err == nil && selected.Pi == nil {
+			selected.HistoryRoot = a.history.Root
+		}
+		return selected, err
+	}
+	if match.Pi != nil && !match.ExternalPi {
+		return store.OpenPiPath(match.Pi.Path())
+	}
+	return match, nil
 }
 
 // cwd returns the canonical current project directory.
@@ -1901,33 +2149,43 @@ func (a *app) cwd() string {
 	return canonicalProjectPath(dir)
 }
 
-// sessionChoice builds one resume row. The source marker distinguishes Hoshi
-// sessions from read-only Pi sessions, and the right hint shows last activity.
+func (a *app) menuOptions(sortable bool) terminal.MenuOptions {
+	return terminal.MenuOptions{
+		SearchHint: a.tr("输入文字筛选", "Type to filter", "入力して絞り込み"),
+		Empty:      a.tr("没有匹配项", "No matches", "一致する項目がありません"),
+		Controls:   a.tr("↑↓ 移动 · Enter 选择 · Esc 返回", "↑↓ Move · Enter Select · Esc Back", "↑↓ 移動 · Enter 決定 · Esc 戻る"),
+		SortHint:   a.tr("Ctrl+S 排序", "Ctrl+S Sort", "Ctrl+S 並べ替え"),
+		SortLabels: [3]string{a.tr("最近", "Recent", "最近"), "A–Z", "Z–A"},
+		Sortable:   sortable,
+	}
+}
+
+// Session names lead the list. The focused row reveals the model and latest prompt.
 func sessionChoice(s store.Session, currentID string, now time.Time) terminal.Choice {
-	marker := "[Hoshi]"
-	if s.ExternalPi {
-		marker = "[Pi]"
-	}
-	if s.ID == currentID {
-		marker += " ●"
-	}
 	var search strings.Builder
-	search.WriteString(s.ID)
-	label := marker + " " + s.Name
-	if s.Model != "" {
-		label += " · " + s.Model
-	}
+	search.WriteString(s.ID + " " + s.Model)
+	detail := s.Model
 	for _, turn := range s.Turns {
-		search.WriteByte(' ')
-		search.WriteString(turn.User)
-		search.WriteByte(' ')
-		search.WriteString(turn.Assistant)
+		search.WriteString(" " + turn.User + " " + turn.Assistant)
 	}
 	if len(s.Turns) > 0 {
 		last := s.Turns[len(s.Turns)-1]
-		label += " · " + strings.Join(strings.Fields(historyPrompt(last.User)), " ")
+		prompt := strings.Join(strings.Fields(historyPrompt(last.User)), " ")
+		if detail != "" && prompt != "" {
+			detail += " · "
+		}
+		detail += prompt
 	}
-	return terminal.Choice{Label: label, Search: search.String(), Sort: s.Name + " " + s.ID, Right: sessionRelativeTime(s.Updated, now)}
+	source := "Hoshi"
+	if s.ExternalPi {
+		source = "Pi"
+	}
+	return terminal.Choice{
+		Label:  "[" + source + "] " + s.Name,
+		Search: search.String(), Sort: s.Name + " " + s.ID,
+		Right: sessionRelativeTime(s.Updated, now), Detail: detail,
+		Current: s.ID == currentID,
+	}
 }
 
 func (a *app) command(msg string) bool {
@@ -1947,6 +2205,18 @@ func (a *app) command(msg string) bool {
 	command := strings.ToLower(words[0])
 	if command == "/thinking" {
 		command = "/think"
+	}
+	if a.editor != nil {
+		previous := a.editor.MenuCommand
+		a.editor.MenuCommand = msg
+		a.editor.MenuBackLabel = a.tr("返回上级", "Back", "前のメニューに戻る")
+		defer func() {
+			a.editor.MenuCommand = previous
+			if previous == "" && a.editor.MenuBackRequested {
+				a.draft = []terminal.Part{{Text: "/"}}
+				a.editor.MenuBackRequested = false
+			}
+		}()
 	}
 	if a.editor != nil {
 		var ok bool
@@ -1984,8 +2254,9 @@ func (a *app) command(msg string) bool {
 		if name == "" {
 			name = a.tr("未命名", "Untitled", "無題")
 		}
-		s := a.history.New(name, a.session.Model)
-		if e := a.history.State(&s); e != nil {
+		history := a.defaultHistory()
+		s := history.New(name, a.session.Model)
+		if e := history.State(&s); e != nil {
 			a.problem(e)
 			break
 		}
@@ -2027,19 +2298,9 @@ func (a *app) command(msg string) bool {
 		if len(args) == 0 || len(args) == 1 && args[0] == "--all" {
 			s, ok = a.chooseSession(a.tr("恢复会话", "Resume Session", "会話を再開"), "", len(args) == 1)
 		} else if len(args) == 1 {
-			s, e = a.history.Load(args[0])
+			s, e = a.findWorkspaceSession(args[0])
 			ok = e == nil
-			if errors.Is(e, os.ErrNotExist) && strings.HasPrefix(args[0], "pi-") {
-				for _, session := range currentProjectPiSessions("") {
-					if session.ID == args[0] {
-						s, ok = session, true
-						break
-					}
-				}
-				if !ok {
-					a.problem(errors.New("Pi session not found in the current project"))
-				}
-			} else if e != nil {
+			if e != nil {
 				a.problem(e)
 			}
 		} else {
@@ -2049,11 +2310,7 @@ func (a *app) command(msg string) bool {
 		if !ok {
 			break
 		}
-		if s.ExternalPi && (a.history.PiDir == "" || !a.history.Enabled || s.Pi == nil) {
-			a.browsePiSession(s)
-		} else {
-			a.openSession(s)
-		}
+		a.resumeSession(s)
 	case "/history", "/search":
 		sessions, e := a.history.List(strings.Join(args, " "))
 		if e != nil {
@@ -2074,13 +2331,17 @@ func (a *app) command(msg string) bool {
 			bad()
 			break
 		}
-		s, e := a.history.Load(args[0])
+		s, e := a.findWorkspaceSession(args[0])
 		if e != nil {
 			a.problem(e)
 			break
 		}
+		if s.ExternalPi {
+			a.problem(errors.New("external Pi sessions are read-only"))
+			break
+		}
 		s.Name = strings.Join(args[1:], " ")
-		if e = a.history.State(&s); e != nil {
+		if e = a.sessionHistory(s).State(&s); e != nil {
 			a.problem(e)
 			break
 		}
@@ -2094,7 +2355,7 @@ func (a *app) command(msg string) bool {
 		if len(args) == 0 {
 			s, ok = a.chooseSession(a.tr("选择要删除的会话", "Choose a session to delete", "削除する会話を選択"), "")
 		} else if len(args) == 1 {
-			s, e = a.history.Load(args[0])
+			s, e = a.findWorkspaceSession(args[0])
 			ok = e == nil
 			if e != nil {
 				a.problem(e)
@@ -2109,11 +2370,17 @@ func (a *app) command(msg string) bool {
 		if a.editor != nil && !a.confirm(a.tr("删除会话 ", "Delete session ", "会話を削除 ")+s.Name+"?", a.tr("删除", "Delete", "削除")) {
 			break
 		}
-		if e = a.history.Delete(s.ID); e != nil {
+		if s.ExternalPi {
+			a.problem(errors.New("external Pi sessions are read-only"))
+			break
+		}
+		if e = a.sessionHistory(s).Delete(s.ID); e != nil {
 			a.problem(e)
 			break
 		}
 		if a.session.ID == s.ID {
+			a.history = a.defaultHistory()
+			a.resumeDefault = nil
 			a.session = a.history.New(a.tr("未命名", "Untitled", "無題"), a.session.Model)
 			a.session.Cwd = a.cwd()
 			a.draft = nil
@@ -2135,6 +2402,8 @@ func (a *app) command(msg string) bool {
 		} else {
 			fmt.Fprint(a.out, "\x1b[2J\x1b[H")
 		}
+	case "/changes":
+		a.showChanges()
 	case "/show":
 		n := 5
 		if len(args) > 1 {
@@ -2198,27 +2467,30 @@ func (a *app) command(msg string) bool {
 		if len(args) == 0 {
 			a.line(a.lang + " · zh 简体中文 / en English / ja 日本語")
 		} else if len(args) == 1 && (args[0] == "zh" || args[0] == "en" || args[0] == "ja") {
+			if err := a.prefs.SaveLanguage(args[0]); err != nil {
+				a.problem(err)
+				break
+			}
 			a.lang = args[0]
-			a.problem(a.prefs.SaveLanguage(a.lang))
 			a.line(a.tr("已切换为简体中文。", "Switched to English.", "日本語に切り替えました。"))
 		} else {
 			bad()
 		}
 	case "/think":
 		if len(args) == 1 && chat.Thinking(args[0]).Valid() {
-			a.cfg.Thinking = chat.Thinking(args[0])
-			a.problem(a.prefs.UpdateRuntimePreferences(func(p *store.RuntimePreferences) error {
+			if err := a.prefs.UpdateRuntimePreferences(func(p *store.RuntimePreferences) error {
 				p.Thinking = args[0]
 				return nil
-			}))
+			}); err != nil {
+				a.problem(err)
+				break
+			}
+			a.cfg.Thinking = chat.Thinking(args[0])
 		} else if len(args) != 0 {
 			a.line(a.tr("用法：/think [on|off|auto]", "Usage: /think [on|off|auto]", "使い方：/think [on|off|auto]"))
 			break
 		}
 		a.showThinking()
-		if len(args) == 1 {
-			a.showModel()
-		}
 	case "/theme":
 		names := theme.Names()
 		choice := ""
@@ -2231,7 +2503,7 @@ func (a *app) command(msg string) bool {
 			for i, name := range names {
 				labels[i] = fmt.Sprintf("%s · %s", name, a.themeLabel(name))
 			}
-			idx, err := a.editor.Select(a.tr("配色主题", "Color theme", "カラーテーマ")+" · "+a.cfg.Theme, labels, slices.Index(names, a.cfg.Theme))
+			idx, err := a.editor.SelectSetting(a.tr("配色主题", "Color theme", "カラーテーマ")+" · "+a.cfg.Theme, labels, slices.Index(names, a.cfg.Theme))
 			if err != nil || idx < 0 || idx >= len(names) {
 				break
 			}
@@ -2242,15 +2514,19 @@ func (a *app) command(msg string) bool {
 			a.line("Usage: /theme [" + strings.Join(names, "|") + "]")
 			break
 		}
-		if !theme.Set(choice) {
+		if !slices.Contains(names, choice) {
 			a.problem(errors.New("unknown theme; available: " + strings.Join(names, ", ")))
 			break
 		}
-		a.cfg.Theme = choice
-		a.problem(a.prefs.UpdateRuntimePreferences(func(p *store.RuntimePreferences) error {
+		if err := a.prefs.UpdateRuntimePreferences(func(p *store.RuntimePreferences) error {
 			p.Theme = choice
 			return nil
-		}))
+		}); err != nil {
+			a.problem(err)
+			break
+		}
+		theme.Set(choice)
+		a.cfg.Theme = choice
 		a.line(a.tr("配色主题：", "Color theme: ", "カラーテーマ：") + choice)
 		a.repaintFrame()
 		if a.editor != nil {
@@ -2271,7 +2547,11 @@ func (a *app) command(msg string) bool {
 			a.line("Usage: /harness [chat|readonly|full]")
 			break
 		}
-		a.showHarness()
+		if len(args) == 1 {
+			a.line(a.tr("工具权限：", "Tool permissions: ", "ツール権限：") + a.harnessMode())
+		} else {
+			a.showHarness()
+		}
 	case "/style":
 		mode := strings.ToLower(strings.Join(args, " "))
 		if mode == "chat only" {

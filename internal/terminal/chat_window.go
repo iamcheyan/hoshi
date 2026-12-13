@@ -33,6 +33,7 @@ type ChatWindow struct {
 	partial                                                    string
 	pending                                                    string
 	approvalNotice                                             []string
+	inlineSelection                                            []string
 	live                                                       []string
 	offset                                                     int
 	reading                                                    bool
@@ -44,9 +45,11 @@ type ChatWindow struct {
 }
 
 type chatEntry struct {
-	text  string
-	group *toolGroup
-	diff  *ToolCard
+	activity *Activity
+	fold     *bool
+	text     string
+	group    *toolGroup
+	diff     *ToolCard
 }
 
 type toolGroup struct {
@@ -151,7 +154,7 @@ func (v *ChatWindow) Write(p []byte) (int, error) {
 			s = s[1:]
 			if v.offset > 0 {
 				width, _, _ := v.region()
-				v.offset += len(strings.Split(ansi.Hardwrap(line, max(1, width-1), true), "\n"))
+				v.offset += len(wrapTranscriptText(line, width))
 			}
 		case '\a', '\b':
 			s = s[1:]
@@ -165,6 +168,30 @@ func (v *ChatWindow) Write(p []byte) (int, error) {
 		}
 	}
 	return len(p), v.paintLocked()
+}
+
+// EnsureBlankLine separates subsequent output from the last document entry.
+func (v *ChatWindow) EnsureBlankLine() {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.partial != "" {
+		if v.offset > 0 {
+			width, _, _ := v.region()
+			v.offset += len(wrapTranscriptText(v.partial, width))
+		}
+		v.entries = append(v.entries, chatEntry{text: v.partial})
+		v.partial = ""
+	} else if len(v.entries) > 0 {
+		last := v.entries[len(v.entries)-1]
+		if last.activity == nil && last.group == nil && last.diff == nil && strings.TrimSpace(ansi.Strip(last.text)) == "" {
+			return
+		}
+	}
+	v.entries = append(v.entries, chatEntry{})
+	if v.offset > 0 {
+		v.offset++
+	}
+	_ = v.paintLocked()
 }
 
 // toolAnchorLocked tracks the top visible entry across changes to tool heights.
@@ -293,6 +320,9 @@ func (v *ChatWindow) ToggleToolsExpanded() bool {
 func (v *ChatWindow) setToolGroupsExpandedLocked(expanded bool) {
 	defer v.toolAnchorLocked()()
 	for _, entry := range v.entries {
+		if entry.activity != nil {
+			entry.activity.expand(expanded)
+		}
 		if entry.group == nil {
 			continue
 		}
@@ -340,6 +370,8 @@ func (v *ChatWindow) toggleToolLocked(row, width, height int, relative bool) boo
 	}
 	entry := headers[row]
 	switch {
+	case entry.fold != nil:
+		*entry.fold = !*entry.fold
 	case entry.group != nil:
 		entry.group.expanded = !entry.group.expanded
 	case entry.diff != nil:
@@ -366,6 +398,14 @@ func (v *ChatWindow) toggleToolLocked(row, width, height int, relative bool) boo
 func (v *ChatWindow) RefreshToolCards() {
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	if !v.reading && v.offset == 0 && !v.selecting {
+		for i := len(v.entries) - 1; i >= 0; i-- {
+			if x := v.entries[i].activity; x != nil && !x.Start.IsZero() {
+				_ = v.paintLocked()
+				return
+			}
+		}
+	}
 	group := v.activeToolGroup
 	if group == nil || v.reading || v.selecting || v.offset > 0 || len(v.approvalNotice) > 0 {
 		return
@@ -389,6 +429,24 @@ func (v *ChatWindow) SetLive(rows []string) {
 	}
 	v.live = append([]string(nil), rows...)
 	_ = v.paintLocked()
+}
+
+// SetInlineSelection updates the current picker at the end of the transcript.
+// Closing it commits the title and outcome as ordinary transcript rows.
+func (v *ChatWindow) SetInlineSelection(rows []string, outcome string) error {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if len(v.inlineSelection) == 0 && len(rows) == 0 && outcome == "" {
+		return nil
+	}
+	v.inlineSelection = append(v.inlineSelection[:0], rows...)
+	if outcome != "" {
+		for _, line := range strings.Split(outcome, "\n") {
+			v.entries = append(v.entries, chatEntry{text: line})
+		}
+	}
+	v.offset = 0
+	return v.paintLocked()
 }
 
 // SetApprovalNotice shows a temporary permission request as ordinary transcript
@@ -467,7 +525,11 @@ func (v *ChatWindow) BrowsePosition(width int) (firstRow, totalRows int) {
 func (v *ChatWindow) Transcript(width int) string {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	return strings.Join(append(v.documentRowsLocked(width), v.live...), "\n")
+	rows := v.documentRowsLocked(width)
+	if n := len(v.inlineSelection); n > 0 && n <= len(rows) {
+		rows = rows[:len(rows)-n]
+	}
+	return strings.Join(append(rows, v.live...), "\n")
 }
 
 func (v *ChatWindow) SetTranscriptTop(row, width int) {
@@ -516,6 +578,26 @@ func (v *ChatWindow) DocumentRowAtViewportPosition(position int, width int) int 
 	return min(max(0, start+position), max(0, total-1))
 }
 
+// wrapTranscriptText keeps user prompt continuations aligned under the prompt.
+// Wrap at render time so resizing never alters the recorded message.
+func wrapTranscriptText(line string, width int) []string {
+	plain := ansi.Strip(line)
+	if width < 5 || (!strings.HasPrefix(plain, PromptPrefix) && !strings.HasPrefix(plain, ChatIndent) && !strings.HasPrefix(plain, " ")) {
+		return strings.Split(ansi.Hardwrap(line, max(1, width-1), true), "\n")
+	}
+	prefix := ansi.Cut(line, 0, 2)
+	body := ansi.Cut(line, 2, ansi.StringWidth(line))
+	parts := strings.Split(ansi.Hardwrap(body, width-3, true), "\n")
+	for i := range parts {
+		if i == 0 {
+			parts[i] = prefix + parts[i]
+		} else {
+			parts[i] = ChatIndent + parts[i]
+		}
+	}
+	return parts
+}
+
 func (v *ChatWindow) documentRowsLocked(width int) []string {
 	rows, _ := v.documentWithHeadersLocked(width, nil)
 	return rows
@@ -527,9 +609,19 @@ func (v *ChatWindow) documentWithHeadersLocked(width int, starts *[]int) ([]stri
 	if v.Title != nil {
 		rows = append(rows, v.Title(width), "")
 	}
+	previousActivity := false
 	for _, entry := range v.entries {
+		currentActivity := entry.activity != nil
+		if currentActivity != previousActivity && len(rows) > 0 && rows[len(rows)-1] != "" && (currentActivity || entry.text != "") {
+			rows = append(rows, "")
+		}
+		previousActivity = currentActivity
 		if starts != nil {
 			*starts = append(*starts, len(rows))
+		}
+		if entry.activity != nil {
+			entry.activity.render(&rows, headers, width, v.AnimateTools)
+			continue
 		}
 		if entry.diff != nil {
 			headers[len(rows)] = entry
@@ -541,16 +633,35 @@ func (v *ChatWindow) documentWithHeadersLocked(width int, starts *[]int) ([]stri
 			rows = append(rows, v.renderToolGroupLocked(entry.group, width)...)
 			continue
 		}
-		rows = append(rows, strings.Split(ansi.Hardwrap(entry.text, width-1, true), "\n")...)
+		rows = append(rows, wrapTranscriptText(entry.text, width)...)
 	}
 	if starts != nil {
 		*starts = append(*starts, len(rows))
 	}
+
+	if starts != nil {
+		*starts = append(*starts, len(rows))
+	}
 	if v.partial != "" {
-		rows = append(rows, strings.Split(ansi.Hardwrap(v.partial, width-1, true), "\n")...)
+		if previousActivity && len(rows) > 0 && rows[len(rows)-1] != "" {
+			rows = append(rows, "")
+		}
+		rows = append(rows, wrapTranscriptText(v.partial, width)...)
+	}
+	if previousActivity && v.partial == "" && len(v.live) > 0 && len(rows) > 0 && rows[len(rows)-1] != "" {
+		rows = append(rows, "")
+	}
+	if len(v.approvalNotice) > 0 && len(rows) > 0 && rows[len(rows)-1] != "" {
+		rows = append(rows, "")
 	}
 	for _, line := range v.approvalNotice {
 		rows = append(rows, strings.Split(ansi.Hardwrap(line, width-1, true), "\n")...)
+	}
+	if len(v.approvalNotice) > 0 && len(v.inlineSelection) > 0 && len(rows) > 0 && rows[len(rows)-1] != "" {
+		rows = append(rows, "")
+	}
+	for _, line := range v.inlineSelection {
+		rows = append(rows, ansi.Truncate(line, width-1, "…"))
 	}
 	return rows, headers
 }
@@ -608,7 +719,8 @@ func (v *ChatWindow) renderToolGroupLocked(group *toolGroup, width int) []string
 			}
 			prefix += " · "
 		}
-		header = ansi.Truncate(prefix+label(names, failed, stopped), width-1, "…")
+		pal := theme.Current()
+		header = "\x1b[" + pal.Muted + "m" + ansi.Truncate(prefix+label(names, failed, stopped), width-1, "…") + "\x1b[0m"
 	}
 	rows := []string{header}
 	for _, card := range group.cards {
@@ -1041,6 +1153,11 @@ func (v *ChatWindow) paintLocked() error {
 	start := max(0, end-height)
 	rows := make([]string, height)
 	copy(rows, document[start:end])
+	if len(v.inlineSelection) > 0 && v.offset == 0 && end-start < height {
+		count := min(len(v.inlineSelection), end-start)
+		copy(rows[height-count:], rows[end-start-count:end-start])
+		clear(rows[end-start-count : height-count])
+	}
 	if v.selecting {
 		copy(rows, v.selectionViewport)
 		for i := range rows {

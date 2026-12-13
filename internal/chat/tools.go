@@ -207,7 +207,7 @@ func runToolLoop(ctx context.Context, req Request, onText func(string), sendOnce
 			if err := emitPrompts(prompts); err != nil {
 				return failed(err)
 			}
-			req.ToolTurns = append(req.ToolTurns, ToolTurn{Text: result.Text, Following: prompts})
+			req.ToolTurns = append(req.ToolTurns, ToolTurn{Text: result.Text, AssistantBlocks: piAssistantMessage(req, result).ContentBlocks(), Following: prompts})
 			if req.OnPrompts != nil {
 				req.OnPrompts(result, prompts)
 			}
@@ -215,10 +215,11 @@ func runToolLoop(ctx context.Context, req Request, onText func(string), sendOnce
 			continue
 		}
 		turn := ToolTurn{
-			Text:         result.Text,
-			Calls:        make([]ToolCall, len(result.ToolCalls)),
-			Results:      make(map[string]string, len(result.ToolCalls)),
-			ResultImages: make(map[string][]Image),
+			Text:            result.Text,
+			AssistantBlocks: piAssistantMessage(req, result).ContentBlocks(),
+			Calls:           make([]ToolCall, len(result.ToolCalls)),
+			Results:         make(map[string]string, len(result.ToolCalls)),
+			ResultImages:    make(map[string][]Image),
 		}
 		toolContext := context.WithValue(ctx, toolBatchSizeKey{}, len(result.ToolCalls))
 		execTool := func(c ToolCall) (ToolOutput, error) {
@@ -251,11 +252,13 @@ func runToolLoop(ctx context.Context, req Request, onText func(string), sendOnce
 			}
 			if err != nil {
 				toolErrors[call.ID] = true
-				text := "Tool error: " + safeToolError(err)
-				if out.Text != "" {
-					text += "\n" + out.Text
+				if !out.StructuredError {
+					text := "Tool error: " + safeToolError(err)
+					if out.Text != "" {
+						text += "\n" + out.Text
+					}
+					out = ToolOutput{Text: text}
 				}
-				out = ToolOutput{Text: text}
 			}
 			turn.Results[call.ID] = out.Text
 			if len(out.Details) > 0 {
@@ -336,6 +339,7 @@ func runToolLoop(ctx context.Context, req Request, onText func(string), sendOnce
 				}
 			}
 		}
+		turn.ResultErrors = toolErrors
 		toolTurns = append(toolTurns, turn)
 		if err := ctx.Err(); err != nil {
 			return withToolTurns(Result{StopReason: "interrupted", Err: err, Usage: usageIfAny(gotUsage, total)})

@@ -65,11 +65,18 @@ type ToolCall struct {
 	ID, Name, Arguments string
 }
 
+type FileDelta struct {
+	Before, After            string
+	Created, Omitted         bool
+	LinesAdded, LinesRemoved *int
+}
 type ToolOutput struct {
-	Text    string
-	Images  []Image
-	Details json.RawMessage
-	Preview string // Terminal display only.
+	Delta           *FileDelta `json:"-"`
+	Text            string
+	Images          []Image
+	Details         json.RawMessage
+	Preview         string // Terminal display only.
+	StructuredError bool   // Text already contains the full error result for the model.
 }
 
 type ToolHandler func(context.Context, ToolCall) (string, error)
@@ -124,12 +131,14 @@ type Request struct {
 	OnRetry          func(attempt, limit int, delay time.Duration) error
 	InitialSteering  []Prompt
 	OnAssistantStart func()
-	OnToolCall       func(ToolCall)
-	OnToolResult     func(ToolCall, time.Duration, ToolOutput, error)
-	OnToolUpdate     func(ToolCall, ToolOutput)
-	ToolTurns        []ToolTurn
-	MaxOutput        int
-	Thinking         Thinking
+	// OnThinking receives provider-exposed reasoning separately from answer text.
+	OnThinking   func(string)
+	OnToolCall   func(ToolCall)
+	OnToolResult func(ToolCall, time.Duration, ToolOutput, error)
+	OnToolUpdate func(ToolCall, ToolOutput)
+	ToolTurns    []ToolTurn
+	MaxOutput    int
+	Thinking     Thinking
 }
 
 func (r Request) hasToolHandler() bool {
@@ -215,10 +224,18 @@ func validateSend(req Request) error {
 }
 
 type reply struct {
-	text      strings.Builder
-	usage     *Usage
-	toolCalls map[int]*ToolCall
-	toolOrder []int
+	text        strings.Builder
+	usage       *Usage
+	toolCalls   map[int]*ToolCall
+	toolOrder   []int
+	hasThinking bool
+	blocks      []*replyBlock
+	onThinking  func(string)
+}
+
+type replyBlock struct {
+	kind, signature string
+	text            strings.Builder
 }
 
 func (r *reply) appendToolCall(index int, id, name, arguments string) {
@@ -243,9 +260,28 @@ func (r *reply) append(chunk string, onText func(string)) {
 		return
 	}
 	r.text.WriteString(chunk)
+	r.appendBlock(pimsg.BlockText, chunk)
 	if onText != nil {
 		onText(chunk)
 	}
+}
+
+func (r *reply) appendThinking(chunk string) {
+	if chunk == "" {
+		return
+	}
+	r.hasThinking = true
+	r.appendBlock(pimsg.BlockThinking, chunk)
+	if r.onThinking != nil {
+		r.onThinking(chunk)
+	}
+}
+
+func (r *reply) appendBlock(kind, text string) {
+	if len(r.blocks) == 0 || r.blocks[len(r.blocks)-1].kind != kind {
+		r.blocks = append(r.blocks, &replyBlock{kind: kind})
+	}
+	r.blocks[len(r.blocks)-1].text.WriteString(text)
 }
 
 // stripThinking removes Qwen-style hidden reasoning that older Ollama
@@ -293,20 +329,22 @@ func stripThinkingText(raw string) string {
 // reasoning tags are never leaked.
 type thinkStripper struct {
 	onText      func(string)
+	onThinking  func(string)
+	trimLeading bool
 	buf         string
 	inThink     bool
 	emittedText bool
 }
 
 func newThinkStripper(onText func(string)) *thinkStripper {
-	return &thinkStripper{onText: onText}
+	return &thinkStripper{onText: onText, trimLeading: true}
 }
 
 func (s *thinkStripper) emit(text string) {
 	if text == "" || s.onText == nil {
 		return
 	}
-	if !s.emittedText {
+	if s.trimLeading && !s.emittedText {
 		text = strings.TrimLeft(text, " \t\r\n")
 		if text == "" {
 			return
@@ -324,16 +362,22 @@ func (s *thinkStripper) Write(chunk string) {
 	for len(s.buf) > 0 {
 		if s.inThink {
 			if idx := strings.Index(s.buf, "</think>"); idx >= 0 {
+				if s.onThinking != nil {
+					s.onThinking(s.buf[:idx])
+				}
 				s.buf = s.buf[idx+len("</think>"):]
 				s.inThink = false
 				continue
 			}
 			// Keep only the longest suffix that could be a prefix of "</think>".
 			keep := partialTagSuffix(s.buf, "</think>")
+			if s.onThinking != nil {
+				s.onThinking(s.buf[:len(s.buf)-keep])
+			}
 			s.buf = s.buf[len(s.buf)-keep:]
 			return
 		}
-		if !s.emittedText {
+		if s.trimLeading && !s.emittedText {
 			s.buf = strings.TrimLeft(s.buf, " \t\r\n")
 			if s.buf == "" {
 				return
@@ -380,9 +424,24 @@ func (r *reply) result(ctx context.Context, stop string, err error) Result {
 		stop, err = "interrupted", ctx.Err()
 	}
 	result := Result{Text: r.text.String(), Usage: r.usage, StopReason: stop, Err: err}
+	if r.hasThinking {
+		for i := range r.blocks {
+			block := r.blocks[i]
+			content := pimsg.Content{Type: block.kind, ThinkingSignature: block.signature}
+			if block.kind == pimsg.BlockThinking {
+				content.Thinking = block.text.String()
+			} else {
+				content.Text = block.text.String()
+			}
+			result.AssistantBlocks = append(result.AssistantBlocks, content)
+		}
+	}
 	for _, index := range r.toolOrder {
 		if call := r.toolCalls[index]; call != nil {
 			result.ToolCalls = append(result.ToolCalls, *call)
+			if r.hasThinking {
+				result.AssistantBlocks = append(result.AssistantBlocks, pimsg.Content{Type: pimsg.BlockToolCall, Name: call.Name})
+			}
 		}
 	}
 	return result

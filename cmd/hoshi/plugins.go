@@ -24,9 +24,6 @@ func pluginManager() *plugins.Manager {
 }
 
 func pluginDisplayName(item plugins.Installed) string {
-	if item.ID == "vim-browser" {
-		return "阅读模式"
-	}
 	return item.Name
 }
 
@@ -46,9 +43,6 @@ func pluginIsInstalled(id string) bool {
 // Missing plugins override legacy enable preferences without downloading anything.
 func applyPluginAvailability(cfg *store.Settings) {
 	manager := pluginManager()
-	if _, err := manager.PackagePath("vim-browser"); err != nil {
-		cfg.VimMode = false
-	}
 	if cfg.Index.Endpoint == "" {
 		if _, err := manager.PackagePath("xerj"); err != nil {
 			cfg.Index.Enabled = false
@@ -184,8 +178,6 @@ func runPlugins(args []string, out, stderr io.Writer) int {
 			prefs := store.Store{Root: cfg.StateDir, Enabled: true}
 			if err := prefs.UpdateRuntimePreferences(func(p *store.RuntimePreferences) error {
 				switch id {
-				case "vim-browser":
-					p.VimMode = &enabled
 				case "xerj":
 					p.IndexEnabled = &enabled
 				}

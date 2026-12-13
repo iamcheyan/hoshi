@@ -24,6 +24,33 @@ func TestReserveKeepsComposerAndBodySeparate(t *testing.T) {
 	}
 }
 
+func TestComposerRepaintsUnchangedRowsWhenHeightChanges(t *testing.T) {
+	var out bytes.Buffer
+	a := bottomAnchor{active: true, width: 80, height: 24, lines: 1, composer: 1}
+	s := screen{out: &out, fd: -1, anchor: &a, composer: 1, bottom: func(int) []string { return []string{"status"} }}
+	one := cellsFor("first")
+	if err := s.redraw(prompt, one, len(one), nil); err != nil {
+		t.Fatal(err)
+	}
+	oldTop := a.height - a.lines - a.composer + 1
+	out.Reset()
+	two := cellsFor("first\nsecond")
+	if err := s.redraw(prompt, two, len(two), nil); err != nil {
+		t.Fatal(err)
+	}
+	newTop := a.height - a.lines - a.composer + 1
+	if newTop != oldTop-1 || !strings.Contains(out.String(), fmt.Sprintf("\x1b[%d;1H\x1b[2K%sfirst", newTop, prompt)) {
+		t.Fatalf("growing composer did not repaint unchanged first row: %q", out.String())
+	}
+	out.Reset()
+	if err := s.redraw(prompt, one, len(one), nil); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), fmt.Sprintf("\x1b[%d;1H\x1b[2K%sfirst", oldTop, prompt)) {
+		t.Fatalf("shrinking composer did not repaint: %q", out.String())
+	}
+}
+
 func TestBackgroundWriterKeepsFillAfterResets(t *testing.T) {
 	theme.SetTheme(theme.Blue())
 	t.Cleanup(func() { theme.Set("default") })

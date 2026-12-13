@@ -32,7 +32,7 @@ func (a *app) xerjSettings() {
 		tr("关闭 · 保留已下载数据", "Turn off · Keep downloaded data", "無効にする · ダウンロード済みデータを保持"),
 		tr("关闭并清除项目检索数据", "Turn off and clear project search data", "無効にしてプロジェクト検索データを削除"),
 	}
-	choice, err := a.editor.Select("XERJ · "+a.xerjModeLabel(), choices)
+	choice, err := a.editor.SelectSetting("XERJ · "+a.xerjModeLabel(), choices)
 	if err != nil || choice < 0 {
 		return
 	}

@@ -13,6 +13,33 @@ import (
 	"github.com/iamcheyan/hoshi/internal/store"
 )
 
+func TestResumeHintUsesSavedSession(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "sessions with space")
+	h := store.Store{PiDir: root, Root: root, Enabled: true}
+	a := app{history: h, session: h.New("test", "model"), lang: "en"}
+	if a.session.InitError != nil {
+		t.Fatal(a.session.InitError)
+	}
+	if err := a.session.Pi.SaveEmpty(); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	a.printResumeHint(&out, "")
+	if !strings.Contains(out.String(), "hoshi --session "+a.session.ID) {
+		t.Fatalf("missing ID: %q", out.String())
+	}
+	out.Reset()
+	a.printResumeHint(&out, root)
+	if !strings.Contains(out.String(), resumeShellArg(a.session.Pi.Path())) {
+		t.Fatalf("missing custom path: %q", out.String())
+	}
+	a.history.Enabled = false
+	out.Reset()
+	a.printResumeHint(&out, "")
+	if out.Len() != 0 {
+		t.Fatalf("temporary session: %q", out.String())
+	}
+}
 func TestStartupSessionAndPrint(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("XDG_STATE_HOME", t.TempDir())

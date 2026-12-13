@@ -40,6 +40,7 @@ type Settings struct {
 	PiProvider                                                                                                     string
 	NPUModelDir, NPUPython                                                                                         string
 	Models                                                                                                         map[string]ModelInfo
+	modelContextWindows                                                                                            map[modelContextKey]int
 	PiDefaultTools                                                                                                 []string
 	PiDefaultToolsSet, PiModelConfigured                                                                           bool
 	PiSessionDir                                                                                                   *string
@@ -126,6 +127,24 @@ func (s Settings) ModelInfo(id string) ModelInfo {
 		}
 	}
 	return ModelInfo{ID: id}
+}
+
+type modelContextKey struct{ provider, model, endpoint string }
+
+// ModelContextWindow uses the legacy explicit override first, then metadata
+// for the selected registry provider, model, and server.
+func (s Settings) ModelContextWindow(id string) int {
+	if window := s.ModelInfo(id).ContextWindow; window > 0 {
+		return window
+	}
+	if s.Provider != "openai" {
+		return 0
+	}
+	provider := s.PiProvider
+	if provider == "" {
+		provider = s.Provider
+	}
+	return s.modelContextWindows[modelContextKey{provider, id, s.Endpoint}]
 }
 
 func canonicalEndpoint(value string) (string, error) {
@@ -255,6 +274,10 @@ func Load(o Options) (Settings, error) {
 	} else {
 		legacyPath = configPath
 	}
+	modelDefaults, err := chat.LoadHoshiModelDefaults()
+	if err != nil {
+		return empty, err
+	}
 	global, project, err := piSettingsLayers(cwd, piPaths...)
 	if err != nil {
 		return empty, err
@@ -280,7 +303,7 @@ func Load(o Options) (Settings, error) {
 	if configPath != "" && legacyPath != "" {
 		legacyOverride = cloneConfigMap(raw)
 	}
-	if err := applyPiSettings(raw, shared, o); err != nil {
+	if err := applyPiSettings(raw, shared, modelDefaults, o); err != nil {
 		return empty, err
 	}
 	mergeSettingsOverride(raw, legacyOverride)
@@ -303,14 +326,33 @@ func Load(o Options) (Settings, error) {
 	configured, err := parseConfig(raw, o)
 	configured.PiDefaultTools = append([]string(nil), shared.DefaultTools...)
 	configured.PiDefaultToolsSet = shared.DefaultToolsSet
-	configured.PiModelConfigured = shared.DefaultModel != "" && (o.Provider == "" || strings.EqualFold(o.Provider, shared.DefaultProvider))
-	configured.PiProvider = shared.DefaultProvider
+	configured.PiModelConfigured = modelDefaults.Model != "" && (o.Provider == "" || strings.EqualFold(o.Provider, modelDefaults.Provider))
+	configured.PiProvider = modelDefaults.Provider
 	if o.Provider != "" {
 		configured.PiProvider = o.Provider
 	}
 	configured.PiSessionDir = shared.SessionDir
 	configured.PiRun = shared.PiRunSettings
-	return configured, err
+	if err != nil {
+		return configured, err
+	}
+	// Index only metadata; no credential resolution or file reads on redraw.
+	models, err := chat.LoadPiModels()
+	if err != nil {
+		return empty, err
+	}
+	configured.modelContextWindows = make(map[modelContextKey]int)
+	for _, model := range models {
+		if model.ContextWindow <= 0 {
+			continue
+		}
+		endpoint, err := canonicalEndpoint(model.Endpoint)
+		if err != nil {
+			continue
+		}
+		configured.modelContextWindows[modelContextKey{model.Provider, model.ID, endpoint}] = model.ContextWindow
+	}
+	return configured, nil
 }
 
 func cloneConfigMap(source map[string]any) map[string]any {
@@ -340,7 +382,7 @@ func mergeSettingsOverride(destination, overrides map[string]any) {
 	}
 }
 
-func applyPiSettings(raw map[string]any, settings piSettings, options Options) error {
+func applyPiSettings(raw map[string]any, settings piSettings, modelDefaults chat.HoshiModelDefaults, options Options) error {
 	set := func(section, key string, value any) {
 		table, _ := raw[section].(map[string]any)
 		if table == nil {
@@ -349,7 +391,7 @@ func applyPiSettings(raw map[string]any, settings piSettings, options Options) e
 		}
 		table[key] = value
 	}
-	provider := strings.TrimSpace(settings.DefaultProvider)
+	provider := strings.TrimSpace(modelDefaults.Provider)
 	if provider != "" && options.Provider == "" {
 		switch strings.ToLower(provider) {
 		case "amazon-bedrock", "bedrock":
@@ -357,9 +399,15 @@ func applyPiSettings(raw map[string]any, settings piSettings, options Options) e
 		case "npu":
 			set("chat", "provider", "npu")
 		default:
-			endpoint, ok := chat.PiProviderEndpoint(provider)
+			endpoint, ok := chat.PiProviderEndpointFromRegistry(provider)
 			if !ok {
-				return errors.New("defaultProvider in settings.json is unsupported by Hoshi; select a supported provider")
+				endpoint, ok = chat.PiProviderEndpoint(provider)
+			}
+			if !ok {
+				return errors.New("defaultProvider in models.json is unsupported by Hoshi; select a supported provider")
+			}
+			if registryEndpoint, exists := chat.PiProviderEndpointFromRegistry(provider); exists {
+				endpoint = registryEndpoint
 			}
 			set("chat", "provider", "openai")
 			openai, _ := settings.Hoshi["openai"].(map[string]any)
@@ -368,17 +416,17 @@ func applyPiSettings(raw map[string]any, settings piSettings, options Options) e
 			}
 		}
 	}
-	if settings.DefaultModel != "" && (options.Provider == "" || strings.EqualFold(options.Provider, settings.DefaultProvider)) {
+	if modelDefaults.Model != "" && (options.Provider == "" || strings.EqualFold(options.Provider, modelDefaults.Provider)) {
 		conversation, _ := raw["chat"].(map[string]any)
 		switch prefer(options.Provider, conversation["provider"]) {
 		case nil, "bedrock", "amazon-bedrock":
-			set("aws", "model_id", settings.DefaultModel)
+			set("aws", "model_id", modelDefaults.Model)
 		case chat.NPUProvider:
 		default:
-			set("openai", "model_id", settings.DefaultModel)
+			set("openai", "model_id", modelDefaults.Model)
 		}
 	}
-	model := settings.DefaultModel
+	model := modelDefaults.Model
 	if options.Model != "" {
 		model = options.Model
 	}
@@ -813,10 +861,6 @@ func (s *Settings) setConversationDir() {
 	if s.Provider == chat.NPUProvider {
 		scope := sha256.Sum256([]byte(s.NPUModelDir))
 		s.ConversationDir = fmt.Sprintf("%s-npu-%x", s.StateDir, scope[:12])
-	}
-	if s.Provider == "openai" {
-		scope := sha256.Sum256([]byte(s.Endpoint))
-		suffix := fmt.Sprintf("-openai-%x", scope[:12])
-		s.ConversationDir = preferExisting(s.StateDir+suffix, filepath.Join(filepath.Dir(s.StateDir), "hanashi"+suffix))
+		return
 	}
 }

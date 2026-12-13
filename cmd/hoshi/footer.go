@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,7 +18,7 @@ func (a *app) footerLines(width int) []string {
 	if line == "" {
 		return nil
 	}
-	return []string{line}
+	return append(a.queueRows(width), line)
 }
 
 func (a *app) headerLine(width int) string {
@@ -47,7 +46,7 @@ func (a *app) modelContextWindow() int {
 }
 
 func configuredContextWindow(cfg store.Settings, id string) int {
-	window := cfg.ModelInfo(id).ContextWindow
+	window := cfg.ModelContextWindow(id)
 	if window == 0 && cfg.Provider == "bedrock" {
 		if model, ok := chat.BedrockPrice(id); ok {
 			return model.Context
@@ -65,11 +64,6 @@ func (a *app) footerView() terminal.Footer {
 	statusRight := ""
 	if a.chatWindow != nil {
 		statusRight = a.chatWindow.BrowseStatus()
-	}
-	if statusRight == "" {
-		if n := len(a.queuedMessages()); n > 0 {
-			statusRight = fmt.Sprintf(a.tr("队列 %d", "queued %d", "キュー %d"), n)
-		}
 	}
 	view := terminal.Footer{
 		Path:          a.workspaceLabel(),

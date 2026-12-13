@@ -70,10 +70,13 @@ func TestResponseSeparatesMutedStatusFromBody(t *testing.T) {
 		a.dispatch([]terminal.Part{{Text: "hello"}})
 		a.dispatch([]terminal.Part{{Text: "/show"}})
 		str := out.String()
-		for _, status := range []string{"Current model: test.model", "Estimated input:", "complete ·", "#1 ·"} {
+		for _, status := range []string{"Current model: test.model", "Estimated input:", "\uf017 <0.1s", "\uf017 #1 ·"} {
 			prefix := ""
 			if color {
-				prefix = "\x1b[90m▸ "
+				prefix = "\x1b[90m"
+				if status == "Estimated input:" || strings.HasPrefix(status, "Current model:") {
+					prefix += "▸ "
+				}
 			}
 			if !strings.Contains(str, prefix+status) {
 				t.Errorf("color=%t: missing status %q in %q", color, status, str)
@@ -82,7 +85,7 @@ func TestResponseSeparatesMutedStatusFromBody(t *testing.T) {
 		if strings.Count(str, "offline reply\n") != 2 || !strings.Contains(str, "\nhello\n") || strings.Count(str, "✦") != 2 {
 			t.Errorf("color=%t: model or user body was styled: %q", color, str)
 		}
-		if color && !strings.Contains(str, "\x1b[1;35m✦\x1b[0m offline reply\n\x1b[90m▸ complete") {
+		if color && !strings.Contains(str, "\x1b[1;35m✦\x1b[0m offline reply\n\n\x1b[90m\uf017 <0.1s") {
 			t.Errorf("assistant marker was not reset before reply/status: %q", str)
 		}
 		if !color && strings.ContainsRune(str, '\x1b') {
@@ -191,8 +194,8 @@ func TestStartupChoicesAreRememberedAndPrivateModeDoesNotOverwrite(t *testing.T)
 	if err != nil || restarted.Provider != "openai" || restarted.Thinking != "off" || restarted.MaxOutput != 512 || restarted.MaxInput != 2048 || restarted.ResponseTimeout != 10*time.Minute || restarted.Stream || !restarted.SaveImages {
 		t.Fatalf("settings not restored: %+v, %v, %s", restarted, err, &out)
 	}
-	if got := (store.Store{Root: restarted.ConversationDir, Enabled: true}).LastModel(); got != "fixture.model" {
-		t.Fatalf("model not remembered: %q (initial=%q endpoint=%q restarted=%q endpoint=%q model=%q output=%q)", got, cfg.ConversationDir, cfg.Endpoint, restarted.ConversationDir, restarted.Endpoint, restarted.Model, out.String())
+	if got := (store.Store{Root: restarted.StateDir, Enabled: true}).LastModel(); got != "fixture.model" {
+		t.Fatalf("model not remembered in shared preferences: %q (state=%q output=%q)", got, restarted.StateDir, out.String())
 	}
 	private, err := store.Load(store.Options{NoHistory: true, Thinking: "on"})
 	if err != nil {
@@ -223,6 +226,25 @@ func TestThinkCommandControlsSubsequentRequests(t *testing.T) {
 		a.dispatch([]terminal.Part{{Text: "hello"}})
 		if len(backend.requests) != i+1 || backend.requests[i].Thinking != mode {
 			t.Fatalf("request did not use %s: %+v", mode, backend.requests)
+		}
+	}
+}
+
+func TestThinkingPreferenceReload(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	cfg, err := store.Load(store.Options{Provider: "openai"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prefs := store.Store{Root: cfg.StateDir, Enabled: true}
+	for _, mode := range []string{"on", "auto", "off"} {
+		if err := prefs.UpdateRuntimePreferences(func(p *store.RuntimePreferences) error { p.Thinking = mode; return nil }); err != nil {
+			t.Fatal(err)
+		}
+		reloaded, err := store.Load(store.Options{Provider: "openai"})
+		if err != nil || string(reloaded.Thinking) != mode {
+			t.Fatalf("%s: %s %v", mode, reloaded.Thinking, err)
 		}
 	}
 }
@@ -347,6 +369,9 @@ func TestSessionInfoResumeNameAndNew(t *testing.T) {
 	a.command("/resume " + saved.ID)
 	if a.session.ID != saved.ID || a.session.Model != saved.Model || a.session.ContextStart != 1 || len(a.session.Turns) != len(saved.Turns) || len(a.draft) != 0 {
 		t.Fatalf("incomplete restoration: %+v", a.session)
+	}
+	if strings.Count(out.String(), "Resumed session:") != 1 {
+		t.Fatalf("resume should report one final status: %s", out.String())
 	}
 	if strings.Count(out.String(), "recorded answer") != len(saved.Turns) {
 		t.Fatalf("restoration omitted history: %s", out.String())

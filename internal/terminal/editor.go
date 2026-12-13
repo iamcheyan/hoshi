@@ -60,8 +60,6 @@ type Editor struct {
 	resumeReader       *transcriptView
 	CanScrollUp        func() bool
 	TranscriptLiveHint func(rows int) string
-	// TranscriptHelp labels the conversation browser and lists its controls.
-	TranscriptHelp     func() string
 	TranscriptEntryRow func(width, visible int) int
 	TranscriptPosition func(topRow int)
 	OnBrowseMode       func(bool)
@@ -97,8 +95,8 @@ type Editor struct {
 	// Color enables subtle ANSI styling on interactive prompts and selectors.
 	Color bool
 	// Placeholder is faint hint text displayed when the interactive draft is empty.
-	Placeholder        string
-	ReadingPlaceholder string
+	Placeholder     string
+	BusyPlaceholder string
 	// IsTransientCommand marks UI commands whose submitted text should neither
 	// enter the transcript nor the arrow/Ctrl+R prompt history.
 	IsTransientCommand func(string) bool
@@ -121,16 +119,24 @@ type Editor struct {
 	// ApprovalNotice temporarily presents a permission request in the chat transcript.
 	ApprovalNotice func(label, prompt string)
 	// RestoreRegion repaints rows covered by a completion overlay.
-	RestoreRegion                func(top, left, width, height int)
-	PaintOverlay                 func(top, left int, rows []string)
-	OnScroll                     func(int)
-	OnScrollLines                func(int)
-	OnCancelScroll               func()
-	OnMouseSelection             func(bool, int, int, int, int)
-	OnTranscriptClick            func(screenRow, screenCol int) bool
-	OnDocumentClick              func(row, width int) bool
-	MouseRows                    func() []string
-	ChatOutput                   io.Writer
+	OnDocumentClick   func(row, width int) bool
+	RestoreRegion     func(top, left, width, height int)
+	PaintOverlay      func(top, left int, rows []string)
+	OnScroll          func(int)
+	OnScrollLines     func(int)
+	OnCancelScroll    func()
+	OnMouseSelection  func(bool, int, int, int, int)
+	OnTranscriptClick func(screenRow, screenCol int) bool
+	OnQueueClick      func(screenRow, screenCol, width, height, footerRows int) bool
+	MouseRows         func() []string
+	ChatOutput        io.Writer
+	// InlineSelection replaces the current transcript picker and commits its outcome.
+	InlineSelection func(rows []string, outcome string) error
+	// MenuCommand is the command a selector popup stands in for (e.g. "/model");
+	// the popup renders it in the prompt row while filtering.
+	MenuCommand                  string
+	MenuBackLabel                string
+	MenuBackRequested            bool
 	PaintBody                    func()
 	FrameInvalidation            uint64
 	activeScreen                 *screen
@@ -215,6 +221,9 @@ func (e *Editor) handleTranscriptMouse(k key, text string) bool {
 		return false
 	}
 	col, row, ok := mousePosition(text)
+	if ok && k == keyMousePress && e.OnQueueClick != nil && e.anchor.active && e.OnQueueClick(row, col, e.anchor.width, e.anchor.height, e.anchor.lines) {
+		return true
+	}
 	top, bottom := e.BodyRegion()
 	if !ok || e.Transcript == nil || !e.InAltScreen {
 		return true
@@ -336,15 +345,6 @@ func (e *Editor) SetBottom(lines func(int) []string) {
 // installs a background-aware writer here.
 func (e *Editor) SetOutput(w io.Writer) { e.out = w }
 
-func (e *Editor) SetReadingMode(reading bool, placeholder string) {
-	if e == nil || e.activeScreen == nil {
-		return
-	}
-	e.activeScreen.reading = reading
-	e.activeScreen.readingPlaceholder = placeholder
-	e.activeScreen.composerRows = nil
-}
-
 // InvalidateFrame forces the active composer and popup to repaint after an
 // owning full-screen frame was cleared or reconstructed.
 func (e *Editor) InvalidateFrame() {
@@ -444,6 +444,10 @@ func (e *Editor) PaintBottom() {
 	width, height, err := term.GetSize(s.fd)
 	if err != nil || width == 0 || height == 0 {
 		width, height = 80, 24
+	}
+	// Footer refreshes must not collapse a multi-line draft to the default.
+	if e.activeScreen != nil && e.anchor.active {
+		s.composer = e.anchor.composer
 	}
 	s.reserve(width, height)
 	e.PaintTop()
@@ -547,8 +551,8 @@ func (e *Editor) ResetHistory(texts []string, editText func(string) string) {
 	}
 }
 
-// Read edits initial until Enter, Ctrl+C (ErrInterrupted), or EOF. Esc then
-// Enter inserts a newline. Ctrl+G calls paste synchronously, only on request.
+// Read edits initial until Enter, Ctrl+C (ErrInterrupted), or EOF. Esc toggles
+// reading or dismisses a menu. Ctrl+G calls paste synchronously, only on request.
 // The optional onError callback reports paste errors above the redrawn draft;
 // if it writes to the terminal, it should end its message with a newline.
 // Read restores terminal mode before returning. The caller owns any later
@@ -558,7 +562,7 @@ func (e *Editor) Read(initial []Part, paste func() (chat.Image, error), onError 
 	e.input.fd = fd
 	e.input.alt = false
 	interactive := term.IsTerminal(fd)
-	s := screen{out: e.out, fd: fd, bottom: e.bottom, top: e.top, anchor: &e.anchor, color: e.Color, placeholder: e.Placeholder, header: e.HeaderRows, composer: e.ComposerRows, restore: e.RestoreFrame, restoreRegion: e.RestoreRegion, paintOverlay: e.PaintOverlay, paintBody: e.PaintBody, frameInvalidation: e.FrameInvalidation, readingPlaceholder: e.ReadingPlaceholder}
+	s := screen{out: e.out, fd: fd, bottom: e.bottom, top: e.top, anchor: &e.anchor, color: e.Color, placeholder: e.Placeholder, header: e.HeaderRows, composer: e.ComposerRows, restore: e.RestoreFrame, restoreRegion: e.RestoreRegion, paintOverlay: e.PaintOverlay, paintBody: e.PaintBody, frameInvalidation: e.FrameInvalidation}
 	e.activeScreen = &s
 	defer func() { e.activeScreen = nil }()
 	if interactive {
@@ -567,13 +571,13 @@ func (e *Editor) Read(initial []Part, paste func() (chat.Image, error), onError 
 			return nil, err
 		}
 		defer func() {
-			_, disableErr := io.WriteString(e.out, "\x1b[?2004l")
+			_, disableErr := io.WriteString(e.out, "\x1b[?2004l\x1b[?1004l")
 			restoreErr := term.Restore(fd, state)
 			if restoreErr != nil || disableErr != nil {
 				err = errors.Join(err, restoreErr, disableErr)
 			}
 		}()
-		if _, err := io.WriteString(e.out, "\x1b[?2004h"); err != nil {
+		if _, err := io.WriteString(e.out, "\x1b[?2004h\x1b[?1004h"); err != nil {
 			return nil, err
 		}
 		defer e.enableReaderMouse()()
@@ -604,6 +608,7 @@ func (e *Editor) Read(initial []Part, paste func() (chat.Image, error), onError 
 	browse := interactive && e.BrowserPolicy != nil && e.Transcript != nil
 	var suggestions []Completion
 	selected := 0
+	preferredColumn := -1
 	previous, dismissed := "", ""
 	report := func(err error) error {
 		if onError == nil {
@@ -617,8 +622,12 @@ func (e *Editor) Read(initial []Part, paste func() (chat.Image, error), onError 
 		onError(err)
 		return nil
 	}
+	resizeComposer := func() error {
+		s.suggestions = nil
+		return s.redraw(prompt, d.cells, d.pos, label)
+	}
 	if browse && e.resumeReader != nil {
-		if err := e.browseTranscript(fd); err != nil {
+		if err := e.browseTranscriptUntil(fd, nil, nil, nil, keyIgnore, resizeComposer); err != nil {
 			return nil, err
 		}
 	}
@@ -684,6 +693,13 @@ func (e *Editor) Read(initial []Part, paste func() (chat.Image, error), onError 
 			}
 			return nil, err
 		}
+		if k == keyFocusIn || k == keyFocusOut {
+			if k == keyFocusIn {
+				s.composerRows = nil
+				s.popupRows = nil
+			}
+			continue
+		}
 		if k == 0x1b {
 			e.wheelScrollInterrupted(k)
 		}
@@ -693,8 +709,8 @@ func (e *Editor) Read(initial []Part, paste func() (chat.Image, error), onError 
 		if e.handleTranscriptMouse(k, text) {
 			continue
 		}
-		if browse && e.startsReading(k, len(suggestions) > 0) {
-			if err := e.browseTranscriptUntil(fd, nil, nil, nil, k); err != nil {
+		if browse && e.startsReading(k, len(suggestions) > 0 || search != nil) {
+			if err := e.browseTranscriptUntil(fd, nil, nil, nil, k, resizeComposer); err != nil {
 				return nil, errors.Join(err, s.finish())
 			}
 			continue
@@ -798,6 +814,9 @@ func (e *Editor) Read(initial []Part, paste func() (chat.Image, error), onError 
 		if k != keyUp && k != keyDown && k != keyIgnore && k != 0x1b {
 			h = len(e.history)
 		}
+		if k != keyUp && k != keyDown {
+			preferredColumn = -1
+		}
 		switch k {
 		case 0x1b:
 			chord = false
@@ -820,7 +839,7 @@ func (e *Editor) Read(initial []Part, paste func() (chat.Image, error), onError 
 					return nil, err
 				}
 				e.OnScroll(0)
-				echo := screen{out: e.ChatOutput, color: e.Color, promptOnSubmit: true}
+				echo := screen{out: e.ChatOutput, color: e.Color, promptOnSubmit: true, transcriptOutput: true}
 				err = echo.submit(d.cells, label, false)
 			} else {
 				err = s.submit(d.cells, label, interactive)
@@ -864,9 +883,6 @@ func (e *Editor) Read(initial []Part, paste func() (chat.Image, error), onError 
 						return nil, err
 					}
 					idx, selErr := e.Select("Complete", candidates)
-					if e.RestoreFrame != nil {
-						e.RestoreFrame()
-					}
 					if selErr == nil && idx >= 0 && idx < len(candidates) {
 						choice := candidates[idx]
 						if left, _, ok := strings.Cut(choice, " · "); ok {
@@ -934,6 +950,10 @@ func (e *Editor) Read(initial []Part, paste func() (chat.Image, error), onError 
 			d.remove(d.pos)
 		case keyUp:
 			previous := h - 1
+			width, _ := terminalSize(fd)
+			if moveDraftVertical(&d, prompt, width, label, -1, &preferredColumn) {
+				break
+			}
 			for previous >= 0 && e.history[previous].command {
 				previous--
 			}
@@ -946,6 +966,10 @@ func (e *Editor) Read(initial []Part, paste func() (chat.Image, error), onError 
 				d.recallDraft(e.history[h].draft())
 			}
 		case keyDown:
+			width, _ := terminalSize(fd)
+			if moveDraftVertical(&d, prompt, width, label, 1, &preferredColumn) {
+				break
+			}
 			if h < len(e.history) {
 				h++
 				for h < len(e.history) && e.history[h].command {

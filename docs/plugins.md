@@ -1,14 +1,13 @@
 # Hoshi 插件
 
-插件是独立的可选 ZIP，不嵌入主程序。网页聊天（`hoshi --web`）是内置功能，页面资源已编入主程序，不再作为插件发布。每次正式 Release 发布六个平台的 Hoshi 主程序、以下八个插件包和覆盖全部十四个文件的 `SHA256SUMS`。
+插件是独立的可选 ZIP，不嵌入主程序。网页聊天（`hoshi --web`）和 Vim 浏览模式已集成在 Hoshi 核心中，不再作为插件发布。每次正式 Release 发布六个平台的 Hoshi 主程序、以下插件包和覆盖全部文件的 `SHA256SUMS`。
 
 | 插件 | Release 资产 | 内容 |
 | --- | --- | --- |
-| 阅读模式（插件 ID `vim-browser`） | `hoshi-plugin-vim-browser.zip` | `plugins/vim-browser/browser.json` 浏览行为与生成中快捷键配置 |
 | Ollama 模型搜索（插件 ID `ollama-model-search`） | `hoshi-plugin-ollama-model-search.zip` | `plugins/ollama-model-search/search.json` 官方模型库搜索入口；下载由本机 Ollama API 完成 |
 | XERJ | `hoshi-plugin-xerj-{os}-{arch}.zip` | 对应平台的 XERJ 可执行文件、上游许可证和发行说明 |
 
-`os` 为 `linux`、`darwin` 或 `windows`，`arch` 使用 Go 的 `amd64` 或 `arm64`，共六种组合。阅读模式和 Ollama 模型搜索的资源包适用于所有平台。
+`os` 为 `linux`、`darwin` 或 `windows`，`arch` 使用 Go 的 `amd64` 或 `arm64`，共六种组合。Ollama 模型搜索的资源包适用于所有平台。
 
 ## 安装和管理
 
@@ -16,8 +15,6 @@
 
 ```bash
 hoshi plugins list
-hoshi plugins install vim-browser
-hoshi plugins enable vim-browser
 hoshi plugins install xerj
 hoshi plugins enable xerj
 hoshi plugins install ollama-model-search
@@ -29,10 +26,10 @@ hoshi plugins enable ollama-model-search
 离线安装或指定版本：
 
 ```bash
-hoshi plugins install --file ./hoshi-plugin-vim-browser.zip vim-browser
-hoshi plugins install --tag v0.1.0 vim-browser
-hoshi plugins disable vim-browser
-hoshi plugins remove vim-browser
+hoshi plugins install --file ./hoshi-plugin-ollama-model-search.zip ollama-model-search
+hoshi plugins install --tag v0.1.0 ollama-model-search
+hoshi plugins disable ollama-model-search
+hoshi plugins remove ollama-model-search
 ```
 
 `--tag` 的值应替换为实际发布标签。Windows 和 macOS 的 XERJ 离线安装也应选取本机平台包。插件状态默认位于 `~/.local/state/hoshi/plugins`，设置了绝对路径 `XDG_STATE_HOME` 时位于该目录下的 `hoshi/plugins`。主程序更新不代表插件自动更新。
@@ -41,9 +38,9 @@ hoshi plugins remove vim-browser
 
 网页聊天不属于插件：页面资源内嵌在 `internal/webchat/page.html`，`--web` 的 HTTP 服务、回环地址限制、会话存储、模型调用与安全检查都由主程序实现。用 `/web` 或设置菜单开启，无需安装任何插件。
 
-Ollama 模型搜索插件提供官方 Ollama Library 搜索配置。在本机 Ollama 的模型菜单中启用后，可搜索模型名称和简介，再通过 Ollama 本机 API 拉取并选择模型。缺失或停用插件时不会显示搜索入口；已有模型列表和手动输入模型 ID 不依赖此插件。
+启用 Ollama 模型搜索插件后，可以在 `/model` 的「Ollama 在线模型库」搜索、选标签和后台下载。当前连接的是云端模型也可以下载到本机。完整操作见 [Ollama 在线模型库使用说明](ollama-model-library.md)。
 
-阅读模式（插件 ID `vim-browser`）拆出的是浏览按键及行为配置资源。普通界面向上滚动或按 Esc 会进入阅读视图，滚到最底部或再次按 Esc 返回普通界面。生成期间向上滚动或按 Esc 可阅读上下文，Ctrl+C 中断生成。终端输入循环、只读会话浏览器、滚动与渲染基础机制仍在核心；并未把整个终端浏览实现迁移为动态模块。
+阅读模式（Vim 浏览）已集成在 Hoshi 核心中，通过配置项 `vim_mode = true` 启用。普通界面向上滚动或按 Esc 会进入阅读视图，滚到最底部或再次按 Esc 返回普通界面。生成期间向上滚动或按 Esc 可阅读上下文，Ctrl+C 中断生成。
 
 XERJ 是 `executable` 插件，包含固定 `1.0.0-rc.105` 版上游程序。运行时直接使用已安装且显式启用的插件入口，安装后不会再自动下载 XERJ runtime。项目索引和检索接线仍由宿主负责；插件管理与项目索引数据清理是不同操作。
 
@@ -54,15 +51,15 @@ XERJ 是 `executable` 插件，包含固定 `1.0.0-rc.105` 版上游程序。运
 ```json
 {
   "schema_version": 1,
-  "id": "vim-browser",
-  "name": "阅读模式",
+  "id": "ollama-model-search",
+  "name": "Ollama 模型搜索",
   "version": "0.1.0",
   "kind": "assets",
   "host_api": 1,
   "platforms": ["linux/amd64", "linux/arm64", "windows/amd64", "windows/arm64", "darwin/amd64", "darwin/arm64"],
-  "entry": "browser.json",
-  "files": [{"path": "browser.json", "size": 123, "sha256": "<64 hexadecimal characters>"}],
-  "description": "Optional reading-mode navigation resources",
+  "entry": "search.json",
+  "files": [{"path": "search.json", "size": 123, "sha256": "<64 hexadecimal characters>"}],
+  "description": "Search the Ollama Library and download selected models",
   "license": "NOASSERTION"
 }
 ```

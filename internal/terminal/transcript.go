@@ -39,10 +39,9 @@ func ParseBrowserPolicy(data []byte) (BrowserPolicy, error) {
 	return p, nil
 }
 
-// DefaultBrowserPolicy is the built-in read-only navigation used when the
-// optional vim-browser plugin supplies no bindings. It keeps explicit browsing
-// (Esc while browsing is enabled, or opening a session from /resume) working
-// without requiring the plugin, while plugins can still override every key.
+// DefaultBrowserPolicy is the built-in read-only navigation for session
+// browsing. It keeps explicit browsing (Esc while browsing is enabled, or
+// opening a session from /resume) working with Vim-style keybindings.
 func DefaultBrowserPolicy() BrowserPolicy {
 	return BrowserPolicy{Bindings: map[string]string{
 		"q": "quit", "i": "quit", "I": "quit", "a": "quit", "A": "quit", "o": "quit", "O": "quit",
@@ -98,6 +97,8 @@ func (e *Editor) enableReaderMouse() func() {
 
 func (e *Editor) startsReading(k key, menu bool) bool {
 	switch k {
+	case 0x1b:
+		return !menu
 	case keyWheelUp:
 		return !e.wheelScrollInterrupted(k)
 	case keyPageUp, keyPageDown:
@@ -229,13 +230,13 @@ func (e *Editor) BrowseTranscript(transcript func(int) string) (err error) {
 
 var errBusyBrowserPaused = errors.New("busy conversation browser paused for a prompt")
 
-// browseTranscript uses a temporary screen so the conversation and draft on
-// the main screen stay exactly where they were when browsing began.
+// The full-screen reader borrows the chat body; the inline reader uses a
+// temporary alternate buffer so it does not disturb the inline draft.
 func (e *Editor) browseTranscript(fd int) error {
-	return e.browseTranscriptUntil(fd, nil, nil, nil, keyIgnore)
+	return e.browseTranscriptUntil(fd, nil, nil, nil, keyIgnore, nil)
 }
 
-func (e *Editor) browseTranscriptUntil(fd int, pause <-chan bool, stop <-chan struct{}, interrupt func(), initial key) (err error) {
+func (e *Editor) browseTranscriptUntil(fd int, pause <-chan bool, stop <-chan struct{}, interrupt func(), initial key, resizeComposer func() error) (err error) {
 	if e.BrowserPolicy == nil || e.Transcript == nil {
 		return errors.New("conversation browser unavailable")
 	}
@@ -254,22 +255,26 @@ func (e *Editor) browseTranscriptUntil(fd int, pause <-chan bool, stop <-chan st
 			}
 		}
 		e.input.alt = false
-		e.SetReadingMode(false, "")
 		if e.OnBrowseMode != nil {
 			e.OnBrowseMode(false)
 		}
 		var restore error
 		if !e.InAltScreen {
 			_, restore = io.WriteString(e.out, "\x1b[?1049l")
-		} else if e.RestoreFrame != nil {
+		} else if !e.anchor.active && e.RestoreFrame != nil {
 			e.RestoreFrame()
 		}
-		if e.anchor.active {
+		if !e.InAltScreen && e.anchor.active {
 			// DECSTBM can be shared by the main and alternate buffers.
 			_, margin := fmt.Fprintf(e.out, "\x1b7\x1b[%d;%dr\x1b8", e.anchor.topLines+1, e.anchor.height-e.anchor.lines-e.anchor.composer)
 			restore = errors.Join(restore, margin)
 		}
 		restoreMouse()
+		if e.InAltScreen && e.anchor.active && e.activeScreen != nil {
+			s := e.activeScreen
+			_, cursor := fmt.Fprintf(e.out, "\x1b[%d;%dH", e.RegionBottom()+1+s.row, 1+s.col)
+			restore = errors.Join(restore, cursor)
+		}
 		_, cursorStyle := io.WriteString(e.out, "\x1b[5 q")
 		_, show := io.WriteString(e.out, "\x1b[?25h")
 		restore = errors.Join(restore, cursorStyle)
@@ -279,14 +284,13 @@ func (e *Editor) browseTranscriptUntil(fd int, pause <-chan bool, stop <-chan st
 	if !resumingReader {
 		enter := "\x1b[?25l\x1b[?1049h\x1b[?25l\x1b[r"
 		if e.InAltScreen {
-			enter = "\x1b[?25l\x1b[H\x1b[2J\x1b[r"
+			enter = "\x1b[?25l"
 		}
 		if _, err = io.WriteString(e.out, enter); err != nil {
 			return err
 		}
 	}
 	restoreMouse = e.enableReaderMouse()
-	e.SetReadingMode(true, e.ReadingPlaceholder)
 	_, _ = io.WriteString(e.out, "\x1b[2 q")
 	if e.OnBrowseMode != nil {
 		e.OnBrowseMode(true)
@@ -297,8 +301,15 @@ func (e *Editor) browseTranscriptUntil(fd int, pause <-chan bool, stop <-chan st
 		e.resumeReader = nil
 	}
 	viewState = &v
-	var width int
+	var width, previousTop int
 	var previous []string
+	var exportNotice string
+	fullscreenReading := false
+	if e.InAltScreen && e.activeScreen != nil {
+		if err := e.activeScreen.clearPopup(); err != nil {
+			return err
+		}
+	}
 
 	lastTranscriptRefresh := time.Now()
 redraw:
@@ -311,16 +322,36 @@ redraw:
 		}
 		w, height := terminalSize(fd)
 		var footer []string
-		if e.bottom != nil && height >= 3 {
+		if !fullscreenReading && !e.InAltScreen && e.bottom != nil && height >= 3 {
 			footer = e.bottom(w)
 			if len(footer) >= height-1 {
 				footer = nil
 			}
 		}
-		topRows := 0
-		promptRow := height - len(footer)
-		visible := max(1, promptRow-1)
+		topRows, bodyRows := 0, height-len(footer)
+		if e.InAltScreen && !fullscreenReading {
+			if s := e.activeScreen; resizeComposer != nil && s != nil && (s.lastWidth != w || s.lastHeight != height) {
+				if err := resizeComposer(); err != nil {
+					return err
+				}
+			}
+			if top, bottom := e.BodyRegion(); top > 0 && bottom >= top {
+				topRows, bodyRows = top-1, min(height, bottom)-top+1
+			} else if e.ComposerRows > 0 {
+				bodyRows = height - e.ComposerRows
+			}
+			bodyRows = max(1, bodyRows)
+		}
+		notice := exportNotice
+		if notice == "" && v.newRowsBelow > 0 && !v.followLatest && e.TranscriptLiveHint != nil {
+			notice = e.TranscriptLiveHint(v.newRowsBelow)
+		}
+		visible := bodyRows
+		if (!e.InAltScreen || notice != "") && bodyRows > 1 {
+			visible--
+		}
 		if width != w {
+			previous = nil
 			width = w
 			previousRows := len(v.rows)
 			v.rows = e.transcriptRows(width)
@@ -363,7 +394,7 @@ redraw:
 		clampTranscriptViewport(&v, visible)
 		var frame strings.Builder
 		frame.WriteString("\x1b[?25l")
-		lines := make([]string, height)
+		lines := make([]string, bodyRows)
 		for i, row := range v.rows[v.top:min(v.top+visible, len(v.rows))] {
 			absolute := v.top + i
 			if e.mouseSelecting {
@@ -374,34 +405,23 @@ redraw:
 			if absolute == v.row && !v.visual && !e.mouseSelecting && !v.viewportDetached && e.Color {
 				row = highlightTranscriptRow(row, width)
 			}
-			lines[topRows+i] = row
+			lines[i] = row
 		}
-		if promptRow > 1 && width > 1 {
-			help := ""
-			if e.TranscriptHelp != nil && width > 2 {
-				help = truncatePlain(singleLine(e.TranscriptHelp()), width-2)
-			}
-			if v.newRowsBelow > 0 && !v.followLatest && e.TranscriptLiveHint != nil {
-				help = truncatePlain(singleLine(e.TranscriptLiveHint(v.newRowsBelow)+" · "+help), width-2)
-			}
+		if notice != "" && visible < bodyRows {
+			line := truncatePlain(singleLine(notice), max(0, width-1))
 			if e.Color {
-				pal := theme.Current()
-				help = "\x1b[" + pal.Prompt + "m‹ \x1b[39m\x1b[" + pal.Info + "m" + help + "\x1b[0m"
-			} else {
-				help = "‹ " + help
+				line = "\x1b[" + theme.Current().Info + "m" + line + "\x1b[0m"
 			}
-			lines[promptRow-1] = help
+			lines[visible] = line
 		}
-		for i, line := range footer {
-			lines[promptRow+i] = line
-		}
+		lines = append(lines, footer...)
 		for i, line := range lines {
-			if len(previous) != len(lines) || previous[i] != line {
-				fmt.Fprintf(&frame, "\x1b[%d;1H\x1b[2K%s", i+1, line)
+			if previousTop != topRows || len(previous) != len(lines) || previous[i] != line {
+				fmt.Fprintf(&frame, "\x1b[%d;1H\x1b[2K%s", topRows+i+1, line)
 			}
 		}
-		previous = lines
-		if e.top != nil {
+		previous, previousTop = lines, topRows
+		if !e.InAltScreen && e.top != nil {
 			appendTopOverlay(&frame, e.top(w), w, height)
 		}
 		if v.row >= v.top && v.row < v.top+visible {
@@ -433,6 +453,7 @@ redraw:
 				}
 				newWidth, newHeight := terminalSize(fd)
 				if newWidth != w || newHeight != height {
+					previous = nil
 					continue redraw
 				}
 				if ready {
@@ -464,6 +485,12 @@ redraw:
 		if readErr != nil {
 			return readErr
 		}
+		if k == keyFocusIn || k == keyFocusOut {
+			if k == keyFocusIn {
+				previous = nil
+			}
+			continue
+		}
 		if k == 0x1b {
 			e.wheelScrollInterrupted(k)
 		}
@@ -476,10 +503,23 @@ redraw:
 			}
 			continue
 		}
+		if k == keyText && (text == "f" || text == "F") {
+			fullscreenReading = !fullscreenReading
+			previous = nil
+			continue
+		}
 		page := max(1, visible-1)
 		if k == keyMousePress || k == keyMouseDrag || k == keyMouseRelease {
 			col, row, ok := mousePosition(text)
 			if !ok {
+				continue
+			}
+			footerRows := len(footer)
+			if e.InAltScreen {
+				footerRows = e.anchor.lines
+			}
+			if k == keyMousePress && e.OnQueueClick != nil && e.OnQueueClick(row, col, w, height, footerRows) {
+				previous = nil
 				continue
 			}
 			if k == keyMousePress {
@@ -536,9 +576,7 @@ redraw:
 			if exportErr != nil {
 				return exportErr
 			}
-			if _, err = fmt.Fprintf(e.out, "\x1b[H\x1b[2JExported session to %s", cleanText(path)); err != nil {
-				return err
-			}
+			exportNotice = "Exported session to " + cleanText(path)
 			continue
 		}
 		if k == keyText && (text == "v" || text == "V") {

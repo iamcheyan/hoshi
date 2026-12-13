@@ -11,6 +11,20 @@ import (
 	"github.com/iamcheyan/hoshi/internal/theme"
 )
 
+func TestEnsureBlankLine(t *testing.T) {
+	for _, input := range []string{"answer", "answer\n", "answer\n\n", "answer\n\x1b[0m \n"} {
+		var out bytes.Buffer
+		v := NewChatWindow(&out, func() (int, int, int) { return 80, 1, 20 })
+		_, _ = v.Write([]byte(input))
+		v.EnsureBlankLine()
+		v.EnsureBlankLine()
+		_, _ = v.Write([]byte("summary\n"))
+		got := ansi.Strip(v.Transcript(80))
+		if got != "answer\n\nsummary" && got != "answer\n \nsummary" {
+			t.Errorf("input %q: %q", input, got)
+		}
+	}
+}
 func TestChatWindowAppendsStreamingRowsAndScrollsIndependently(t *testing.T) {
 	var out bytes.Buffer
 	w, h, top := 80, 5, 2
@@ -41,9 +55,13 @@ func TestChatWindowAppendsStreamingRowsAndScrollsIndependently(t *testing.T) {
 func TestAuthorizationPromptIsReplacedByOneTranscriptAuditLine(t *testing.T) {
 	var out bytes.Buffer
 	v := NewChatWindow(&out, func() (int, int, int) { return 80, 1, 12 })
+	_, _ = v.Write([]byte("assistant reply"))
 	v.SetApprovalNotice("! Permission requested\n! edit · /tmp/output.txt", "? Allow once? [y/N]")
 	if got := v.Transcript(80); !strings.Contains(got, "Permission requested") || !strings.Contains(got, "Allow once?") {
 		t.Fatalf("temporary authorization prompt missing: %q", got)
+	}
+	if got := v.Transcript(80); !strings.Contains(got, "assistant reply\n\n! Permission requested") {
+		t.Fatalf("authorization prompt is not separated from transcript: %q", got)
 	}
 	v.SetApprovalNotice("", "")
 	_, _ = v.Write([]byte("✓ Approved once · edit · /tmp/output.txt\n"))

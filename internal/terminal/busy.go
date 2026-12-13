@@ -11,7 +11,7 @@ import (
 )
 
 func busyBrowserAction(policy *BrowserPolicy, k key, text string) string {
-	if k == 3 || k == 0x1b {
+	if k == 3 {
 		return "interrupt"
 	}
 	return ""
@@ -31,20 +31,34 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 	}
 	defer term.Restore(fd, state)
 	defer e.enableReaderMouse()()
-	_, _ = io.WriteString(e.out, "\x1b[?2004h")
-	defer io.WriteString(e.out, "\x1b[?2004l")
+	_, _ = io.WriteString(e.out, "\x1b[?2004h\x1b[?1004h")
+	defer io.WriteString(e.out, "\x1b[?2004l\x1b[?1004l")
 	s := screen{out: e.out, fd: fd, bottom: e.bottom, top: e.top, anchor: &e.anchor, color: e.Color, placeholder: e.Placeholder, header: e.HeaderRows, composer: e.ComposerRows, restore: e.RestoreFrame, restoreRegion: e.RestoreRegion, paintOverlay: e.PaintOverlay, paintBody: e.PaintBody}
+	if e.BusyPlaceholder != "" {
+		s.placeholder = e.BusyPlaceholder
+	}
 	e.activeScreen = &s
 	defer func() { e.activeScreen = nil }()
 	paused := false
 	d := newDraft(*saved)
 	defer func() { *saved = d.parts() }()
-	repaint := func() error {
+	selected, dismissed := 0, ""
+	preferredColumn := -1
+	drawDraft := func(complete bool) error {
 		unlock := uiLock()
 		defer unlock()
 		if e.ComposerRows == 0 {
 			return nil
 		}
+		s.suggestions = nil
+		if complete && e.Suggest != nil && d.plainSingleLine() && d.pos == len(d.cells) {
+			current := d.plainText()
+			if current != dismissed {
+				s.suggestions = e.Suggest(current)
+			}
+		}
+		selected = min(selected, max(0, len(s.suggestions)-1))
+		s.selected = selected
 		lead := prompt
 		if !e.BusyStarted.IsZero() && e.BusyLabel != "" {
 			elapsed := time.Since(e.BusyStarted)
@@ -57,6 +71,7 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 		}
 		return s.redraw(lead, d.cells, d.pos, e.draftLabel)
 	}
+	repaint := func() error { return drawDraft(true) }
 	if err := repaint(); err != nil {
 		return err
 	}
@@ -66,13 +81,17 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 		}
 		previousTranscript, previousExport := e.Transcript, e.TranscriptExport
 		e.Transcript, e.TranscriptExport = previousTranscript, nil
-		browseErr := e.browseTranscriptUntil(fd, pause, stop, interrupt, initial)
+		browseErr := e.browseTranscriptUntil(fd, pause, stop, interrupt, initial, func() error { return drawDraft(false) })
 		e.Transcript, e.TranscriptExport = previousTranscript, previousExport
 		if e.resumeReader != nil && e.InAltScreen {
 			return browseErr
 		}
-		s.composerRows = nil
-		e.PaintTop()
+		if !e.InAltScreen {
+			s.composerRows = nil
+			s.popupRows = nil
+			s.popupHeight = 0
+			e.PaintTop()
+		}
 		if after != nil {
 			after()
 		}
@@ -131,6 +150,16 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 		if readErr != nil {
 			return readErr
 		}
+		if k == keyFocusIn || k == keyFocusOut {
+			if k == keyFocusIn {
+				s.composerRows = nil
+				s.popupRows = nil
+				if err := repaint(); err != nil {
+					return err
+				}
+			}
+			continue
+		}
 		if k == keyBrowse {
 			continue
 		}
@@ -160,10 +189,71 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 			}
 			continue
 		}
+		if (k == keyWheelUp || k == keyWheelDown) && e.scrollChat(k) {
+			continue
+		}
+		if len(s.suggestions) > 0 {
+			switch k {
+			case keyUp:
+				selected = (selected + len(s.suggestions) - 1) % len(s.suggestions)
+				if err := repaint(); err != nil {
+					return err
+				}
+				continue
+			case keyDown:
+				selected = (selected + 1) % len(s.suggestions)
+				if err := repaint(); err != nil {
+					return err
+				}
+				continue
+			case '\t', '\r', '\n':
+				d.recall(s.suggestions[selected].Value)
+				dismissed = d.plainText()
+				selected = 0
+				if k == '\t' {
+					if err := repaint(); err != nil {
+						return err
+					}
+					continue
+				}
+			case 0x1b:
+				dismissed = d.plainText()
+				if err := repaint(); err != nil {
+					return err
+				}
+				continue
+			}
+		}
 		if e.scrollChat(k) {
 			continue
 		}
 		if e.BusyQueue != nil && k != 3 && k != 0x1b {
+			if k == keyUp || k == keyDown {
+				width, _ := terminalSize(fd)
+				direction := -1
+				if k == keyDown {
+					direction = 1
+				}
+				moveDraftVertical(&d, prompt, width, e.draftLabel, direction, &preferredColumn)
+				if err := repaint(); err != nil {
+					return err
+				}
+				continue
+			}
+			preferredColumn = -1
+			if k == '\r' || k == '\n' {
+				if d.plainSingleLine() && len(d.plainText()) > 0 && d.plainText()[0] == '/' && d.plainText() != "/queue restore" {
+					// Commands belong to the idle editor; preserve them as its draft.
+					if err := repaint(); err != nil {
+						return err
+					}
+					continue
+				}
+			}
+			if k == keyText || k == keyPaste || k == 127 || k == keyBackspace {
+				dismissed = ""
+				selected = 0
+			}
 			if !e.busyKeyDraft(k, text, &d) {
 				if interrupt != nil {
 					interrupt()
@@ -181,6 +271,9 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 				interrupt()
 			}
 			continue
+		}
+		if k == 0x1b {
+			continue // Escape never interrupts a generation.
 		}
 		if k != keyIgnore {
 			e.input.enqueue(k, text)

@@ -13,7 +13,7 @@ import (
 )
 
 // AgentDir resolves Pi's agent configuration directory: PI_CODING_AGENT_DIR or
-// ~/.pi/agent.
+// ~/.pi/agent. It is used for Pi session compatibility only.
 func AgentDir() string {
 	if dir := os.Getenv("PI_CODING_AGENT_DIR"); dir != "" {
 		return resolvePath(dir, "")
@@ -23,6 +23,23 @@ func AgentDir() string {
 		return ""
 	}
 	return filepath.Join(home, ".pi", "agent")
+}
+
+// HoshiConfigDir resolves Hoshi's user configuration directory.
+func HoshiConfigDir() string {
+	if configHome := os.Getenv("XDG_CONFIG_HOME"); configHome != "" {
+		return filepath.Join(configHome, "hoshi")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, ".config", "hoshi")
+}
+
+// ModelsConfigPath returns Hoshi's Pi-compatible model registry path.
+func ModelsConfigPath() string {
+	return filepath.Join(HoshiConfigDir(), "models.json")
 }
 
 // SessionsRoot is Pi's sessions directory (agentDir/sessions).

@@ -48,9 +48,6 @@ func (b *NPU) sendOnce(ctx context.Context, req Request, onText func(string)) Re
 	if len(req.Images) != 0 {
 		return fail(errors.New("the Intel NPU backend supports text only"))
 	}
-	if req.Thinking == ThinkingOn {
-		return fail(errors.New("Intel NPU uses the model's reasoning defaults; use /think auto or /think off"))
-	}
 	if runtime.GOARCH != "amd64" || (runtime.GOOS != "linux" && runtime.GOOS != "windows") {
 		return fail(errors.New("Intel NPU inference requires an x86-64 Linux or Windows host"))
 	}
@@ -118,7 +115,15 @@ func (b *NPU) generate(ctx context.Context, messages []map[string]string, req Re
 		stripper = newThinkStripper(onText)
 		deliver = stripper.Write
 	}
+	var tagged *thinkStripper
+	if req.Thinking != ThinkingOff {
+		reply.onThinking = req.OnThinking
+		tagged = &thinkStripper{onText: func(s string) { reply.append(s, onText) }, onThinking: reply.appendThinking}
+	}
 	finish := func(stop string, err error) Result {
+		if tagged != nil {
+			tagged.Flush()
+		}
 		if stripper != nil {
 			stripper.Flush()
 		}
@@ -142,7 +147,11 @@ func (b *NPU) generate(ctx context.Context, messages []map[string]string, req Re
 		if event.Error != "" {
 			return finish("error", npuError(event.Error))
 		}
-		reply.append(event.Text, deliver)
+		if tagged != nil {
+			tagged.Write(event.Text)
+		} else {
+			reply.append(event.Text, deliver)
+		}
 		if event.Done {
 			total := event.InputTokens + event.OutputTokens
 			reply.usage = readUsage(&event.InputTokens, &event.OutputTokens, &total)

@@ -8,7 +8,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -44,6 +46,42 @@ func (s *startupOptions) register(flags *flag.FlagSet) {
 		s.appendSystem = append(s.appendSystem, text)
 		return nil
 	})
+}
+
+// printResumeHint runs after terminal teardown, so the command remains visible
+// in the normal terminal rather than the alternate screen.
+func (a *app) printResumeHint(out io.Writer, sessionDir string) {
+	if !a.history.Enabled || a.session.ID == "" || a.session.InitError != nil {
+		return
+	}
+	target := a.session.ID
+	if a.session.Pi != nil {
+		path := a.session.Pi.Path()
+		if path == "" {
+			return
+		}
+		if info, err := os.Stat(path); err != nil || info.IsDir() {
+			return
+		}
+		if sessionDir != "" || a.session.ExternalPi {
+			target = path
+		}
+	} else if _, err := a.history.Load(target); err != nil {
+		return
+	}
+	fmt.Fprintln(out)
+	fmt.Fprintln(out, a.tr("恢复此会话：", "To resume this session:", "この会話を再開するには："))
+	fmt.Fprintln(out, "hoshi --session "+resumeShellArg(target))
+}
+
+func resumeShellArg(s string) string {
+	if !strings.ContainsAny(s, " \t\r\n\"'\\$`;&|<>()*?![]{}") {
+		return s
+	}
+	if runtime.GOOS == "windows" {
+		return strconv.Quote(s)
+	}
+	return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'"
 }
 
 // Split options and positionals while respecting flag values and the -- delimiter.
@@ -117,13 +155,19 @@ func (s startupOptions) selectSession(a *app, model string, overrideModel bool) 
 		}
 	} else if s.latest && a.history.PiDir != "" {
 		local, _ := s.piSessionLists(a)
-		if len(local) == 0 {
-			return true, nil
+		// `-c` is Hoshi's own continuation shortcut. Pi-compatible session
+		// files may share the directory, but external Pi sessions must never
+		// be selected implicitly; explicit --session/--resume remains available.
+		for _, info := range local {
+			candidate, err := store.OpenPiPath(info.Path)
+			if err != nil || candidate.ExternalPi {
+				continue
+			}
+			selected = candidate
+			break
 		}
-		var err error
-		selected, err = store.OpenPiPath(local[0].Path)
-		if err != nil {
-			return false, err
+		if selected.ID == "" {
+			return true, nil
 		}
 	} else if id != "" {
 		var err error

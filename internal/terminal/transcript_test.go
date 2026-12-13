@@ -3,20 +3,15 @@ package terminal
 import (
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
-	"github.com/iamcheyan/hoshi/internal/theme"
 )
 
 func loadBrowserPolicy(t *testing.T) *BrowserPolicy {
 	t.Helper()
-	data, err := os.ReadFile("../../plugins/vim-browser/browser.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	data := []byte(`{"bindings":{"q":"quit","i":"quit","I":"quit","a":"quit","A":"quit","o":"quit","O":"quit","k":"up","j":"down","K":"page-up","J":"page-down","g":"top","G":"bottom","h":"left","l":"right","0":"home","$":"end","e":"export"}}`)
 	policy, err := ParseBrowserPolicy(data)
 	if err != nil {
 		t.Fatal(err)
@@ -53,12 +48,12 @@ func TestTranscriptNavigation(t *testing.T) {
 	}
 }
 
-func TestBusyBrowserEscAndCtrlCInterrupt(t *testing.T) {
+func TestBusyBrowserCtrlCInterruptsButEscDoesNot(t *testing.T) {
 	policy := &BrowserPolicy{Bindings: map[string]string{"v": "browse"}}
 	if got := busyBrowserAction(policy, 3, ""); got != "interrupt" {
 		t.Fatalf("Ctrl+C action=%q", got)
 	}
-	if got := busyBrowserAction(policy, 0x1b, ""); got != "interrupt" {
+	if got := busyBrowserAction(policy, 0x1b, ""); got != "" {
 		t.Fatalf("Esc action=%q", got)
 	}
 	if got := busyBrowserAction(&BrowserPolicy{Bindings: map[string]string{}}, keyText, "v"); got != "" {
@@ -72,6 +67,12 @@ func TestBusyBrowserEscAndCtrlCInterrupt(t *testing.T) {
 	}
 }
 
+func TestEscapeStartsReadingUnlessMenuOpen(t *testing.T) {
+	e := &Editor{}
+	if !e.startsReading(0x1b, false) || e.startsReading(0x1b, true) {
+		t.Fatal("Esc must enter reading unless a menu or search is open")
+	}
+}
 func TestParseBrowserPolicy(t *testing.T) {
 	for _, data := range []string{
 		`{`, `null`, `{}`, `{"bindings":{}}`,
@@ -222,12 +223,11 @@ func TestTranscriptFocusUsesFullWidthBackgroundInsteadOfReverseVideo(t *testing.
 	}
 }
 
-func TestReaderUsesCurrentChatAnchorAndSwapsPrompt(t *testing.T) {
+func TestReaderUsesCurrentChatAnchor(t *testing.T) {
 	ed, out := withKeys(t, "kq")
 	ed.BrowserPolicy = loadBrowserPolicy(t)
 	ed.Transcript = func(int) string { return "one\ntwo\nthree\nfour" }
 	ed.TranscriptEntryRow = func(width, visible int) int { return 1 }
-	ed.ReadingPlaceholder = "‹ Reading session"
 	modes := []bool{}
 	ed.OnBrowseMode = func(on bool) { modes = append(modes, on) }
 	if err := ed.browseTranscript(-1); err != nil {
@@ -239,25 +239,6 @@ func TestReaderUsesCurrentChatAnchorAndSwapsPrompt(t *testing.T) {
 	}
 	if len(modes) != 2 || !modes[0] || modes[1] {
 		t.Fatalf("browse mode transitions=%v", modes)
-	}
-}
-
-func TestReaderHelpPreservesBlueBackground(t *testing.T) {
-	theme.Set("blue")
-	t.Cleanup(func() { theme.Set("default") })
-	ed, out := withKeys(t, "q")
-	ed.Color = true
-	ed.BrowserPolicy = loadBrowserPolicy(t)
-	ed.Transcript = func(int) string { return "conversation" }
-	ed.TranscriptHelp = func() string { return "Reading session" }
-	ed.out = (&FullScreen{}).BackgroundWriter(out)
-	if err := ed.browseTranscript(-1); err != nil {
-		t.Fatal(err)
-	}
-	frame := out.String()
-	if strings.Contains(frame, "\x1b[0;"+theme.Current().Info+"mReading session") ||
-		!strings.Contains(frame, "\x1b[39m\x1b["+theme.Current().Info+"mReading session") {
-		t.Fatalf("reader help reset the background: %q", frame)
 	}
 }
 
@@ -346,6 +327,28 @@ func TestReaderStartsAtCurrentChatEntryRow(t *testing.T) {
 	}
 }
 
+func TestReaderOnlyPaintsReservedBody(t *testing.T) {
+	ed, out := withKeys(t, "kq")
+	ed.InAltScreen = true
+	ed.BrowserPolicy = loadBrowserPolicy(t)
+	ed.Transcript = func(int) string { return "one\ntwo\nthree" }
+	ed.anchor = bottomAnchor{active: true, width: 80, height: 24, topLines: 1, lines: 1, composer: 3}
+	ed.SetBottom(func(int) []string { return []string{"FOOTER"} })
+	ed.RestoreFrame = func() { t.Error("reader restored the entire frame") }
+	if err := ed.browseTranscript(-1); err != nil {
+		t.Fatal(err)
+	}
+	frame := out.String()
+	for _, seq := range []string{"\x1b[2J", "\x1b[?1049", "READER HELP", "FOOTER", "\x1b[1;1H", "\x1b[21;1H", "\x1b[22;1H", "\x1b[23;1H", "\x1b[24;1H"} {
+		if strings.Contains(frame, seq) {
+			t.Errorf("reader painted outside body or showed help: %q in %q", seq, frame)
+		}
+	}
+	if !strings.Contains(frame, "\x1b[2;1H\x1b[2Kone") {
+		t.Fatalf("reader did not paint in reserved body: %q", frame)
+	}
+}
+
 func TestReaderKeepsExistingAlternateScreen(t *testing.T) {
 	ed, out := withKeys(t, "kq")
 	ed.InAltScreen = true
@@ -371,14 +374,13 @@ func TestTranscriptPreservesStylesAndFooter(t *testing.T) {
 	ed.Color = true
 	ed.BrowserPolicy = loadBrowserPolicy(t)
 	ed.Transcript = func(int) string { return styled + "\n" + strings.Repeat("history\n", 30) }
-	ed.TranscriptHelp = func() string { return "Arrows/jk move · JK page · e export" }
 	ed.SetBottom(func(int) []string { return []string{"Model and usage"} })
 	if err := ed.browseTranscript(-1); err != nil {
 		t.Fatal(err)
 	}
 	frame := out.String()
 	if !strings.Contains(frame, styled) || strings.Count(frame, "\x1b[24;1H\x1b[2KModel and usage") != 1 || strings.Contains(frame, "\x1b[7m") ||
-		!strings.Contains(frame, "\x1b[23;1H\x1b[2K\x1b[1;35m‹ \x1b[39m\x1b[36mArrows/jk move · JK page · e export") || strings.Contains(frame, "\x1b[?1049lq") ||
+		strings.Contains(frame, "‹ ") || strings.Contains(frame, "\x1b[?1049lq") ||
 		!strings.HasPrefix(frame, "\x1b[?25l\x1b[?1049h\x1b[?25l") ||
 		strings.Contains(frame, "\x1b[2J") ||
 		strings.Count(frame, "Model and usage") != 1 ||

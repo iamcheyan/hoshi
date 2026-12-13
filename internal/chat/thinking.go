@@ -50,7 +50,13 @@ func bedrockThinking(req Request) (map[string]any, error) {
 	if matches == nil {
 		return nil, errThinkingUnsupported
 	}
-	family := claudeDatedModel.ReplaceAllString(matches[1], "")
+	return claudeThinking(claudeDatedModel.ReplaceAllString(matches[1], ""), req)
+}
+
+func claudeThinking(family string, req Request) (map[string]any, error) {
+	if req.Thinking == "" || req.Thinking == ThinkingAuto {
+		return nil, nil
+	}
 	thinking := map[string]any{}
 	switch family {
 	case "claude-haiku-4-5", "claude-sonnet-4-5", "claude-opus-4-5", "claude-sonnet-4", "claude-opus-4", "claude-3-7-sonnet":

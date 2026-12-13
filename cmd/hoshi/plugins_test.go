@@ -17,7 +17,7 @@ func TestPluginsListDoesNotInstallOrCreateState(t *testing.T) {
 	if code := run([]string{"plugins", "list"}, nil, &out, &stderr); code != 0 {
 		t.Fatalf("code %d: %s", code, stderr.String())
 	}
-	for _, id := range []string{"vim-browser", "xerj", "ollama-model-search"} {
+	for _, id := range []string{"xerj", "ollama-model-search"} {
 		if !strings.Contains(out.String(), id) {
 			t.Errorf("missing %s", id)
 		}
@@ -33,7 +33,8 @@ func TestMissingPluginsOverrideLegacyFeaturePreferences(t *testing.T) {
 	cfg.Index.Enabled = true
 	applyPluginAvailability(&cfg)
 	// Web chat ships with the binary, so it is not gated by plugin presence.
-	if !cfg.WebEnabled || cfg.VimMode || cfg.Index.Enabled {
+	// VimMode is now built-in and not gated by any plugin.
+	if !cfg.WebEnabled || !cfg.VimMode || cfg.Index.Enabled {
 		t.Fatalf("plugin gating is wrong: %+v", cfg)
 	}
 	cfg.Index.Enabled = true

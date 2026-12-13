@@ -53,7 +53,7 @@ func (a *app) slashCommands() []slashCommand {
 		{"/fork", a.tr("从一条用户消息创建会话分支", "Fork at a user message", "ユーザーメッセージから分岐"), nil},
 		{"/clone", a.tr("克隆当前会话分支", "Clone the active branch", "現在の分岐を複製"), nil},
 		{"/resume", a.tr("恢复历史会话", "Resume a different session", "過去の会話を再開"), nil},
-		{"/queue", a.tr("查看或管理任务队列", "View or manage queued prompts", "キューの確認・管理"), []string{"restore", "drop", "clear"}},
+		{"/queue", a.tr("查看或管理任务队列", "View or manage queued prompts", "キューの確認・管理"), []string{"restore", "drop", "steer", "later", "clear"}},
 		{"/style", a.tr("回答风格", "Response style", "回答スタイル") + " [" + styleState + "]", []string{"brief", "normal", "detailed"}},
 		{"/index", a.tr("工作区检索", "Workspace search", "ワークスペース検索") + " [" + indexState + "]", []string{"enable", "disable", "status", "build", "clear"}},
 		{"/plugins", a.tr("安装、启用或停用插件", "Install, enable or disable plugins", "プラグインの導入・有効化・無効化"), nil},
@@ -61,6 +61,7 @@ func (a *app) slashCommands() []slashCommand {
 		{"/update", a.tr("检查并安装最新版本", "Check for and install the latest release", "最新版を確認・インストール"), nil},
 		{"/clear", a.tr("清屏，保留会话", "Clear screen, keep session", "画面を消去して会話を保持"), nil},
 		{"/history", a.tr("搜索会话", "Search sessions", "会話を検索"), nil},
+		{"/changes", a.tr("本轮变更", "Changes", "変更"), nil},
 		{"/show", a.tr("查看对话内容", "Show conversation", "会話の内容を表示"), nil},
 		{"/tokens", a.tr("查看 Token 用量", "Show token usage", "トークン使用量を表示"), nil},
 		{"/config", a.tr("查看当前配置", "Show configuration", "現在の設定を表示"), nil},
@@ -93,7 +94,7 @@ func (a *app) showHotkeys() {
 	tr := a.tr
 	a.info(tr("发送与中断", "Send and interrupt", "送信と中断"),
 		infoRow{"Enter", tr("发送", "Send", "送信")},
-		infoRow{"Esc → Enter", tr("插入换行（终端支持时也可用 Shift+Enter）", "Insert a newline (also Shift+Enter on supported terminals)", "改行（対応端末では Shift+Enter も可）")},
+		infoRow{"Shift+Enter", tr("插入换行（取决于终端支持）", "Insert a newline (terminal support required)", "改行（端末の対応が必要）")},
 		infoRow{"Ctrl+C", tr("中断生成或取消草稿；空输入时连按两次退出", "Stop generation or cancel the draft. Press twice at an empty prompt to quit.", "生成を中断、または入力を取り消す。空欄で 2 回押すと終了。")},
 		infoRow{"Ctrl+D", tr("向前删除，空输入时退出", "Delete forward, or quit at an empty prompt", "前方の文字を削除。空欄で終了")},
 	)
@@ -116,7 +117,7 @@ func (a *app) showHotkeys() {
 	a.info(tr("命令与附件", "Commands and attachments", "コマンドと添付"),
 		infoRow{"Tab", tr("补全命令", "Complete a command", "コマンドを補完")},
 		infoRow{"Ctrl+T", tr("切换推理模式", "Cycle thinking mode", "思考モードを切り替える")},
-		infoRow{"Esc", tr("退出阅读；输入框中中断生成", "Leave reading; interrupt generation at the prompt", "閲覧を終了・入力欄で生成を中断")},
+		infoRow{"Esc", tr("切换输入与阅读；菜单中关闭菜单", "Toggle input and reading; dismiss an open menu", "入力と閲覧を切り替え、メニューを閉じる")},
 		infoRow{"Vim", tr("h/l 左右移动，方向键逐步移动，j/k 翻页，g/G 到首尾，Esc 或 A 返回输入", "Move with h/l or arrows, page with j/k, jump with g/G, return with Esc or A", "h/l または矢印で移動、j/k でページ移動、g/G で先頭・末尾、Esc または A で入力に戻る")},
 		infoRow{"Ctrl+G", tr("粘贴剪贴板图片", "Paste a clipboard image", "クリップボードの画像を貼り付ける")},
 		infoRow{"@", tr("选择文件", "Choose a file", "ファイルを選ぶ")},
@@ -173,6 +174,7 @@ func (a *app) promptText(label string) (string, bool) {
 }
 
 func (a *app) restoreSession(s store.Session) {
+	a.activateSessionHistory(s)
 	a.session = s
 	a.draft = nil
 	if a.editor != nil {
@@ -196,12 +198,22 @@ func (a *app) openSession(s store.Session) {
 	a.repaintFrame()
 }
 
+func (a *app) resumeSession(s store.Session) {
+	history := a.defaultHistory()
+	if s.ExternalPi && (history.PiDir == "" || !history.Enabled || s.Pi == nil) {
+		a.browsePiSession(s)
+		return
+	}
+	a.openSession(s)
+	a.line(a.tr("已切换会话：", "Resumed session: ", "会話を再開しました：") + oneLine(s.Name))
+}
+
 func (a *app) showRestoredSession() {
 	a.showTurns(0)
 }
 
 func (a *app) confirm(label, action string) bool {
-	idx, err := a.editor.Select(label, []string{a.tr("取消", "Cancel", "キャンセル"), action})
+	idx, err := a.editor.SelectSetting(label, []string{a.tr("取消", "Cancel", "キャンセル"), action})
 	return err == nil && idx == 1
 }
 
@@ -217,7 +229,7 @@ func (a *app) commandOptions(command string, args []string) ([]string, bool) {
 	switch command {
 	case "/lang":
 		languages := []string{"zh", "en", "ja"}
-		idx, err := a.editor.Select(a.tr("选择界面语言", "Choose interface language", "表示言語を選択")+" · "+a.lang,
+		idx, err := a.editor.SelectSetting(a.tr("选择界面语言", "Choose interface language", "表示言語を選択")+" · "+a.lang,
 			[]string{"zh · 简体中文", "en · English", "ja · 日本語"}, slices.Index(languages, a.lang))
 		if err != nil {
 			return nil, false
@@ -229,14 +241,14 @@ func (a *app) commandOptions(command string, args []string) ([]string, bool) {
 		if a.cfg.Eco {
 			current = 1
 		}
-		idx, err := a.editor.Select("ECO", modes, current)
+		idx, err := a.editor.SelectSetting("ECO", modes, current)
 		if err != nil {
 			return nil, false
 		}
 		return []string{modes[idx]}, true
 	case "/think":
 		modes := []string{"off", "on", "auto"}
-		idx, err := a.editor.Select(a.tr("选择推理模式", "Choose thinking mode", "思考モードを選択")+" · "+string(a.cfg.Thinking), []string{
+		idx, err := a.editor.SelectSetting(a.tr("选择推理模式", "Choose thinking mode", "思考モードを選択")+" · "+string(a.cfg.Thinking), []string{
 			"off · " + a.tr("关闭", "Off", "無効"),
 			"on · " + a.tr("开启", "On", "有効"),
 			"auto · " + a.tr("模型默认", "Model default", "モデル既定"),
@@ -247,7 +259,7 @@ func (a *app) commandOptions(command string, args []string) ([]string, bool) {
 		return []string{modes[idx]}, true
 	case "/harness":
 		modes := []string{store.HarnessChat, store.HarnessReadOnly, store.HarnessFull}
-		idx, err := a.editor.Select("Harness · "+a.harnessMode(), []string{
+		idx, err := a.editor.SelectSetting("Harness · "+a.harnessMode(), []string{
 			"chat · " + a.tr("纯聊天", "Chat only", "チャット専用"),
 			"readonly · " + a.tr("只读工具（默认）", "Read-only tools (default)", "読み取り専用（既定）"),
 			"full · " + a.tr("完整工具权限", "Full tool access", "すべてのツール権限"),
@@ -262,7 +274,7 @@ func (a *app) commandOptions(command string, args []string) ([]string, bool) {
 		if a.cfg.WebEnabled {
 			current = 0
 		}
-		idx, err := a.editor.Select(a.tr("本地网页聊天服务", "Local web chat service", "ローカル Web チャット")+" · "+a.onOff(a.cfg.WebEnabled)+" · "+webServiceDetails(a.cfg.WebAddr), []string{
+		idx, err := a.editor.SelectSetting(a.tr("本地网页聊天服务", "Local web chat service", "ローカル Web チャット")+" · "+a.onOff(a.cfg.WebEnabled)+" · "+webServiceDetails(a.cfg.WebAddr), []string{
 			"on · " + a.tr("开启", "Start", "開始"),
 			"off · " + a.tr("关闭", "Stop", "停止"),
 		}, current)
@@ -276,7 +288,7 @@ func (a *app) commandOptions(command string, args []string) ([]string, bool) {
 		if current == "" {
 			current = "normal"
 		}
-		idx, err := a.editor.Select(a.tr("回答风格", "Response style", "回答スタイル")+" · "+a.styleLabel(current), []string{
+		idx, err := a.editor.SelectSetting(a.tr("回答风格", "Response style", "回答スタイル")+" · "+a.styleLabel(current), []string{
 			"brief · " + a.tr("简洁（直给结论、零废话）", "Brief (direct answer, no filler)", "簡潔（結論優先、無駄なし）"),
 			"normal · " + a.tr("标准（模型默认，0 额外 Token）", "Normal (model default, 0 extra tokens)", "標準（モデル既定、追加トークンなし）"),
 			"detailed · " + a.tr("详细（展开原理、边界与示例）", "Detailed (reasoning, edge cases & examples)", "詳細（理由・境界条件・具体例を展開）"),
@@ -294,7 +306,7 @@ func (a *app) commandOptions(command string, args []string) ([]string, bool) {
 		} else if a.cfg.Index.Endpoint == "" {
 			labels[1] = a.tr("开启本机检索（首次下载约 38 MB）", "Enable local search (first download about 38 MB)", "ローカル検索を有効にする（初回約 38 MB）")
 		}
-		idx, err := a.editor.Select(a.tr("工作区检索 · 帮模型查找项目文件中的相关片段", "Workspace search · finds relevant passages in project files", "ワークスペース検索 · プロジェクト内の関連箇所を探す"), labels)
+		idx, err := a.editor.SelectSetting(a.tr("工作区检索 · 帮模型查找项目文件中的相关片段", "Workspace search · finds relevant passages in project files", "ワークスペース検索 · プロジェクト内の関連箇所を探す"), labels)
 		if err != nil {
 			return nil, false
 		}
@@ -309,7 +321,7 @@ func (a *app) commandOptions(command string, args []string) ([]string, bool) {
 		query, ok := a.promptText(a.tr("搜索会话（留空显示全部）", "Search sessions (blank shows all)", "会話を検索（空欄で全件）"))
 		if ok {
 			if s, found := a.chooseSession(a.tr("选择会话以继续", "Choose a session to resume", "再開する会話を選択"), query); found {
-				a.openSession(s)
+				a.resumeSession(s)
 			}
 		}
 		return nil, false
@@ -329,7 +341,7 @@ func (a *app) commandOptions(command string, args []string) ([]string, bool) {
 		if turns <= 5 {
 			return nil, true
 		}
-		idx, err := a.editor.Select(a.tr("选择显示范围", "Choose which turns to show", "表示する範囲を選択"), []string{
+		idx, err := a.editor.SelectSetting(a.tr("选择显示范围", "Choose which turns to show", "表示する範囲を選択"), []string{
 			a.tr("最近 5 轮", "Last 5 turns", "直近 5 ターン"),
 			a.tr("全部", "All turns", "すべて"),
 		})
@@ -348,7 +360,7 @@ func (a *app) commandOptions(command string, args []string) ([]string, bool) {
 }
 
 func (a *app) imageOptions() ([]string, bool) {
-	idx, err := a.editor.Select(a.tr("管理图片", "Manage images", "画像を管理"), []string{
+	idx, err := a.editor.SelectSetting(a.tr("管理图片", "Manage images", "画像を管理"), []string{
 		a.tr("添加图片文件", "Attach an image file", "画像ファイルを添付"),
 		a.tr("粘贴剪贴板图片", "Paste an image from the clipboard", "クリップボードの画像を貼り付け"),
 		a.tr("查看待发送图片", "List pending images", "添付画像を一覧表示"),
@@ -387,7 +399,7 @@ func (a *app) chooseImageToDrop() ([]string, bool) {
 	}
 	options = append(options, a.tr("移除所有图片", "Remove all images", "すべての添付画像を外す"))
 	numbers = append(numbers, "all")
-	idx, err := a.editor.Select(a.tr("选择要移除的图片", "Choose an image to remove", "外す画像を選択"), options)
+	idx, err := a.editor.SelectSetting(a.tr("选择要移除的图片", "Choose an image to remove", "外す画像を選択"), options)
 	if err != nil {
 		return nil, false
 	}
@@ -409,7 +421,7 @@ func (a *app) chooseImageToReuse() ([]string, bool) {
 		a.line(a.tr("当前会话没有已保存的图片。", "This session has no saved images.", "この会話に保存された画像はありません。"))
 		return nil, false
 	}
-	idx, err := a.editor.Select(a.tr("选择要复用的图片", "Choose a saved image to reuse", "再利用する画像を選択"), options)
+	idx, err := a.editor.SelectSetting(a.tr("选择要复用的图片", "Choose a saved image to reuse", "再利用する画像を選択"), options)
 	if err != nil {
 		return nil, false
 	}
@@ -644,7 +656,7 @@ func (a *app) writeTurns(out io.Writer, start int, showPrompt bool, status func(
 		if i > 0 {
 			fmt.Fprintln(out)
 		}
-		status(historyTurnSummary(start+i+1, turn))
+		fmt.Fprintln(out, a.statusText(turnSummaryLine(historyTurnSummary(start+i+1, turn))))
 		if showPrompt {
 			if a.color {
 				fmt.Fprint(out, "\x1b["+theme.Current().Accent+"m"+terminal.PromptPrefix+"\x1b[0m")
@@ -652,9 +664,12 @@ func (a *app) writeTurns(out io.Writer, start int, showPrompt bool, status func(
 				fmt.Fprint(out, terminal.PromptPrefix)
 			}
 		}
-		fmt.Fprintln(out, clean(historyPrompt(turn.User)))
+		fmt.Fprintln(out, strings.ReplaceAll(clean(historyPrompt(turn.User)), "\n", "\n"+terminal.ChatIndent))
 		for j, img := range turn.Attachments {
 			status(fmt.Sprintf("  #%d %s · %d×%d · %d B", j+1, img.Name, img.Width, img.Height, img.Size))
+		}
+		if a.chatWindow != nil && out == a.chatWindow {
+			a.replayActivities(turn)
 		}
 		fmt.Fprint(out, formatReply(turn.Assistant))
 	}
@@ -726,27 +741,52 @@ func (a *app) sessionInfo() {
 }
 
 func (a *app) settingsMenu() {
-	commands := []string{"/model", "/eco", "/thinking", "/harness", "/style", "/plugins", "/web", "/lang", "/theme", "/config"}
-	if pluginIsInstalled("xerj") {
-		commands = slices.Insert(commands, 4, "/xerj")
-	}
 	selected := 0
 	for {
-		labels := make([]string, len(commands))
-		for _, entry := range a.slashCommands() {
-			if i := slices.Index(commands, entry.name); i >= 0 {
-				labels[i] = entry.name + " · " + entry.desc
-			}
+		model := a.effectiveModel()
+		if model == "" {
+			model = a.tr("未设置", "Not set", "未設定")
 		}
-		i, err := a.editor.Select(a.tr("设置", "Settings", "設定"), labels, selected)
+		type setting struct{ name, label, value string }
+		thinking := a.cfg.Thinking
+		if thinking == "" {
+			thinking = chat.ThinkingAuto
+		}
+		commands := []setting{
+			{"/model", a.tr("模型", "Model", "モデル"), model},
+			{"/resume", a.tr("切换会话", "Switch session", "会話を切り替え"), ""},
+			{"/eco", a.tr("本地节能模式", "Local ECO mode", "ローカル ECO モード"), a.onOff(a.cfg.Eco)},
+			{"/thinking", a.tr("推理模式", "Thinking", "推論モード"), string(thinking)},
+			{"/harness", a.tr("工具权限", "Tool permissions", "ツール権限"), a.harnessMode()},
+			{"/style", a.tr("回答风格", "Response style", "回答スタイル"), a.styleLabel(a.cfg.Style)},
+			{"/plugins", a.tr("插件", "Plugins", "プラグイン"), ""},
+			{"/web", a.tr("本地网页聊天", "Local web chat", "ローカル Web チャット"), a.onOff(a.cfg.WebEnabled)},
+			{"/lang", a.tr("界面语言", "Language", "表示言語"), a.lang},
+			{"/theme", a.tr("配色主题", "Color theme", "カラーテーマ"), a.cfg.Theme},
+			{"/config", a.tr("查看配置", "View configuration", "設定内容を表示"), ""},
+		}
+		if pluginIsInstalled("xerj") {
+			commands = append(commands, setting{"/xerj", "XERJ", a.xerjModeLabel()})
+		}
+		descriptions := make(map[string]string)
+		for _, entry := range a.slashCommands() {
+			description, _, _ := strings.Cut(entry.desc, " [")
+			descriptions[entry.name] = description
+		}
+		items := make([]terminal.Choice, len(commands))
+		for i, c := range commands {
+			items[i] = terminal.Choice{Label: c.label, Search: c.name, Right: c.value, Detail: descriptions[c.name]}
+		}
+		i, err := a.editor.SelectMenu(a.tr("设置", "Settings", "設定"), items, a.menuOptions(false), selected)
 		if err != nil {
 			return
 		}
 		selected = i
-		if commands[i] == "/xerj" {
+		if commands[i].name == "/xerj" {
 			a.xerjSettings()
 		} else {
-			a.command(commands[i])
+			a.command(commands[i].name)
 		}
+		a.editor.PaintBottom()
 	}
 }

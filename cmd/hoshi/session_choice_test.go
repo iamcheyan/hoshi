@@ -17,7 +17,7 @@ func TestSessionChoiceMarksSourceAndShowsRightAlignedTime(t *testing.T) {
 	pi := store.Session{ID: "pi-nested-Zm9v", ExternalPi: true, Name: "PI TEST", Model: "m2", Updated: "2026-12-11T09:00:00Z"}
 
 	got := sessionChoice(hoshi, hoshi.ID, now)
-	if !strings.HasPrefix(got.Label, "[Hoshi] ") || !strings.Contains(got.Label, "●") || got.Right != "15m" {
+	if got.Label != "[Hoshi] Local work" || !got.Current || got.Right != "15m" || got.Detail != "m1 · question" {
 		t.Fatalf("Hoshi row = %+v", got)
 	}
 	if !strings.Contains(got.Search, "question") || !strings.Contains(got.Search, "answer") {
@@ -28,7 +28,7 @@ func TestSessionChoiceMarksSourceAndShowsRightAlignedTime(t *testing.T) {
 	}
 
 	got = sessionChoice(pi, "abc123", now)
-	if !strings.HasPrefix(got.Label, "[Pi] ") || strings.Contains(got.Label, "●") || got.Right != "3h" {
+	if got.Label != "[Pi] PI TEST" || got.Current || got.Right != "3h" || got.Detail != "m2" {
 		t.Fatalf("Pi row = %+v", got)
 	}
 	// Pi sessions from older formats may not carry timestamps; the row must

@@ -29,11 +29,20 @@ func (a *app) enqueueMessage(parts []terminal.Part, followUp bool) {
 	a.queueMu.Lock()
 	a.queued = append(a.queued, message)
 	a.queueMu.Unlock()
+	a.refreshQueueDisplay()
+}
+
+func (a *app) refreshQueueDisplay() {
+	if a.editor != nil {
+		a.editor.PaintBottom()
+	}
+	if a.chatWindow != nil {
+		a.chatWindow.Paint(true)
+	}
 }
 
 func (a *app) restoreQueuedParts() []terminal.Part {
 	a.queueMu.Lock()
-	defer a.queueMu.Unlock()
 	var parts []terminal.Part
 	for _, followUp := range []bool{false, true} {
 		for _, message := range a.queued {
@@ -52,6 +61,10 @@ func (a *app) restoreQueuedParts() []terminal.Part {
 		}
 	}
 	a.queued = nil
+	a.queueMu.Unlock()
+	if len(parts) > 0 {
+		a.refreshQueueDisplay()
+	}
 	return parts
 }
 
@@ -64,7 +77,6 @@ func (a *app) queuedMessages() []queuedMessage {
 // takeQueuedPrompts mirrors Pi PendingMessageQueue.take, independently for each queue.
 func (a *app) takeQueuedPrompts(followUp bool) []chat.Prompt {
 	a.queueMu.Lock()
-	defer a.queueMu.Unlock()
 	mode := a.cfg.SteeringMode
 	if followUp {
 		mode = a.cfg.FollowUpMode
@@ -80,7 +92,38 @@ func (a *app) takeQueuedPrompts(followUp bool) []chat.Prompt {
 	}
 	clear(a.queued[len(remaining):])
 	a.queued = remaining
+	a.queueMu.Unlock()
+	if len(prompts) > 0 {
+		a.refreshQueueDisplay()
+	}
 	return prompts
+}
+
+func (a *app) dropQueued(index int) {
+	a.queueMu.Lock()
+	if index >= 0 && index < len(a.queued) {
+		a.queued = append(a.queued[:index], a.queued[index+1:]...)
+	}
+	a.queueMu.Unlock()
+	a.refreshQueueDisplay()
+}
+
+// actOnQueuedRow avoids acting on a different message if the model consumed
+// the displayed row between rendering the queue and the mouse click.
+func (a *app) actOnQueuedRow(index int, expected queuedMessage, remove bool) bool {
+	a.queueMu.Lock()
+	if index < 0 || index >= len(a.queued) || a.queued[index].Text != expected.Text || a.queued[index].FollowUp != expected.FollowUp || len(a.queued[index].Images) != len(expected.Images) {
+		a.queueMu.Unlock()
+		return false
+	}
+	if remove {
+		a.queued = append(a.queued[:index], a.queued[index+1:]...)
+	} else {
+		a.queued[index].FollowUp = !a.queued[index].FollowUp
+	}
+	a.queueMu.Unlock()
+	a.refreshQueueDisplay()
+	return true
 }
 
 func (a *app) queueCommand(args []string) {
@@ -121,27 +164,24 @@ func (a *app) queueCommand(args []string) {
 		a.line(a.tr("已将队列恢复到输入框，可编辑后重新发送。", "Restored queued messages to the editor for editing.", "キューを入力欄に戻しました。編集して再送信できます。"))
 		return
 	}
-	if args[0] == "drop" && len(args) == 2 {
+	if len(args) == 2 && (args[0] == "drop" || args[0] == "steer" || args[0] == "later") {
 		var index int
-		if _, err := fmt.Sscan(args[1], &index); err != nil || index < 1 {
-			a.problem(errors.New("usage: /queue [drop N|clear]"))
-			return
-		}
-		a.queueMu.Lock()
-		if index > len(a.queued) {
-			a.queueMu.Unlock()
+		if _, err := fmt.Sscan(args[1], &index); err != nil || index < 1 || index > len(messages) {
 			a.problem(errors.New("queued message not found"))
 			return
 		}
-		a.queued = append(a.queued[:index-1], a.queued[index:]...)
-		a.queueMu.Unlock()
-		if a.editor != nil {
-			a.editor.PaintBottom()
+		if args[0] == "drop" {
+			a.dropQueued(index - 1)
+			a.line(a.tr("已删除排队消息。", "Dropped queued message.", "キューのメッセージを削除しました。"))
+		} else {
+			a.queueMu.Lock()
+			a.queued[index-1].FollowUp = args[0] == "later"
+			a.queueMu.Unlock()
+			a.refreshQueueDisplay()
 		}
-		a.line(a.tr("已删除排队消息。", "Dropped queued message.", "キューのメッセージを削除しました。"))
 		return
 	}
-	a.problem(errors.New("usage: /queue [restore|drop N|clear]"))
+	a.problem(errors.New("usage: /queue [restore|drop N|steer N|later N|clear]"))
 }
 
 func formatQueueRow(index int, mode, text string) string {

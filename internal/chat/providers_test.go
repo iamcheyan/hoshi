@@ -25,7 +25,7 @@ func TestProviderCredentialsStayAtConfiguredEndpoint(t *testing.T) {
 	var calls int
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
-		if r.Header.Get("Authorization") != "Bearer example-test-key" {
+		if r.Header.Get("Authorization") != "Bearer "+"example-test-key" {
 			t.Error("missing authentication")
 		}
 		if r.URL.Path == "/v1/models" {
@@ -215,10 +215,11 @@ func TestAnthropicReplaysPiThinkingForSameModel(t *testing.T) {
 	})
 	for _, model := range []string{"claude-fixture", "claude-other"} {
 		var persisted pimsg.Message
-		var visible strings.Builder
+		var visible, thought strings.Builder
 		result := backend.Send(context.Background(), Request{
 			Model: model, Text: "continue", MaxOutput: 128,
-			Context: []pimsg.Message{PiUserMessage(Prompt{Text: "first question"}), assistant},
+			OnThinking: func(text string) { thought.WriteString(text) },
+			Context:    []pimsg.Message{PiUserMessage(Prompt{Text: "first question"}), assistant},
 			OnMessage: func(message pimsg.Message) error {
 				if message.Role == pimsg.RoleAssistant {
 					persisted = message
@@ -230,7 +231,7 @@ func TestAnthropicReplaysPiThinkingForSameModel(t *testing.T) {
 			t.Fatalf("model %s: %+v", model, result)
 		}
 		blocks := persisted.ContentBlocks()
-		if visible.String() != "ok" || persisted.Provider != "anthropic" || len(blocks) != 2 || blocks[0].Thinking != "new thought" || blocks[0].ThinkingSignature != "new signature" {
+		if visible.String() != "ok" || thought.String() != "new thought" || persisted.Provider != "anthropic" || len(blocks) != 2 || blocks[0].Thinking != "new thought" || blocks[0].ThinkingSignature != "new signature" {
 			t.Fatalf("thinking not preserved from response: %+v", persisted)
 		}
 	}

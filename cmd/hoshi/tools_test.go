@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -139,7 +140,7 @@ func TestReadToolStreamsLargeFileWithoutRejecting(t *testing.T) {
 	if err != nil {
 		t.Fatalf("large file read failed: %v", err)
 	}
-	if !strings.Contains(got, "2196 more lines in file") || !strings.Contains(got, "offset=6") {
+	if !strings.Contains(got, "2195 more lines in file") || !strings.Contains(got, "offset=6") {
 		t.Fatalf("unexpected large read output: %q", got[:min(len(got), 200)])
 	}
 }
@@ -153,8 +154,8 @@ func TestReadPreservesTrailingBlankLineInSelectedRange(t *testing.T) {
 	got, err := workspaceToolHandler(context.Background(), chat.ToolCall{
 		Name: "read", Arguments: `{"path":"selection.txt","limit":2001}`,
 	})
-	want := selected + "\n\n[1 more lines in file. Use offset=2002 to continue.]"
-	if got != want || err != nil {
+	want := "2000 | row\n2001 | \n\n[1 more lines in file. Use offset=2002 to continue.]"
+	if !strings.HasSuffix(got, want) || err != nil {
 		t.Fatalf("unexpected selection ending: %q, %v", got[max(0, len(got)-100):], err)
 	}
 }
@@ -171,7 +172,7 @@ func TestReadDetectsImageContentsIndependentlyOfExtension(t *testing.T) {
 		t.Fatalf("image detection failed: %q, %v", got.Text, err)
 	}
 	got, err = a.workspaceRichToolHandler(context.Background(), chat.ToolCall{Name: "read", Arguments: `{"path":"notes.png"}`})
-	if err != nil || len(got.Images) != 0 || got.Text != "plain text" {
+	if err != nil || len(got.Images) != 0 || !strings.HasSuffix(got.Text, "1 | plain text") {
 		t.Fatalf("text detection failed: %q, %v", got.Text, err)
 	}
 }
@@ -228,8 +229,11 @@ func TestReadImageToolReportsResizeAndConversion(t *testing.T) {
 
 func TestImageResizeOptionsApplyPiModelProfileWithinHoshiEdgeCap(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("PI_CODING_AGENT_DIR", dir)
-	if err := os.WriteFile(filepath.Join(dir, "models.json"), []byte(`{"providers":{"openai":{"models":[{"id":"vision","inputLimits":{"images":{"resize":{"maxWidth":9000,"maxHeight":1400,"maxBytes":900000,"jpegQuality":72}}}}]}}}`), 0600); err != nil {
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	if err := os.MkdirAll(filepath.Join(dir, "hoshi"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "hoshi", "models.json"), []byte(`{"providers":{"openai":{"models":[{"id":"vision","inputLimits":{"images":{"resize":{"maxWidth":9000,"maxHeight":1400,"maxBytes":900000,"jpegQuality":72}}}}]}}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	a := &app{cfg: store.Settings{Provider: "openai", MaxEdge: 1600}, session: store.Session{Model: "vision"}}
@@ -1041,12 +1045,16 @@ func TestECOReadLongFileAndContinue(t *testing.T) {
 	if page := read("{\"path\":\"source.go\"}"); strings.Contains(page, "next page") || !strings.Contains(page, "offset=121") {
 		t.Fatal(page)
 	}
-	if page := read("{\"path\":\"source.go\",\"offset\":121,\"limit\":1}"); !strings.HasPrefix(page, "next page\n") {
+	if page := read("{\"path\":\"source.go\",\"offset\":121,\"limit\":1}"); !strings.Contains(page, "\n121 | next page\n") {
 		t.Fatal(page)
 	}
 	a.cfg.Eco = false
-	if full := read("{\"path\":\"source.go\"}"); full != strings.Join(rows, "\n") {
-		t.Fatal("normal read lost content")
+	full := read("{\"path\":\"source.go\"}")
+	numbered := strings.Split(full, "\n")[1:]
+	for i, row := range rows {
+		if i >= len(numbered) || numbered[i] != fmt.Sprintf("%d | %s", i+1, row) {
+			t.Fatalf("normal read lost content at line %d", i+1)
+		}
 	}
 }
 

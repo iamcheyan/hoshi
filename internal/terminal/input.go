@@ -41,6 +41,8 @@ const (
 	keyDeleteWordRight
 	keyPasteTooLarge
 	keyPaste
+	keyFocusIn
+	keyFocusOut
 	keyIgnore
 	keyBackspace = key(8)
 )
@@ -103,8 +105,8 @@ func (in *input) nextRaw() (key, string, error) {
 
 func (in *input) escape() (key, string, error) {
 	if !in.ready(60) {
-		// Remember a standalone Esc so a later Enter also inserts a newline.
-		in.alt = true
+		// A standalone Esc is a mode switch, not a prefix for a later key.
+		in.alt = false
 		return 0x1b, "", nil
 	}
 	c, err := in.readByte()
@@ -170,6 +172,14 @@ func (in *input) escape() (key, string, error) {
 			}
 		case 'H':
 			k = keyHome
+		case 'I':
+			if c == '[' && params.Len() == 0 {
+				return keyFocusIn, "", nil
+			}
+		case 'O':
+			if c == '[' && params.Len() == 0 {
+				return keyFocusOut, "", nil
+			}
 		case 'F':
 			k = keyEnd
 		case 'M', 'm':

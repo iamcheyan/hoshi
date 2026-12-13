@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/iamcheyan/hoshi/internal/pimsg"
 	"github.com/iamcheyan/hoshi/internal/store"
 	"github.com/iamcheyan/hoshi/internal/terminal"
 )
@@ -24,6 +25,35 @@ func newScopedSession(t *testing.T, history store.Store, name, cwd string) store
 	return session
 }
 
+func TestResumeMergesEndpointScopedHistoriesForWorkspace(t *testing.T) {
+	root := chdirProject(t)
+	state := t.TempDir()
+	current := filepath.Join(state, "hoshi-openai-current")
+	otherEndpoint := filepath.Join(state, "hoshi-openai-other")
+	currentStore := store.Store{Root: current, Enabled: true}
+	otherStore := store.Store{Root: otherEndpoint, Enabled: true}
+	currentSession := newScopedSession(t, currentStore, "current endpoint", root)
+	otherModelSession := newScopedSession(t, otherStore, "other model", root)
+	otherProjectSession := newScopedSession(t, otherStore, "other project", t.TempDir())
+	a := &app{
+		cfg:     store.Settings{Provider: "openai", History: true},
+		history: currentStore,
+		session: currentStore.New("active", "current-model"),
+	}
+
+	sessions, err := a.resumeSessions("", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sessions) != 2 || !containsSession(sessions, currentSession.ID) || !containsSession(sessions, otherModelSession.ID) || containsSession(sessions, otherProjectSession.ID) {
+		t.Fatalf("workspace resume across endpoint roots = %+v", sessions)
+	}
+	sessions, err = a.resumeSessions("other model", false)
+	if err != nil || len(sessions) != 1 || !containsSession(sessions, otherModelSession.ID) {
+		t.Fatalf("search across endpoint roots = %+v, %v", sessions, err)
+	}
+}
+
 func TestResumeListsOnlyCurrentDirectoryHistory(t *testing.T) {
 	root := chdirProject(t)
 	history := store.Store{Root: filepath.Join(root, "history"), Enabled: true}
@@ -35,6 +65,13 @@ func TestResumeListsOnlyCurrentDirectoryHistory(t *testing.T) {
 	}
 
 	a := &app{cfg: store.Settings{History: true}, history: history, session: here}
+	// Model metadata is deliberately varied: workspace listing must include
+	// sessions from every model while excluding another cwd.
+	otherModel := newScopedSession(t, history, "other-model-here", root)
+	otherModel.Model = "different-model"
+	if err := history.State(&otherModel); err != nil {
+		t.Fatal(err)
+	}
 	sessions, err := a.resumeSessions("", false)
 	if err != nil {
 		t.Fatal(err)
@@ -43,8 +80,8 @@ func TestResumeListsOnlyCurrentDirectoryHistory(t *testing.T) {
 	for _, s := range sessions {
 		ids[s.ID] = true
 	}
-	if len(sessions) != 1 || !ids[here.ID] {
-		t.Fatalf("resume leaked other projects: %+v", sessions)
+	if len(sessions) != 2 || !ids[here.ID] || !ids[otherModel.ID] {
+		t.Fatalf("resume leaked sessions outside the current workspace: %+v", sessions)
 	}
 
 	// /resume --all keeps the escape hatch for sessions from other projects.
@@ -52,15 +89,16 @@ func TestResumeListsOnlyCurrentDirectoryHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(sessions) != 3 || !containsSession(sessions, other.ID) || !containsSession(sessions, legacy.ID) {
+	if len(sessions) != 4 || !containsSession(sessions, other.ID) || !containsSession(sessions, legacy.ID) || !containsSession(sessions, otherModel.ID) {
 		t.Fatalf("resume --all = %+v", sessions)
 	}
 
-	// The active legacy session stays visible so the picker can mark it.
+	// A missing cwd cannot be assigned to a workspace; listing does not
+	// depend on which model/session happens to be active.
 	a.session = legacy
 	sessions, err = a.resumeSessions("", false)
-	if err != nil || !containsSession(sessions, legacy.ID) || containsSession(sessions, other.ID) {
-		t.Fatalf("active legacy session handling = %+v, %v", sessions, err)
+	if err != nil || containsSession(sessions, legacy.ID) || containsSession(sessions, other.ID) || !containsSession(sessions, here.ID) {
+		t.Fatalf("legacy session handling = %+v, %v", sessions, err)
 	}
 }
 
@@ -74,7 +112,7 @@ func containsSession(sessions []store.Session, id string) bool {
 }
 
 func TestPiSessionBrowseFallsBackWithoutPluginPolicy(t *testing.T) {
-	// A missing vim-browser plugin must not block opening Pi sessions.
+	// The built-in default browser policy must not block opening Pi sessions.
 	policy := terminal.DefaultBrowserPolicy()
 	if _, err := terminal.ParseBrowserPolicy(mustJSONPolicy(t, policy)); err != nil {
 		t.Fatalf("default policy is not valid: %v", err)
@@ -123,4 +161,68 @@ func TestSessionCwdPersists(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, "history")); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestResumeKeepsWorkspaceHistoryWhenSwitchingModelEndpoints(t *testing.T) {
+	cwd := chdirProject(t)
+	state := filepath.Join(t.TempDir(), "hoshi")
+	piDir := filepath.Join(t.TempDir(), "custom-sessions")
+	cfg := store.Settings{StateDir: state, ConversationDir: state, History: true}
+	active := store.Store{Root: state, PiDir: piDir, Enabled: true}
+	pi := newScopedPiSession(t, active)
+	legacy := store.Store{Root: state + "-openai-old", Enabled: true}
+	old := newScopedSession(t, legacy, "old endpoint", cwd)
+	other := newScopedSession(t, legacy, "other project", t.TempDir())
+	a := &app{cfg: cfg, history: active, prefs: store.Store{Root: state, Enabled: true}}
+	for _, target := range []struct{ url, model string }{
+		{"http://localhost:9000/v1/chat/completions", "model-a"},
+		{"http://localhost:9001/v1/chat/completions", "model-b"},
+	} {
+		if err := a.useOpenAIEndpoint(target.url, target.model); err != nil {
+			t.Fatal(err)
+		}
+		if a.history.PiDir != piDir {
+			t.Fatalf("model switch changed the session directory: %+v", a.history)
+		}
+		list, err := a.resumeSessions("", false)
+		if err != nil || !containsSession(list, old.ID) || !containsSession(list, pi.ID) || containsSession(list, other.ID) {
+			t.Fatalf("workspace sessions: %+v, %v", list, err)
+		}
+	}
+	selected, err := a.findWorkspaceSession(old.ID[:8])
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.restoreSession(selected)
+	if a.history.Root != legacy.Root || a.history.PiDir != "" {
+		t.Fatalf("legacy session opened with the wrong store: %+v", a.history)
+	}
+	selected.Name = "renamed in original history"
+	if err := a.history.State(&selected); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := legacy.Load(old.ID)
+	if err != nil || saved.Name != selected.Name {
+		t.Fatalf("legacy write-back: %+v, %v", saved, err)
+	}
+	selected, err = a.findWorkspaceSession(pi.ID)
+	if err != nil || selected.Pi == nil || selected.ExternalPi {
+		t.Fatalf("open Hoshi Pi session: %+v, %v", selected, err)
+	}
+	a.restoreSession(selected)
+	if a.history.PiDir != piDir {
+		t.Fatalf("did not restore Pi history: %+v", a.history)
+	}
+}
+
+func newScopedPiSession(t *testing.T, history store.Store) store.Session {
+	t.Helper()
+	s := history.New("saved in Pi format", "first-model")
+	if err := history.State(&s); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Pi.AppendMessage(pimsg.Message{Role: pimsg.RoleUser, Content: []byte(`"saved prompt"`)}); err != nil {
+		t.Fatal(err)
+	}
+	return s
 }

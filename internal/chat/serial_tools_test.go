@@ -67,3 +67,33 @@ func TestSequentialToolSerializesEntireBatch(t *testing.T) {
 		t.Fatalf("events=%v result=%+v", events, result)
 	}
 }
+
+func TestStructuredEditErrorSurvivesToolLoop(t *testing.T) {
+	const payload = `{"status":"revision_mismatch","revision":"current","candidates":[{"start_line":4,"content":"latest"}]}`
+	calls := 0
+	result := runToolLoop(context.Background(), Request{
+		Tools: []ToolDefinition{{Name: "edit", Sequential: true}},
+		ToolRichHandler: func(context.Context, ToolCall) (ToolOutput, error) {
+			return ToolOutput{Text: payload, Details: []byte(payload), StructuredError: true}, errors.New("stale revision")
+		},
+		OnMessage: func(message pimsg.Message) error {
+			if message.Role == pimsg.RoleToolResult && (!message.IsError || string(message.Details) != payload) {
+				t.Fatalf("persisted result lost metadata: %+v", message)
+			}
+			return nil
+		},
+	}, nil, func(_ context.Context, r Request, _ func(string)) Result {
+		calls++
+		if calls == 1 {
+			return Result{StopReason: "tool_use", ToolCalls: []ToolCall{{ID: "edit1", Name: "edit"}}}
+		}
+		turn := r.ToolTurns[0]
+		if turn.Results["edit1"] != payload || !turn.ResultErrors["edit1"] {
+			t.Fatalf("model result: %+v", turn)
+		}
+		return Result{StopReason: "end_turn"}
+	})
+	if result.Err != nil || calls != 2 {
+		t.Fatalf("result=%+v calls=%d", result, calls)
+	}
+}

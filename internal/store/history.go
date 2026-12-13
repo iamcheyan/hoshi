@@ -32,6 +32,7 @@ type Store struct {
 type Session struct {
 	Pi              *pisession.Manager
 	ExternalPi      bool
+	HistoryRoot     string `json:"-"` // Source of a legacy session found by the workspace picker.
 	InitError       error
 	ID, Name, Model string
 	// Cwd is the project directory the session belongs to.
@@ -62,6 +63,8 @@ type ToolRound struct {
 }
 
 type ToolCallTrace struct {
+	Failed    bool   `json:"-"`
+	Preview   string `json:"-"`
 	ID        string `json:"id"`
 	Name      string `json:"name"`
 	Arguments string `json:"arguments"`

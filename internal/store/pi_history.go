@@ -109,6 +109,11 @@ func PiSessionView(manager *pisession.Manager) Session {
 				call := &turn.ToolRounds[len(turn.ToolRounds)-1].Calls[i]
 				if call.ID == message.ToolCallID {
 					call.Result = message.Text()
+					call.Failed = message.IsError
+					var details struct{ Diff string }
+					if json.Unmarshal(message.Details, &details) == nil {
+						call.Preview = details.Diff
+					}
 					break
 				}
 			}

@@ -81,7 +81,6 @@ func run(root, out, version string, skip bool) error {
 		return err
 	}
 	for _, spec := range []struct{ id, name, entry, description string }{
-		{"vim-browser", "阅读模式", "browser.json", "Optional reading-mode navigation resources; terminal rendering remains in the host."},
 		{"ollama-model-search", "Ollama 模型搜索", "search.json", "Search the Ollama Library and download selected models to a local Ollama server."},
 	} {
 		data, err := os.ReadFile(filepath.Join(root, "plugins", spec.id, spec.entry))

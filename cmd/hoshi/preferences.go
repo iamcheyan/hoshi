@@ -60,5 +60,6 @@ func (a *app) rememberStartup(opt store.Options) {
 	}
 	if opt.Model != "" {
 		a.problem(a.history.SaveModel(a.session.Model))
+		a.problem(a.prefs.SaveModel(a.session.Model))
 	}
 }

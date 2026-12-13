@@ -225,29 +225,72 @@ class Regression:
             rows.append(cells)
         return rows
 
+    def in_reader(self):
+        # The normal caret is in the composer; the reader uses a block
+        # cursor in the body (or hides it while scrolling away from focus).
+        y, visible = map(int, self.tmux(
+            "display-message", "-p", "-t", "chat:0.0",
+            "#{cursor_y} #{cursor_flag}").split())
+        rows = self.screen().splitlines()
+        composer = max((i for i, row in enumerate(rows) if row.startswith(PROMPT) or re.match(r"[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] ", row)), default=len(rows)-2)
+        return not visible or y < composer
+
     def reader_controls(self, server):
-        reader = 'Reading session'
         self.wait(lambda s: HINT in s)
-        self.text('draft')
         self.keys('Escape')
-        time.sleep(.2)
-        self.check('idle Esc preserves input', lambda: 'draft' in self.screen() and reader not in self.screen())
+        self.check('empty composer keeps its normal placeholder in reader', lambda:
+                   self.wait(lambda s: self.in_reader() and HINT in s and 'Reading session' not in s))
+        self.keys('Escape')
+        self.wait(lambda s: not self.in_reader())
+        self.text('draft text')
+        self.keys('M-Enter')
+        self.text('    print("draft code")')
+        self.keys('M-Enter')
+        self.text('last draft row')
+        self.wait(lambda s: s.splitlines()[-4:-1] == [
+            PROMPT + ' draft text', '      print("draft code")', '  last draft row'])
+        before = self.screen().splitlines()[-4:-1]
+        def draft_intact(s):
+            return ('Reading session' not in s and
+                    s.splitlines()[-4:-1] == before)
+        self.keys('Escape')
+        self.check('idle Esc enters reader without changing multi-line composer', lambda:
+                   self.wait(lambda s: self.in_reader() and draft_intact(s)))
+        for width, height in ((72, 24), (100, 36)):
+            self.tmux('resize-window', '-t', 'chat:0', '-x', str(width), '-y', str(height))
+            self.check('resizing reader to %dx%d preserves draft' % (width, height), lambda:
+                       self.wait(lambda s: len(s.splitlines()) == height and self.in_reader() and draft_intact(s)))
+        self.keys('Escape')
+        self.check('idle Esc returns to unchanged draft', lambda:
+                   self.wait(lambda s: not self.in_reader() and draft_intact(s)))
         for key in (None, 'PPage', 'C-Up'):
             if key:
                 self.keys(key)
             else:
                 self.mouse_wheel()
-            self.check(str(key or 'wheel') + ' enters short reader', lambda: self.wait(lambda s: reader in s))
+            self.check(str(key or 'wheel') + ' enters short reader', lambda:
+                       self.wait(lambda s: self.in_reader() and draft_intact(s)))
             self.mouse_wheel(down=True)
-            self.check('bottom restores draft', lambda: self.wait(lambda s: reader not in s and 'draft' in s))
+            self.check('bottom returns to unchanged draft', lambda:
+                       self.wait(lambda s: not self.in_reader() and draft_intact(s)))
         self.keys('Enter')
         self.wait(lambda s: 'STREAM-FIRST' in s)
+        self.text('busy draft first')
+        self.tmux('send-keys', '-H', '-t', 'chat:0.0', '1b', '5b', '31', '33', '3b', '32', '75')  # CSI 13;2u (Shift+Enter)
+        self.text('busy draft last')
+        self.wait(lambda s: 'busy draft last' in s)
         self.mouse_wheel()
-        self.check('stream reader', lambda: self.wait(lambda s: reader in s))
+        self.check('stream reader keeps queued draft visible', lambda:
+                   self.wait(lambda s: self.in_reader() and 'busy draft first' in s and 'busy draft last' in s))
         self.keys('Escape')
-        self.check('reader Esc keeps generation running', lambda: self.wait(lambda s: reader not in s and 'Generating response' in s))
+        self.check('reader Esc keeps generation running', lambda:
+                   self.wait(lambda s: not self.in_reader() and 'busy draft last' in s))
         self.keys('Escape')
-        self.check('composer Esc interrupts stream', lambda: self.wait(lambda s: HINT in s and 'Generating response' not in s))
+        self.check('composer Esc returns to reader', lambda: self.wait(lambda s: self.in_reader()))
+        self.keys('Escape')
+        self.check('Esc returns without interrupting', lambda:
+                   self.wait(lambda s: not self.in_reader() and 'busy draft last' in s))
+        self.keys('C-c')
         server.release.set()
 
     def completion_overlay(self, server):
@@ -273,18 +316,18 @@ class Regression:
                 return True
             for draft in ("/", "the"):
                 self.text(draft)
-                self.wait(lambda s: "┌" in s and ("/theme" in s if draft == "the" else "Tool permissions" in s))
+                self.wait(lambda s: "╭" in s and ("/theme" in s if draft == "the" else "Tool permissions" in s))
                 if theme == "blue":
                     self.check("blue popup " + draft + " has no black cells at wide glyph edges", background_ok)
             self.keys("Escape")
-            self.wait(lambda s: "┌" not in s)
+            self.wait(lambda s: "╭" not in s)
             self.check(theme + " popup close restores every body cell and color", restored)
             self.keys("C-u")
             self.text("/")
             self.wait(lambda s: "Tool permissions" in s)
             for _ in range(18): self.keys("Down")
             self.keys("Tab")
-            self.wait(lambda s: "┌" not in s)
+            self.wait(lambda s: "╭" not in s)
             self.check(theme + " scrolled popup Tab restores every body cell and color", restored)
             self.keys("C-u")
             self.submit("/clear")
@@ -303,27 +346,27 @@ class Regression:
         self.check("slash menu opens", lambda: self.wait(lambda s: "Tool permissions" in s))
         self.text("re")
         self.check("popup resizes without stacked ghost panels", lambda: self.wait(
-            lambda s: s.count("┌") == 1 and s.count("└") == 1 and "/resume" in s))
+            lambda s: s.count("╭") == 1 and s.count("╰") == 1 and "/resume" in s))
         self.keys("C-u")
         self.text("/")
         self.wait(lambda s: "Tool permissions" in s)
         self.keys("Down")
         self.check("Down selects next completion", lambda: bool(re.search(
-            "│› /settings", self.screen())))
+            "│› /harness", self.screen())))
         self.keys("Up")
         self.check("Up selects previous completion", lambda: bool(re.search(
-            "│› /harness", self.screen())))
+            "│› /eco", self.screen())))
         self.keys("Down", "Tab")
         self.check("Tab fills selected command", lambda:
-                   bool(re.search(PROMPT + r"\s*/settings", self.screen())))
+                   bool(re.search(PROMPT + r"\s*/harness", self.screen())))
         self.check("Tab removes menu without ghosts", self.no_menu)
         self.keys("C-u")
         self.text("/")
-        self.wait(lambda s: "┌" in s and "/harness" in s)
+        self.wait(lambda s: "╭" in s and "/harness" in s)
         for _ in range(18): self.keys("Down")
         self.check("long command menu scrolls to selected item", lambda:
                    "│› " in self.screen() and "🟨" not in self.screen()
-                   and "┌" in self.screen())
+                   and "╭" in self.screen())
         self.keys("Escape")
         self.check("long menu closes cleanly", self.no_menu)
         self.keys("C-u")
@@ -426,7 +469,7 @@ class Regression:
         self.check("mouse wheel scrolls transcript back down", lambda: self.wait(
             lambda s: "HISTORY-LINE-074" in s and "DRAFT-SURVIVES" in s))
         self.keys("Escape")
-        self.wait(lambda s: "‹ Reading session" in s)
+        self.wait(lambda s: self.in_reader())
         self.mouse_wheel()
         wheel_anchor = next((line.strip() for line in self.screen().splitlines() if "HISTORY-LINE-" in line), "")
         self.keys("Escape")
@@ -445,9 +488,9 @@ class Regression:
         reader_return_anchor = next((line.strip() for line in self.screen().splitlines() if "HISTORY-LINE-" in line), "")
         self.keys("Escape")
         self.check("reader opens without leaving alternate screen", lambda:
-                   self.wait(lambda s: HINT not in s) and self.tmux("display-message", "-p", "-t", "chat:0.0", "#{alternate_on}").strip() == "1")
-        self.check("reader prompt faces left and says reading", lambda: self.wait(
-                   lambda s: "‹ Reading session" in s and HINT not in s))
+                   self.wait(lambda s: self.in_reader()) and self.tmux("display-message", "-p", "-t", "chat:0.0", "#{alternate_on}").strip() == "1")
+        self.check("reader leaves draft visible without a help prompt", lambda: self.wait(
+                   lambda s: self.in_reader() and "DRAFT-SURVIVES" in s and "Reading session" not in s))
         self.mouse_event(0, 4, 4)
         self.mouse_event(0, 4, 4, release=True)
         self.check("reader mouse click positions visible cursor", lambda: self.wait(
@@ -465,7 +508,7 @@ class Regression:
             lambda s: self.tmux("capture-pane", "-p", "-e", "-t", "chat:0.0").count("48;") > 0))
         self.keys("y")
         self.check("y copies selected session text and leaves visual mode", lambda:
-                   self.wait(lambda s: "‹ Reading session" in s
+                   self.wait(lambda s: self.in_reader()
                              and self.tmux("display-message", "-p", "-t", "chat:0.0",
                                            "#{cursor_flag}").strip() == "1"))
         self.keys("V", "j")
@@ -474,7 +517,7 @@ class Regression:
                              and "48;" in self.tmux("capture-pane", "-p", "-e", "-t", "chat:0.0")))
         self.keys("y")
         self.check("V y exits linewise visual mode", lambda:
-                   self.wait(lambda s: "‹ Reading session" in s and
+                   self.wait(lambda s: self.in_reader() and
                              self.tmux("display-message", "-p", "-t", "chat:0.0", "#{cursor_flag}").strip() == "1"))
         self.keys("j")
         time.sleep(0.15)

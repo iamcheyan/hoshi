@@ -13,8 +13,8 @@ import (
 
 // withPiContext adapts the active session path to the wire builders' ordered
 // prompt and tool batches. The caller's current request stays unmodified.
-func withPiContext(req Request, anthropic ...bool) (Request, error) {
-	replayThinking := len(anthropic) != 0 && anthropic[0]
+func withPiContext(req Request, structured ...bool) (Request, error) {
+	replayThinking := len(structured) != 0 && structured[0]
 	if len(req.Context) == 0 {
 		return req, nil
 	}
@@ -69,7 +69,7 @@ func withPiContext(req Request, anthropic ...bool) (Request, error) {
 						continue
 					}
 					if !replayThinking {
-						return req, fmt.Errorf("provider cannot replay Pi thinking blocks yet")
+						continue // Display-only reasoning is not assistant answer text.
 					}
 				default:
 					return req, fmt.Errorf("provider cannot replay Pi assistant block %q", block.Type)

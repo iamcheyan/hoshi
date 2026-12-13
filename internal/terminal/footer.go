@@ -159,9 +159,13 @@ func footerStats(f Footer) (string, int) {
 	if f.Auto {
 		auto = " (auto)"
 	}
-	chip := "?/" + FormatTokens(f.ContextWindow) + auto
-	if f.ContextPercent != nil {
-		chip = fmt.Sprintf("%.1f%%/%s%s", *f.ContextPercent, FormatTokens(f.ContextWindow), auto)
+	chip := "?/?" + auto
+	if f.ContextWindow > 0 {
+		limit := FormatTokens(f.ContextWindow)
+		chip = "?/" + limit + auto
+		if f.ContextPercent != nil {
+			chip = fmt.Sprintf("%.1f%%/%s%s", *f.ContextPercent, limit, auto)
+		}
 	}
 	parts = append(parts, chip)
 	left := strings.Join(parts, " ")

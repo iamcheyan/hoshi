@@ -15,6 +15,31 @@ import (
 	"github.com/iamcheyan/hoshi/internal/theme"
 )
 
+func TestDraftVerticalMovementKeepsColumn(t *testing.T) {
+	d := newDraft([]Part{{Text: "abcdef\nx\n中文abcd"}})
+	preferred := -1
+	label := func(cell) string { return "" }
+	if !moveDraftVertical(&d, prompt, 80, label, -1, &preferred) {
+		t.Fatal("multiline not detected")
+	}
+	if got := d.pos; got != len(cellsFor("abcdef\nx")) {
+		t.Fatalf("short line pos %d", got)
+	}
+	moveDraftVertical(&d, prompt, 80, label, -1, &preferred)
+	if got := d.pos; got != len(cellsFor("abcdef")) {
+		t.Fatalf("column not restored: %d", got)
+	}
+	moveDraftVertical(&d, prompt, 80, label, 1, &preferred)
+	moveDraftVertical(&d, prompt, 80, label, 1, &preferred)
+	if d.pos != len(d.cells) {
+		t.Fatalf("down did not restore column: %d", d.pos)
+	}
+	wrapped := newDraft([]Part{{Text: "abcdefghij"}})
+	preferred = -1
+	if !moveDraftVertical(&wrapped, prompt, 7, label, -1, &preferred) || wrapped.pos >= len(wrapped.cells) {
+		t.Fatal("wrapped line did not move")
+	}
+}
 func withKeys(t *testing.T, keys string) (*Editor, *bytes.Buffer) {
 	t.Helper()
 	r, w, err := os.Pipe()
@@ -108,6 +133,18 @@ func TestSubmittedPromptContinuationStaysUnderTextColumn(t *testing.T) {
 	}
 	if got, want := out.String(), PromptPrefix+"第一行\n"+ChatIndent+"第二行\n"; got != want {
 		t.Fatalf("submitted multiline prompt = %q, want %q", got, want)
+	}
+}
+
+func TestChatOutputKeepsSoftWrappedPromptLogical(t *testing.T) {
+	var out bytes.Buffer
+	s := screen{out: &out, promptOnSubmit: true, transcriptOutput: true}
+	text := strings.Repeat("中文测试", 30) + "\n第二段"
+	if err := s.submit(cellsFor(text), nil, false); err != nil {
+		t.Fatal(err)
+	}
+	if want := PromptPrefix + strings.Repeat("中文测试", 30) + "\n" + ChatIndent + "第二段\n"; out.String() != want {
+		t.Fatalf("got %q, want %q", out.String(), want)
 	}
 }
 
@@ -442,19 +479,23 @@ func TestCompletionMenuDrawAndCleanup(t *testing.T) {
 	s := screen{out: &out, fd: -1, suggestions: []Completion{
 		{Value: "/session", Label: "/session Info"},
 		{Value: "/settings", Label: "/settings Settings"},
-	}, selected: 1}
+	}, selected: 1, composer: 1}
 	if err := s.redraw(prompt, cellsFor("/s"), 2, func(cell) string { return "" }); err != nil {
 		t.Fatal(err)
 	}
-	if s.menuRows != 2 || s.rows != 3 || s.row != 0 || !strings.Contains(out.String(), "→ /settings Settings") {
-		t.Fatalf("menu state = %+v, output = %q", s, out.String())
+	if s.menuRows != 2 || s.rows != 1 || s.row != 0 || s.popupHeight == 0 || !strings.Contains(out.String(), "/settings Settings") {
+		t.Fatalf("completion popup state = %+v, output = %q", s, out.String())
 	}
 	out.Reset()
+	s.suggestions = nil
+	if err := s.clearPopup(); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.finish(); err != nil {
 		t.Fatal(err)
 	}
-	if s.rows != 0 || s.menuRows != 0 || strings.Count(out.String(), "\x1b[2K") != 2 {
-		t.Fatalf("menu cleanup = %+v, output = %q", s, out.String())
+	if s.rows != 0 || s.menuRows != 0 || s.popupHeight != 0 || len(out.String()) == 0 {
+		t.Fatalf("completion popup cleanup = %+v, output = %q", s, out.String())
 	}
 }
 

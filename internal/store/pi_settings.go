@@ -18,8 +18,6 @@ const maxPiSettingsBytes = 4 << 20
 
 type piSettings struct {
 	PiRunSettings
-	DefaultProvider      string            `json:"defaultProvider"`
-	DefaultModel         string            `json:"defaultModel"`
 	DefaultThinkingLevel string            `json:"defaultThinkingLevel"`
 	SteeringMode         string            `json:"steeringMode"`
 	FollowUpMode         string            `json:"followUpMode"`

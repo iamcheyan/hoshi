@@ -27,7 +27,7 @@ func (w *lockedOutput) Write(p []byte) (int, error) {
 func (w *lockedOutput) String() string { w.mu.Lock(); defer w.mu.Unlock(); return w.b.String() }
 func (w *lockedOutput) Len() int       { w.mu.Lock(); defer w.mu.Unlock(); return w.b.Len() }
 
-func TestFullscreenSelectorUsesStablePanelAndRestoresChat(t *testing.T) {
+func TestFullscreenSelectorFlowsInlineAndLeavesTranscript(t *testing.T) {
 	theme.Set("blue")
 	t.Cleanup(func() { theme.Set("default") })
 	master, err := unix.Open("/dev/ptmx", unix.O_RDWR|unix.O_NOCTTY, 0)
@@ -66,17 +66,17 @@ func TestFullscreenSelectorUsesStablePanelAndRestoresChat(t *testing.T) {
 	if strings.Contains(plain, "[38;5;51m") || strings.Contains(plain, "[39m") || strings.Contains(plain, "[0▐") {
 		t.Fatalf("selector exposed or corrupted color sequences: %q", plain)
 	}
-	if !strings.Contains(frame, "▐\x1b[0m") {
-		t.Fatalf("scrollbar damaged row reset: %q", frame)
+	if strings.Contains(frame, "┌") || strings.Contains(frame, "└") || strings.Contains(frame, "╭") || strings.Contains(frame, "╰") {
+		t.Fatalf("selector should not draw a floating panel: %q", frame)
 	}
-	if !strings.Contains(frame, "┌") || !strings.Contains(frame, "└") || !strings.Contains(frame, "Resume Session") {
-		t.Fatalf("selector panel missing: %q", frame)
+	if !strings.Contains(plain, "Resume Session") || !strings.Contains(plain, "session-entry-0") {
+		t.Fatalf("inline selector missing title/options: %q", plain)
 	}
 	initial := len(frame)
 	_, _ = unix.Write(master, []byte("\x1b[B"))
 	time.Sleep(40 * time.Millisecond)
-	if out.Len()-initial > initial {
-		t.Fatalf("selection redraw rewrote a full frame (%d > %d)", out.Len()-initial, initial)
+	if out.Len() == initial {
+		t.Fatal("inline selection did not update the visible menu")
 	}
 	_, _ = unix.Write(master, []byte("session-entry-2\r"))
 	select {
@@ -87,8 +87,11 @@ func TestFullscreenSelectorUsesStablePanelAndRestoresChat(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("filter selection did not return")
 	}
-	if !strings.Contains(out.String(), "RESTORED-CHAT") {
-		t.Fatal("selector did not restore chat frame")
+	if strings.Contains(out.String(), "RESTORED-CHAT") {
+		t.Fatal("selector restored over the retained transcript menu")
+	}
+	if !strings.Contains(ansi.Strip(out.String()), "session-entry-2") {
+		t.Fatal("selected item is not retained in the transcript")
 	}
 }
 
