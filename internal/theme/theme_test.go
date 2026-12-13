@@ -7,17 +7,19 @@ import (
 
 func TestNamesAndLookup(t *testing.T) {
 	names := Names()
-	if len(names) < 2 || names[0] != "default" {
+	if want := []string{"default", "blue", "kanagawa"}; !reflect.DeepEqual(names, want) {
 		t.Fatalf("names = %v", names)
 	}
 	if got, ok := Lookup("  BLUE "); !ok || got.Name != "blue" {
 		t.Fatalf("lookup blue = %+v, %v", got, ok)
 	}
+	if got, ok := Lookup("  KANAGAWA "); !ok || got != Kanagawa() {
+		t.Fatalf("lookup kanagawa = %+v, %v", got, ok)
+	}
 	if got, ok := Lookup("missing"); ok || got.Name != "default" {
 		t.Fatalf("unknown lookup = %+v, %v", got, ok)
 	}
-	want := Names()
-	if !reflect.DeepEqual(want, Names()) {
+	if !reflect.DeepEqual(names, Names()) {
 		t.Fatal("Names must be stable")
 	}
 }
@@ -45,6 +47,7 @@ func TestThemesFillEveryRole(t *testing.T) {
 			}
 		}
 		check("Prompt", pal.Prompt)
+		check("UserMessage", pal.UserMessage)
 		check("Accent", pal.Accent)
 		check("Info", pal.Info)
 		check("Muted", pal.Muted)
@@ -63,6 +66,8 @@ func TestThemesFillEveryRole(t *testing.T) {
 		check("DiffRemoved", pal.DiffRemoved)
 		check("DiffContext", pal.DiffContext)
 		check("FocusBG", pal.FocusBG)
+		check("ComposerBG", pal.ComposerBG)
+		check("ComposerFocusBG", pal.ComposerFocusBG)
 		check("ScrollbarTrackBG", pal.ScrollbarTrackBG)
 		check("ScrollbarThumbBG", pal.ScrollbarThumbBG)
 		if pal.ScrollbarTrackBG == pal.ScrollbarThumbBG {

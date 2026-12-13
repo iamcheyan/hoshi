@@ -205,6 +205,44 @@ func TestPiSettingsExampleLoadsAsSharedConfiguration(t *testing.T) {
 	}
 }
 
+func TestLoadThemeFallback(t *testing.T) {
+	for _, tc := range []struct {
+		name, configName, config, flag, saved, want string
+	}{
+		{name: "unset", want: "default"},
+		{name: "unknown flag overrides saved theme", flag: "unavailable", saved: "kanagawa", want: "default"},
+		{name: "known flag overrides unknown saved theme", flag: " KANAGAWA ", saved: "unavailable", want: "kanagawa"},
+		{name: "unknown saved theme", saved: "unavailable", want: "default"},
+		{name: "unknown TOML theme", configName: "config.toml", config: "[ui]\ntheme = 'unavailable'\n", want: "default"},
+		{name: "unknown shared JSON theme", configName: "settings.json", config: `{"theme":"unavailable"}`, want: "default"},
+		{name: "unknown Hoshi JSON theme", configName: "settings.json", config: `{"theme":"blue","hoshi":{"ui":{"theme":"unavailable"}}}`, want: "default"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			t.Chdir(root)
+			t.Setenv("PI_CODING_AGENT_DIR", filepath.Join(root, "agent"))
+			t.Setenv("XDG_CONFIG_HOME", filepath.Join(root, "config"))
+			t.Setenv("XDG_STATE_HOME", filepath.Join(root, "state"))
+			opt := Options{Theme: tc.flag}
+			if tc.configName != "" {
+				opt.ConfigPath = filepath.Join(root, tc.configName)
+				writeTestFile(t, opt.ConfigPath, tc.config)
+			}
+			if tc.saved != "" {
+				state := filepath.Join(root, "state", "hoshi")
+				if err := os.MkdirAll(state, 0700); err != nil {
+					t.Fatal(err)
+				}
+				writeTestFile(t, filepath.Join(state, preferencesName), `{"theme":"`+tc.saved+`"}`)
+			}
+			got, err := Load(opt)
+			if err != nil || got.Theme != tc.want {
+				t.Fatalf("Load theme = %q, %v; want %q", got.Theme, err, tc.want)
+			}
+		})
+	}
+}
+
 func TestProjectHoshiExtensionDeepMergesWithUserConfiguration(t *testing.T) {
 	original, err := os.Getwd()
 	if err != nil {

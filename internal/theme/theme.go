@@ -106,7 +106,69 @@ func Blue() Theme {
 	}
 }
 
-var catalog = map[string]func() Theme{"default": Default, "blue": Blue}
+// Kanagawa adapts the kanagawa.nvim Wave palette to Hoshi's terminal roles.
+func Kanagawa() Theme {
+	const (
+		sumiInk0     = "22;22;29"
+		sumiInk3     = "31;31;40"
+		sumiInk4     = "42;42;55"
+		sumiInk5     = "54;54;70"
+		waveBlue1    = "34;50;73"
+		waveBlue2    = "45;79;103"
+		winterGreen  = "43;51;40"
+		winterRed    = "67;36;43"
+		fujiWhite    = "220;215;186"
+		oldWhite     = "200;192;147"
+		oniViolet    = "149;127;184"
+		crystalBlue  = "126;156;216"
+		springViolet = "147;138;169"
+		springBlue   = "127;180;202"
+		waveAqua     = "122;168;159"
+		springGreen  = "152;187;108"
+		carpYellow   = "230;195;132"
+		roninYellow  = "255;158;59"
+		waveRed      = "228;104;118"
+	)
+	return Theme{
+		Name:             "kanagawa",
+		Prompt:           "1;38;2;" + crystalBlue,
+		UserMessage:      "38;2;" + springBlue,
+		Accent:           "1;38;2;" + oniViolet,
+		Info:             "38;2;" + springBlue,
+		Muted:            "38;2;" + springViolet,
+		Success:          "38;2;" + springGreen,
+		Error:            "38;2;" + waveRed,
+		Warning:          "38;2;" + roninYellow,
+		Tool:             "38;2;" + waveAqua,
+		ToolAccent:       "38;2;" + crystalBlue,
+		MarkdownMuted:    "38;2;" + springViolet,
+		MarkdownMarker:   "38;2;" + oniViolet,
+		MarkdownHeading:  "38;2;" + carpYellow,
+		MarkdownLink:     "38;2;" + springBlue,
+		MarkdownCode:     "38;2;" + waveAqua,
+		MarkdownString:   "38;2;" + springGreen,
+		DiffAdded:        "38;2;" + springGreen + ";48;2;" + winterGreen,
+		DiffRemoved:      "38;2;" + waveRed + ";48;2;" + winterRed,
+		DiffContext:      "38;2;" + springViolet,
+		Foreground:       "38;2;" + fujiWhite,
+		Background:       "48;2;" + sumiInk3,
+		MenuFG:           "38;2;" + fujiWhite,
+		MenuBG:           "48;2;" + waveBlue1,
+		MenuSelectedFG:   "38;2;" + fujiWhite,
+		MenuSelectedBG:   "48;2;" + waveBlue2,
+		FocusBG:          "48;2;" + sumiInk5,
+		ComposerBG:       "48;2;" + sumiInk4,
+		ComposerFocusBG:  "48;2;" + sumiInk5,
+		ScrollbarTrackBG: "48;2;" + sumiInk0,
+		ScrollbarThumbBG: "48;2;" + springViolet,
+		NoticeFG:         "38;2;" + oldWhite,
+		NoticeBG:         "48;2;" + sumiInk0,
+		FooterFG:         "38;2;" + oldWhite,
+		FooterBG:         "48;2;" + sumiInk0,
+	}
+}
+
+var catalog = map[string]func() Theme{"default": Default, "blue": Blue, "kanagawa": Kanagawa}
 
 // Names lists available themes in stable order, default first.
 func Names() []string {

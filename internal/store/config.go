@@ -464,7 +464,7 @@ func applyPiSettings(raw map[string]any, settings piSettings, modelDefaults chat
 	if settings.FollowUpMode != "" {
 		set("chat", "follow_up_mode", settings.FollowUpMode)
 	}
-	if _, ok := theme.Lookup(settings.Theme); ok {
+	if settings.Theme != "" {
 		set("ui", "theme", settings.Theme)
 	}
 	switch settings.TUIMode {
@@ -636,10 +636,9 @@ func parseConfig(raw map[string]any, o Options) (Settings, error) {
 	if o.Fullscreen != nil {
 		s.Fullscreen = *o.Fullscreen
 	}
-	s.Theme = strings.ToLower(r.text(prefer(o.Theme, fallback(ui, "theme", theme.Default().Name)), "ui.theme", true))
-	if _, ok := theme.Lookup(s.Theme); !ok {
-		r.reject("ui.theme", "expected one of: "+strings.Join(theme.Names(), ", "))
-	}
+	themeName := r.text(prefer(o.Theme, fallback(ui, "theme", "")), "ui.theme", false)
+	palette, _ := theme.Lookup(themeName)
+	s.Theme = palette.Name
 	s.WebEnabled = r.boolean(fallback(web, "enabled", false), "web.enabled")
 	s.WebAddr = r.text(fallback(web, "address", "127.0.0.1:8765"), "web.address", true)
 	s.WebPiSessions = r.boolean(fallback(web, "pi_sessions", false), "web.pi_sessions")

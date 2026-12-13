@@ -102,7 +102,8 @@ Type `/model` at any time to switch models.
 | `/tokens` · `/changes` | Token usage · file changes this turn |
 | `/index` | Workspace search (XERJ) |
 | `/eco on\|off\|status` | Local-model ECO mode |
-| `/export` · `/update` · `/lang` · `/theme` | Export · update · language · theme |
+| `/export` · `/update` · `/lang` | Export · update · language |
+| `/theme` | Choose `default`, `blue`, or `kanagawa`. Unknown names use `default`. |
 
 ## Providers
 
