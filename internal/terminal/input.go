@@ -25,6 +25,8 @@ const (
 	keyDelete
 	keyPageUp
 	keyPageDown
+	keyCtrlUp
+	keyCtrlDown
 	keyWheelUp
 	keyWheelDown
 	keyMousePress
@@ -148,9 +150,14 @@ func (in *input) escape() (key, string, error) {
 			k = keyUp
 			if params.String() == "1;3" {
 				k = keyDequeue
+			} else if params.String() == "1;5" {
+				k = keyCtrlUp
 			}
 		case 'B':
 			k = keyDown
+			if params.String() == "1;5" {
+				k = keyCtrlDown
+			}
 		case 'C':
 			k = keyRight
 			if params.String() == "1;3" || params.String() == "1;5" {

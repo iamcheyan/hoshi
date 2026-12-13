@@ -691,7 +691,7 @@ func (e *Editor) Read(initial []Part, paste func() (chat.Image, error), onError 
 		if e.handleTranscriptMouse(k, text) {
 			continue
 		}
-		if browse && (k == keyWheelUp || k == keyPageUp && len(suggestions) == 0) && e.CanScrollUp != nil && e.CanScrollUp() {
+		if browse && e.startsReading(k, len(suggestions) > 0) {
 			if err := e.browseTranscriptUntil(fd, nil, nil, nil, k); err != nil {
 				return nil, errors.Join(err, s.finish())
 			}

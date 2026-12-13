@@ -153,7 +153,7 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 			unlock()
 			continue
 		}
-		if (k == keyWheelUp || k == keyPageUp) && e.BrowserPolicy != nil && e.CanScrollUp != nil && e.CanScrollUp() {
+		if e.BrowserPolicy != nil && e.startsReading(k, len(s.suggestions) > 0) {
 			err := openReader(k)
 			if errors.Is(err, errBusyBrowserPaused) {
 				paused = true

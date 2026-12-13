@@ -82,6 +82,28 @@ func (v *transcriptView) scrollViewport(lines, visible int) {
 	v.viewportDetached = true
 }
 
+func (e *Editor) startsReading(k key, menu bool) bool {
+	switch k {
+	case keyWheelUp:
+		return e.CanScrollUp != nil && e.CanScrollUp()
+	case keyPageUp, keyPageDown:
+		return !menu
+	case keyCtrlUp, keyCtrlDown:
+		return true
+	}
+	return false
+}
+
+func readerKey(k key) key {
+	switch k {
+	case keyCtrlUp:
+		return keyUp
+	case keyCtrlDown:
+		return keyDown
+	}
+	return k
+}
+
 func (v *transcriptView) atLatest(visible int) bool {
 	return v.top >= max(0, len(v.rows)-visible)
 }
@@ -308,8 +330,8 @@ redraw:
 			}
 			v.row = min(v.row, len(v.rows)-1)
 			v.move(keyIgnore, "", 1)
-			if initial == keyPageUp {
-				v.move(initial, "", max(1, visible-1))
+			if initial == keyPageUp || initial == keyPageDown || initial == keyCtrlUp || initial == keyCtrlDown {
+				v.move(readerKey(initial), "", max(1, visible-1))
 				v.followLatest = false
 				v.autoReturn = true
 			} else if initial == keyWheelUp {
@@ -335,6 +357,9 @@ redraw:
 				row = highlightSelection(row, absolute, e.mouseStartRow, e.mouseStartCol, v.mouseRow, v.mouseColumn)
 			} else if v.visual {
 				row = highlightSelection(row, absolute, v.visualStart, v.visualColumn, v.row, v.column)
+			}
+			if absolute == v.row && !v.visual && !e.mouseSelecting && !v.viewportDetached && e.Color {
+				row = highlightTranscriptRow(row, width)
 			}
 			lines[topRows+i] = row
 		}
@@ -538,6 +563,7 @@ redraw:
 			_, _ = io.WriteString(e.out, "\x1b[5 q")
 			continue
 		}
+		k = readerKey(k)
 		// Keyboard navigation resumes from the visible portion of the document.
 		if v.viewportDetached && (k == keyUp || k == keyDown || k == keyPageUp || k == keyPageDown || k == keyLeft || k == keyRight || k == keyHome || k == keyEnd || k == keyText && (v.policy.Bindings[text] == "up" || v.policy.Bindings[text] == "down" || v.policy.Bindings[text] == "page-up" || v.policy.Bindings[text] == "page-down" || v.policy.Bindings[text] == "top" || v.policy.Bindings[text] == "bottom" || v.policy.Bindings[text] == "left" || v.policy.Bindings[text] == "right" || v.policy.Bindings[text] == "home" || v.policy.Bindings[text] == "end")) {
 			v.row = min(max(v.row, v.top), min(len(v.rows)-1, v.top+visible-1))
@@ -554,7 +580,7 @@ redraw:
 		}
 		if isTranscriptNavigation(k, text, v.policy) {
 			clampTranscriptViewport(&v, visible)
-			v.followLatest = v.atLatest(visible)
+			v.followLatest = v.atLatest(visible) && v.row == len(v.rows)-1
 			if !v.followLatest {
 				v.autoReturn = true
 			}
