@@ -89,19 +89,19 @@ func TestOfflineLifecycle(t *testing.T) {
 }
 func TestRejectArchivesAndPreserveInstall(t *testing.T) {
 	m := NewManager(t.TempDir())
-	good := fixture(t, "ollama-model-search", nil)
-	if err := m.InstallArchive("ollama-model-search", "v1.2.3", good); err != nil {
+	good := fixture(t, "xerj", nil)
+	if err := m.InstallArchive("xerj", "v1.2.3", good); err != nil {
 		t.Fatal(err)
 	}
 	for name, extra := range map[string]map[string][]byte{"escape": {"../escape": {}}, "colon": {"C:evil": {}}, "undeclared": {"extra": {}}, "conflict": {"page.html/child": {}}, "checksum": {"page.html": []byte("wrong")}} {
 		t.Run(name, func(t *testing.T) {
-			if err := m.InstallArchive("ollama-model-search", "v1.2.4", fixture(t, "ollama-model-search", extra)); err == nil {
+			if err := m.InstallArchive("xerj", "v1.2.4", fixture(t, "xerj", extra)); err == nil {
 				t.Fatal("accepted invalid archive")
 			}
 			items, _ := m.List()
 			var found string
 			for _, item := range items {
-				if item.ID == "ollama-model-search" {
+				if item.ID == "xerj" {
 					found = item.Version
 				}
 			}
@@ -110,7 +110,7 @@ func TestRejectArchivesAndPreserveInstall(t *testing.T) {
 			}
 		})
 	}
-	if err := m.InstallArchive("ollama-model-search", "v1.2.4", []byte("not zip")); err == nil {
+	if err := m.InstallArchive("xerj", "v1.2.4", []byte("not zip")); err == nil {
 		t.Fatal("accepted non-ZIP")
 	}
 	for _, bad := range []string{"page.html", "PAGE.HTML", "page.html/child"} {
@@ -128,18 +128,18 @@ func TestRejectArchivesAndPreserveInstall(t *testing.T) {
 		if err := z.Close(); err != nil {
 			t.Fatal(err)
 		}
-		if err := m.InstallArchive("ollama-model-search", "v1.2.4", b.Bytes()); err == nil {
+		if err := m.InstallArchive("xerj", "v1.2.4", b.Bytes()); err == nil {
 			t.Fatalf("accepted duplicate or conflicting entry %q", bad)
 		}
 	}
-	if err := m.SetEnabled("ollama-model-search", true); err != nil {
+	if err := m.SetEnabled("xerj", true); err != nil {
 		t.Fatal(err)
 	}
-	p, _ := m.PackagePath("ollama-model-search")
+	p, _ := m.PackagePath("xerj")
 	if err := os.WriteFile(filepath.Join(p, "page.html"), []byte("tampered"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.PackagePath("ollama-model-search"); err == nil {
+	if _, err := m.PackagePath("xerj"); err == nil {
 		t.Fatal("accepted damaged installed file")
 	}
 	if err := os.Remove(filepath.Join(p, "page.html")); err != nil {
@@ -148,7 +148,7 @@ func TestRejectArchivesAndPreserveInstall(t *testing.T) {
 	if err := os.Symlink(filepath.Join(t.TempDir(), "outside"), filepath.Join(p, "page.html")); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.SetEnabled("ollama-model-search", true); err == nil {
+	if err := m.SetEnabled("xerj", true); err == nil {
 		t.Fatal("accepted symlink")
 	}
 }
@@ -158,7 +158,7 @@ func TestManifestAndRegistryValidation(t *testing.T) {
 			t.Errorf("accepted %q", p)
 		}
 	}
-	m := Manifest{SchemaVersion: 1, ID: "ollama-model-search", Name: "x", Version: "v1.2.3", Kind: "assets", HostAPI: 1, Files: []File{{Path: "manifest.json", Size: 0, SHA256: strings.Repeat("0", 64)}}}
+	m := Manifest{SchemaVersion: 1, ID: "xerj", Name: "x", Version: "v1.2.3", Kind: "assets", HostAPI: 1, Files: []File{{Path: "manifest.json", Size: 0, SHA256: strings.Repeat("0", 64)}}}
 	if m.Validate() == nil {
 		t.Fatal("manifest listed itself")
 	}
@@ -169,7 +169,7 @@ func TestManifestAndRegistryValidation(t *testing.T) {
 	}
 	manager := NewManager(t.TempDir())
 	for _, v := range []string{"../../escape", "v1.2.3"} {
-		reg := fmt.Sprintf(`{"schema":1,"plugins":{"ollama-model-search":{"id":"ollama-model-search","name":"x","kind":"assets","version":%q,"sha256":%q,"release_tag":"v1.2.3"}}}`, v, strings.Repeat("0", 64))
+		reg := fmt.Sprintf(`{"schema":1,"plugins":{"xerj":{"id":"xerj","name":"x","kind":"assets","version":%q,"sha256":%q,"release_tag":"v1.2.3"}}}`, v, strings.Repeat("0", 64))
 		if err := os.WriteFile(manager.registryPath(), []byte(reg), 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -184,7 +184,7 @@ type roundTrip func(*http.Request) (*http.Response, error)
 
 func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 func TestOnlineDigest(t *testing.T) {
-	archive := fixture(t, "ollama-model-search", nil)
+	archive := fixture(t, "xerj", nil)
 	sum := sha256.Sum256(archive)
 	for _, valid := range []bool{true, false} {
 		t.Run(fmt.Sprint(valid), func(t *testing.T) {
@@ -198,13 +198,13 @@ func TestOnlineDigest(t *testing.T) {
 					if !valid {
 						digest = "sha256:" + strings.Repeat("0", 64)
 					}
-					body = fmt.Sprintf(`{"tag_name":"v1.2.3","assets":[{"name":"hoshi-plugin-ollama-model-search.zip","digest":%q,"browser_download_url":"https://github.com/iamcheyan/hoshi/releases/download/v1.2.3/hoshi-plugin-ollama-model-search.zip","size":%d}]}`, digest, len(archive))
+					body = fmt.Sprintf(`{"tag_name":"v1.2.3","assets":[{"name":"hoshi-plugin-xerj-%s-%s.zip","digest":%q,"browser_download_url":"https://github.com/iamcheyan/hoshi/releases/download/v1.2.3/hoshi-plugin-xerj-%s-%s.zip","size":%d}]}`, runtime.GOOS, runtime.GOARCH, digest, runtime.GOOS, runtime.GOARCH, len(archive))
 				} else {
 					body = string(archive)
 				}
 				return &http.Response{StatusCode: 200, Body: ioNopCloser{strings.NewReader(body)}, Header: make(http.Header), Request: req}, nil
 			})}
-			err := m.InstallFromURL(context.Background(), "ollama-model-search", "", "", "")
+			err := m.InstallFromURL(context.Background(), "xerj", "", "", "")
 			if valid && err != nil || !valid && err == nil {
 				t.Fatalf("install: %v", err)
 			}

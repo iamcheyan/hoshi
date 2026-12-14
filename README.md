@@ -111,7 +111,7 @@ hoshi --name "读书笔记" @notes.md "概括第三章"
 | **流式 Markdown** | 边生成边排版，历史保留原始格式 |
 | **阅读模式** | NORMAL 中用 Vim 风格按键浏览对话（`h/j/k/l`、`g/G`） |
 | **任务队列** | 生成中可继续输入，消息排队后在工具边界自动插入（插话 / 后续两种时机） |
-| **插件系统** | JSON manifest，提供 `ollama-model-search` 与 `xerj` |
+| **插件系统** | JSON manifest，提供 `xerj` |
 | **会话持久化** | Pi v3 JSONL，支持分支、fork 与 `/history` 搜索恢复 |
 | **网页聊天** | `hoshi --web`，零额外依赖 |
 | **供应商自动发现** | 环境变量中的 API Key 自动识别，并行查询模型列表 |

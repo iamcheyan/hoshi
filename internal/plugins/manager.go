@@ -63,7 +63,6 @@ func (m *Manager) mutex() *sync.Mutex {
 
 var catalog = []Descriptor{
 	{ID: "xerj", Name: "XERJ", Description: "Local semantic workspace search engine", Repository: "iamcheyan/hoshi", ReleaseTag: "latest", Asset: "hoshi-plugin-xerj-{os}-{arch}.zip", Kind: "executable"},
-	{ID: "ollama-model-search", Name: "Ollama 模型搜索", Description: "Search Ollama Library and download models to a local Ollama instance", Repository: "iamcheyan/hoshi", ReleaseTag: "latest", Asset: "hoshi-plugin-ollama-model-search.zip", Kind: "assets"},
 }
 
 func Catalog() []Descriptor { return append([]Descriptor(nil), catalog...) }

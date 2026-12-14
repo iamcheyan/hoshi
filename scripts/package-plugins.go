@@ -58,7 +58,7 @@ func main() {
 	root := flag.String("root", ".", "repository source directory")
 	out := flag.String("out", "dist/plugins", "output directory")
 	version := flag.String("version", "0.0.0-dev", "Hoshi release semantic version")
-	skip := flag.Bool("skip-xerj", false, "build only local asset plugins (no downloads)")
+	skip := flag.Bool("skip-xerj", false, "skip packaging XERJ (no downloads)")
 	flag.Parse()
 	if err := run(*root, *out, strings.TrimPrefix(*version, "v"), *skip); err != nil {
 		fmt.Fprintln(os.Stderr, "package plugins:", err)
@@ -79,18 +79,6 @@ func run(root, out, version string, skip bool) error {
 	}
 	if err := os.MkdirAll(out, 0755); err != nil {
 		return err
-	}
-	for _, spec := range []struct{ id, name, entry, description string }{
-		{"ollama-model-search", "Ollama 模型搜索", "search.json", "Search the Ollama Library and download selected models to a local Ollama server."},
-	} {
-		data, err := os.ReadFile(filepath.Join(root, "plugins", spec.id, spec.entry))
-		if err != nil {
-			return err
-		}
-		m := manifest{SchemaVersion: 1, ID: spec.id, Name: spec.name, Version: version, Kind: "assets", HostAPI: 1, Platforms: platforms, Entry: spec.entry, Description: spec.description, License: "NOASSERTION"}
-		if err := writeZip(filepath.Join(out, "hoshi-plugin-"+spec.id+".zip"), m, map[string]payload{spec.entry: {data: data}}); err != nil {
-			return err
-		}
 	}
 	if skip {
 		return nil

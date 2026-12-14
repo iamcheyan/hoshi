@@ -17,10 +17,11 @@ func TestPluginsListDoesNotInstallOrCreateState(t *testing.T) {
 	if code := run([]string{"plugins", "list"}, nil, &out, &stderr); code != 0 {
 		t.Fatalf("code %d: %s", code, stderr.String())
 	}
-	for _, id := range []string{"xerj", "ollama-model-search"} {
-		if !strings.Contains(out.String(), id) {
-			t.Errorf("missing %s", id)
-		}
+	if !strings.Contains(out.String(), "xerj") {
+		t.Error("missing xerj")
+	}
+	if strings.Contains(out.String(), "ollama-model-search") {
+		t.Error("removed plugin is still listed")
 	}
 	if _, err := os.Stat(filepath.Join(root, "hoshi", "plugins")); !os.IsNotExist(err) {
 		t.Fatalf("listing created state: %v", err)

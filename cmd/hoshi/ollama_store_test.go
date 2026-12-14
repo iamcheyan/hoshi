@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -10,28 +9,6 @@ import (
 	"github.com/iamcheyan/hoshi/internal/chat"
 	"github.com/iamcheyan/hoshi/internal/store"
 )
-
-func TestOllamaTagsShowLocalSizesAndDeduplicate(t *testing.T) {
-	html := []byte(`<a href="/library/qwen3:0.6b"><span>abcd</span> • 523MB • 40K context</a>
-		<a href="/library/qwen3:0.6b">qwen3:0.6b</a>
-		<a href="/library/qwen3:cloud">Remote only</a>
-		<a href="/library/other:latest">x • 2GB • y</a>`)
-	tags := parseOllamaTags(html, "qwen3")
-	if len(tags) != 1 || tags[0] != (ollamaTag{ID: "qwen3:0.6b", Size: "523MB"}) {
-		t.Fatalf("tags=%+v", tags)
-	}
-}
-
-func TestLiveOllamaTags(t *testing.T) {
-	if os.Getenv("HOSHI_LIVE_OLLAMA_SEARCH") == "" {
-		t.Skip("set HOSHI_LIVE_OLLAMA_SEARCH=1 to query ollama.com")
-	}
-	tags, err := ollamaLibraryTags(context.Background(), "qwen3")
-	if err != nil || len(tags) == 0 {
-		t.Fatalf("tags=%+v err=%v", tags, err)
-	}
-	t.Logf("Found %d tags with sizes; first: %+v", len(tags), tags[0])
-}
 
 type ollamaTestPuller func(context.Context, string, func(chat.ModelPullProgress)) error
 

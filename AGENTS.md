@@ -36,7 +36,6 @@ internal/            ← 核心库（145 个 .go 文件）
   pimsg/            ← Pi 消息格式兼容
 
 plugins/             ← 插件元数据（JSON manifest）
-  ollama-model-search/
   xerj/
 
 scripts/             ← 构建与维护脚本
@@ -105,9 +104,8 @@ docs/                ← 项目文档
 
 ## 插件
 
-两个插件通过 JSON manifest 描述，由 `scripts/package-plugins.go` 打包为平台特定归档：
+插件通过 JSON manifest 描述，由 `scripts/package-plugins.go` 打包为平台特定归档：
 
-- `ollama-model-search` — Ollama 模型搜索
 - `xerj` — 第三方插件（见 NOTICE）
 
 ## 终端图标与字体

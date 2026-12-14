@@ -70,7 +70,7 @@ Type `/model` at any time to switch models.
 | **Streaming Markdown** | Renders as it generates, history preserves original format |
 | **Reading Mode** | NORMAL is a Vim-style conversation view (`h/j/k/l`, `g/G`) |
 | **Task Queue** | Keep typing while generating; queued messages are injected at tool boundaries (steer / follow-up timing) |
-| **Plugin System** | JSON manifest, ships with `ollama-model-search` and `xerj` |
+| **Plugin System** | JSON manifest, ships with `xerj` |
 | **Session Persistence** | Pi v3 JSONL with branching, fork, and `/history` search-and-resume |
 | **Web Chat** | `hoshi --web`, zero extra dependencies |
 | **Provider Auto-discovery** | Detects API keys in environment variables, queries model lists in parallel |

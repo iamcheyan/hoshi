@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
-	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -197,12 +196,11 @@ const localOllamaEndpoint = "http://localhost:11434/v1/chat/completions"
 
 func (a *app) modelMenu(ctx context.Context, pick modelPicker) (string, bool) {
 	for ctx.Err() == nil {
-		storeEnabled := ollamaSearchPluginEnabled()
 		choices, err := a.loadModelMenuChoices(ctx)
 		if ctx.Err() != nil {
 			return "", false
 		}
-		if err != nil && !storeEnabled {
+		if err != nil {
 			a.problem(err)
 			return "", false
 		}
@@ -234,19 +232,6 @@ func (a *app) modelMenu(ctx context.Context, pick modelPicker) (string, bool) {
 			}
 			items = append(items, item)
 		}
-		storeIndex := -1
-		if storeEnabled {
-			storeIndex = initial
-			items = append(items, terminal.Choice{})
-			copy(items[storeIndex+1:], items[storeIndex:])
-			items[storeIndex] = terminal.Choice{
-				Label:  a.tr("Ollama 在线模型库", "Ollama Model Library", "Ollama オンラインモデルライブラリ"),
-				Detail: a.tr("搜索模型，选择版本并下载到本机", "Search, pick a tag, and download locally", "検索してタグを選び、ローカルにダウンロード"),
-			}
-			if len(choices) > 0 {
-				initial++
-			}
-		}
 		aliasIndex := len(items)
 		items = append(items, terminal.Choice{Label: a.tr("输入模型 ID 或别名", "Enter a model ID or alias", "モデル ID または別名を入力")},
 			terminal.Choice{Label: a.tr("返回", "Back", "戻る")})
@@ -256,18 +241,6 @@ func (a *app) modelMenu(ctx context.Context, pick modelPicker) (string, bool) {
 		}
 		if err != nil || idx < 0 || idx >= aliasIndex+1 {
 			return "", false
-		}
-		if idx == storeIndex {
-			backend, endpoint := b, ""
-			if !local {
-				endpoint = localOllamaEndpoint
-				backend = chat.NewOpenAIWithReadTimeout(endpoint, a.cfg.Stream, a.cfg.ResponseTimeout)
-			}
-			model, result := a.browseOllamaLibrary(ctx, pick, backend, endpoint)
-			if result == ollamaBack {
-				continue
-			}
-			return model, result == ollamaSelected
 		}
 		if idx == aliasIndex {
 			id, ok := a.promptText(a.tr("输入模型 ID 或别名", "Enter a model ID or alias", "モデル ID または別名を入力"))
@@ -280,9 +253,6 @@ func (a *app) modelMenu(ctx context.Context, pick modelPicker) (string, bool) {
 				continue
 			}
 			return id, true
-		}
-		if storeIndex >= 0 && idx > storeIndex {
-			idx--
 		}
 		c := choices[idx]
 		if c.xai {
@@ -315,81 +285,6 @@ func (a *app) modelMenu(ctx context.Context, pick modelPicker) (string, bool) {
 		return c.id, true
 	}
 	return "", false
-}
-
-func (a *app) browseOllamaLibrary(ctx context.Context, pick modelPicker, backend *chat.OpenAI, endpoint string) (string, ollamaMenuResult) {
-	probe, cancel := context.WithTimeout(ctx, 3*time.Second)
-	installed, err := backend.ListModels(probe)
-	cancel()
-	if err != nil {
-		a.problem(fmt.Errorf("%w · %s", err, a.tr("请先启动本机 Ollama", "Start local Ollama first", "ローカルの Ollama を先に起動してください")))
-		return "", ollamaBack
-	}
-	query, ok := a.promptText(a.tr("搜索 Ollama 模型", "Search Ollama models", "Ollama モデルを検索"))
-	if !ok || strings.TrimSpace(query) == "" {
-		return "", ollamaBack
-	}
-	results, err := searchOllamaModels(ctx, query)
-	if err != nil {
-		a.problem(err)
-		return "", ollamaBack
-	}
-	if len(results) == 0 {
-		a.line(a.tr("没有找到匹配模型。", "No matching models found.", "一致するモデルがありません。"))
-		return "", ollamaBack
-	}
-	for {
-		items := make([]terminal.Choice, len(results))
-		for i, r := range results {
-			items[i] = terminal.Choice{Label: r.Model, Detail: r.Summary}
-		}
-		idx, err := pick(a.tr("Ollama 在线模型库", "Ollama Model Library", "Ollama オンラインモデルライブラリ"), items)
-		if err != nil || idx < 0 || idx >= len(results) {
-			return "", ollamaBack
-		}
-		model := results[idx].Model
-		tags, err := ollamaLibraryTags(ctx, model)
-		if err != nil || len(tags) == 0 {
-			tags = []ollamaTag{{ID: model + ":latest"}}
-		}
-		if ctx.Err() != nil {
-			return "", ollamaBack
-		}
-		for {
-			items = make([]terminal.Choice, len(tags))
-			for i, tag := range tags {
-				items[i] = terminal.Choice{Label: tag.ID, Right: tag.Size}
-				if slices.Contains(installed, tag.ID) {
-					items[i].Detail = a.tr("已下载", "Installed", "ダウンロード済み")
-				}
-			}
-			idx, err = pick(model, items)
-			if err != nil || idx < 0 || idx >= len(tags) {
-				break
-			}
-			id := tags[idx].ID
-			effective := backend.EffectiveModel(id, a.cfg.Thinking)
-			if slices.Contains(installed, effective) {
-				items := []terminal.Choice{{Label: a.tr("切换到已下载模型", "Switch to installed model", "ダウンロード済みモデルに切り替え")}}
-				idx, err := pick(id, items)
-				if err != nil || idx != 0 {
-					continue
-				}
-				if endpoint != "" {
-					if err := a.useOpenAIEndpoint(endpoint, id); err != nil {
-						a.problem(err)
-						continue
-					}
-				}
-				return id, ollamaSelected
-			}
-			chosen, result := a.downloadOllamaChoice(ctx, pick, backend, endpoint, id)
-			if result == ollamaBack {
-				continue
-			}
-			return chosen, result
-		}
-	}
 }
 
 type ollamaMenuResult int

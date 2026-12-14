@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -20,10 +21,10 @@ type pluginTestTransport func(*http.Request) (*http.Response, error)
 func (f pluginTestTransport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
 
 func TestPluginMenuTracksBackgroundInstall(t *testing.T) {
-	const id = "ollama-model-search"
-	const asset = "hoshi-plugin-ollama-model-search.zip"
+	const id = "xerj"
+	asset := "hoshi-plugin-xerj-" + runtime.GOOS + "-" + runtime.GOARCH + ".zip"
 	payload := []byte("{}")
-	manifest := plugins.Manifest{SchemaVersion: 1, ID: id, Name: "Ollama", Version: "1.2.3", Kind: "assets", HostAPI: 1,
+	manifest := plugins.Manifest{SchemaVersion: 1, ID: id, Name: "XERJ", Version: "1.2.3", Kind: "executable", HostAPI: 1, Entry: "settings.json", Platforms: []string{runtime.GOOS + "/" + runtime.GOARCH},
 		Files: []plugins.File{{Path: "settings.json", Size: int64(len(payload)), SHA256: fmt.Sprintf("%x", sha256.Sum256(payload))}}}
 	raw, err := json.Marshal(manifest)
 	if err != nil {
