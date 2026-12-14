@@ -55,6 +55,7 @@ type chatEntry struct {
 	group    *toolGroup
 	diff     *ToolCard
 	status   bool
+	user     bool
 }
 
 type toolGroup struct {
@@ -105,6 +106,15 @@ func (v *ChatWindow) ScreenRows() []string {
 }
 
 func (v *ChatWindow) Write(p []byte) (int, error) {
+	return v.write(p, false)
+}
+
+// WriteUserMessage records explicitly identified user text for theme-aware rendering.
+func (v *ChatWindow) WriteUserMessage(p []byte) (int, error) {
+	return v.write(p, true)
+}
+
+func (v *ChatWindow) write(p []byte, user bool) (int, error) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	// Output is data, not a cursor script. Retain SGR styling, discard other
@@ -154,7 +164,7 @@ func (v *ChatWindow) Write(p []byte) (int, error) {
 			s = s[1:]
 		case '\n':
 			line := v.partial
-			v.entries = append(v.entries, chatEntry{text: line})
+			v.entries = append(v.entries, chatEntry{text: line, user: user})
 			v.partial = ""
 			s = s[1:]
 			if v.offset > 0 {
@@ -777,7 +787,21 @@ func (v *ChatWindow) documentWithOptionsLocked(width int, starts *[]int, focused
 			rows = append(rows, v.renderToolGroupLocked(entry.group, width)...)
 			continue
 		}
-		rows = append(rows, wrapTranscriptText(entry.text, width)...)
+		text := entry.text
+		if entry.user {
+			plain := ansi.Strip(text)
+			prefix := ""
+			if strings.HasPrefix(plain, PromptPrefix) {
+				prefix = ansi.Cut(text, 0, 2)
+				plain = strings.TrimPrefix(plain, PromptPrefix)
+			}
+			if color := theme.Current().UserMessage; color != "" {
+				text = prefix + "\x1b[" + color + "m" + plain + "\x1b[0m"
+			} else {
+				text = prefix + plain
+			}
+		}
+		rows = append(rows, wrapTranscriptText(text, width)...)
 	}
 	if starts != nil {
 		*starts = append(*starts, len(rows))

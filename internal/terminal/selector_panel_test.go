@@ -90,9 +90,6 @@ func TestPickerPopupHighlightsDetailsWithoutControls(t *testing.T) {
 		t.Fatal(err)
 	}
 	selectedBG := theme.Current().MenuSelectedBG
-	if selectedBG == "" {
-		selectedBG = "47"
-	}
 	if s.popupHeight != 9 || !strings.Contains(out.String(), "Context 262144") || strings.Contains(out.String(), "Enter Select") || !strings.Contains(out.String(), selectedBG+"m") {
 		t.Fatalf("popup missing information: height %d, output %q", s.popupHeight, out.String())
 	}
@@ -135,12 +132,6 @@ func TestPopupTooltipAlignmentAndTheme(t *testing.T) {
 		theme.Set(name)
 		pal := theme.Current()
 		fg, bg := pal.MenuSelectedFG, pal.MenuSelectedBG
-		if fg == "" {
-			fg = "30"
-		}
-		if bg == "" {
-			bg = "47"
-		}
 		style := "\x1b[" + fg + ";" + bg + "m"
 		for _, width := range []int{32, 45, 80} {
 			var out strings.Builder

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/iamcheyan/hoshi/internal/chat"
 	"github.com/iamcheyan/hoshi/internal/terminal"
 	"io"
@@ -98,7 +99,7 @@ func TestPromptBreak(t *testing.T) {
 			a.echoSupplement("补充要求")
 		}
 	}
-	s := v.Transcript(80)
+	s := ansi.Strip(v.Transcript(80))
 	if strings.Contains(s, "▸") || !strings.Contains(s, "\n\n› 补充要求\n\n") || strings.Count(s, "README.md") != 2 {
 		t.Fatal(s)
 	}

@@ -422,22 +422,8 @@ func (s *screen) drawPopup(_ []string, width, height int) error {
 		}
 	}
 	newRows := make([]string, popupHeight)
-	bg := pal.MenuBG
-	fg := pal.MenuFG
-	if bg == "" {
-		bg = "48;2;24;24;24"
-	}
-	if fg == "" {
-		fg = "37"
-	}
-	border := "\x1b[" + fg + ";" + bg + "m"
+	border := "\x1b[" + pal.MenuFG + ";" + pal.MenuBG + "m"
 	selectedFG, selectedBG := pal.MenuSelectedFG, pal.MenuSelectedBG
-	if selectedFG == "" {
-		selectedFG = "30"
-	}
-	if selectedBG == "" {
-		selectedBG = "47"
-	}
 	selectedStyle := "\x1b[" + selectedFG + ";" + selectedBG + "m"
 	title := truncatePlain(singleLine(s.popupTitle), popupWidth-2)
 	leftBorder := max(0, (popupWidth-2-visibleWidth(title))/2)
@@ -472,7 +458,7 @@ func (s *screen) drawPopup(_ []string, width, height int) error {
 			pos = (track*s.selected + (len(s.suggestions)-1)/2) / (len(s.suggestions) - 1)
 		}
 		// Draw a full-cell thumb centered on the thin right border.
-		thumbStyle := "\x1b[1;" + fg + ";" + bg + "m"
+		thumbStyle := "\x1b[1;" + pal.MenuFG + ";" + pal.MenuBG + "m"
 		for row := pos; row < pos+thumb; row++ {
 			index := 1 + row
 			newRows[index] = strings.TrimSuffix(newRows[index], "│\x1b[0m") + thumbStyle + "█\x1b[0m"
@@ -774,6 +760,10 @@ func (s *screen) submit(cells []cell, label func(cell) string, interactive bool)
 	output += "\n"
 	if interactive {
 		output = strings.ReplaceAll(output, "\n", "\r\n")
+	}
+	if writer, ok := s.out.(interface{ WriteUserMessage([]byte) (int, error) }); ok && s.transcriptOutput && s.color && prefix != "" {
+		_, err := writer.WriteUserMessage([]byte(output))
+		return err
 	}
 	_, err := io.WriteString(s.out, output)
 	return err

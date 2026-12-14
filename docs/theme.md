@@ -30,6 +30,10 @@ An unrecognized theme name selects `default`. This applies to the startup flag, 
 | Role | UI element |
 | --- | --- |
 | `Foreground` / `Background` | Full-screen text and background |
+| `CursorFG` / `CursorBG` | Stationary document cursor shown while the composer is focused |
+| `VisualFG` / `VisualBG` | Visual-mode and mouse text selection |
+| `OverlayFG` | Floating cards such as context details |
+| `BadgeFG` / `BadgeBG` | Reading-mode label at the bottom edge |
 | `Prompt` / `Accent` | Input prompt, titles, and emphasis |
 | `UserMessage` | Sent user messages |
 | `Info` / `Muted` | Selection hints, placeholders, timings, and secondary text |
@@ -45,6 +49,10 @@ An unrecognized theme name selects `default`. This applies to the startup flag, 
 | `FooterFG` / `FooterBG` | Pinned status bar |
 
 To add a theme, define its roles in `internal/theme` and register its name. Colors are stored as SGR parameters such as `38;5;110`. The renderer adds escape sequences and resets.
+
+## Reading-mode selection
+
+Visual selection (`v`/`V`) and mouse drags copy on release, like `y`, and keep the highlighted range active so `h j k l` can extend it. Press `Esc` or `v` again to clear it. Selection colors come from `VisualFG`/`VisualBG`, and the reading cursor uses `CursorFG`/`CursorBG`.
 
 ## Terminal behavior
 
