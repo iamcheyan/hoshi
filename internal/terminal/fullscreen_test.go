@@ -139,11 +139,8 @@ func TestFullscreenCompletionAboveCommandLine(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := out.String()
-	if !strings.Contains(got, "\x1b[26;2H") || !strings.Contains(got, "/theme") || !strings.Contains(got, "╭") || a.composer != 1 {
-		t.Fatalf("completion should float above the unchanged composer: %q anchor=%+v", got, a)
-	}
-	if strings.Contains(got, "\x1b[26;2H\x1b[2K") {
-		t.Fatalf("completion repaint must not clear the rest of the transcript row: %q", got)
+	if !strings.Contains(got, "/theme") || strings.Contains(got, "╭") || a.composer != 3 || s.popupHeight != 0 {
+		t.Fatalf("completion should use inline composer rows: %q anchor=%+v", got, a)
 	}
 }
 
@@ -153,7 +150,7 @@ func TestClosingCompletionRestoresCoveredTranscript(t *testing.T) {
 	restored := 0
 	s := screen{out: &out, fd: -1, anchor: &a, composer: 1,
 		bottom:      func(int) []string { return []string{"status"} },
-		restore:     func() { restored++ },
+		paintBody:   func() { restored++ },
 		suggestions: []Completion{{Label: "/theme"}, {Label: "/settings"}}}
 	if err := s.redraw(prompt, nil, 0, nil); err != nil {
 		t.Fatal(err)
@@ -162,8 +159,8 @@ func TestClosingCompletionRestoresCoveredTranscript(t *testing.T) {
 	if err := s.redraw(prompt, nil, 0, nil); err != nil {
 		t.Fatal(err)
 	}
-	if restored != 1 || s.popupHeight != 0 {
-		t.Fatalf("closing completion did not restore transcript: restored=%d popupHeight=%d", restored, s.popupHeight)
+	if restored != 2 || s.popupHeight != 0 || a.composer != 1 {
+		t.Fatalf("closing completion did not repaint transcript: restored=%d popupHeight=%d", restored, s.popupHeight)
 	}
 }
 
@@ -172,7 +169,7 @@ func TestResizingCompletionRestoresUnderlyingFrameAndDraft(t *testing.T) {
 	a := bottomAnchor{height: 30, lines: 1, active: true}
 	s := screen{out: &out, fd: -1, anchor: &a, composer: 1,
 		bottom:      func(int) []string { return []string{"status"} },
-		restore:     func() { out.WriteString("RESTORE_FRAME") },
+		paintBody:   func() { out.WriteString("RESTORE_FRAME") },
 		suggestions: []Completion{{Label: "/one"}}}
 	if err := s.redraw(prompt, cellsFor("draft"), len(cellsFor("draft")), nil); err != nil {
 		t.Fatal(err)
@@ -218,11 +215,8 @@ func TestFloatingSuggestionPopupSizesToContentAndCapsWidth(t *testing.T) {
 	if err := s.redraw(prompt, nil, 0, nil); err != nil {
 		t.Fatal(err)
 	}
-	if s.popupWidth < 40 || s.popupWidth > 72 || s.popupHeight != 4 {
-		t.Fatalf("popup geometry %dx%d", s.popupWidth, s.popupHeight)
-	}
-	if !strings.Contains(out.String(), "╭") || !strings.Contains(out.String(), "/short") {
-		t.Fatalf("floating popup missing: %q", out.String())
+	if s.popupWidth != 0 || s.popupHeight != 0 || !strings.Contains(out.String(), "/short") || strings.Contains(out.String(), "╭") {
+		t.Fatalf("expected unboxed inline suggestions: %q", out.String())
 	}
 }
 
@@ -237,16 +231,16 @@ func TestFloatingSuggestionPopupScrollsAndClears(t *testing.T) {
 	if err := s.redraw(prompt, nil, 0, nil); err != nil {
 		t.Fatal(err)
 	}
-	if s.popupHeight > 12 || s.popupHeight < 4 {
-		t.Fatalf("popup height should be capped to available rows: %d", s.popupHeight)
+	if s.menuRows != 5 || s.popupHeight != 0 {
+		t.Fatalf("inline list should be capped at five rows: %d", s.menuRows)
 	}
 	s.selected = 29
 	out.Reset()
 	if err := s.redraw(prompt, nil, 0, nil); err != nil {
 		t.Fatal(err)
 	}
-	if s.popupScroll == 0 || !strings.Contains(out.String(), "/command-29") {
-		t.Fatalf("popup failed to follow selection: scroll=%d output=%q", s.popupScroll, out.String())
+	if !strings.Contains(out.String(), "/command-29") {
+		t.Fatalf("inline list failed to follow selection: output=%q", out.String())
 	}
 	s.suggestions = nil
 	out.Reset()
@@ -286,8 +280,8 @@ func TestCompletionRestoresOnlyFootprintOnResizeAndClose(t *testing.T) {
 	if err := s.redraw(prompt, cellsFor("draft"), 5, nil); err != nil {
 		t.Fatal(err)
 	}
-	if len(restored) != 2 || restored[0] != first || restored[1] != second {
-		t.Fatalf("restored rectangles = %v; want %v, %v", restored, first, second)
+	if len(restored) != 0 || first.height != 0 || second.height != 0 || a.composer != 1 {
+		t.Fatalf("inline completion unexpectedly used overlay restoration: %v", restored)
 	}
 }
 

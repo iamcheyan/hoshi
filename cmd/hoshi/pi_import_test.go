@@ -9,17 +9,48 @@ import (
 	"github.com/iamcheyan/hoshi/internal/store"
 )
 
+func TestPiWebSessionsAreSummariesAndRefresh(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	path := filepath.Join(root, "topic.jsonl")
+	write := func(name string) {
+		t.Helper()
+		data := `{"type":"session","id":"fixture","version":3}` + "\n" +
+			`{"type":"session_info","id":"info","name":"` + name + `"}` + "\n" +
+			`{"type":"message","id":"u","parentId":"info","message":{"role":"user","content":"private transcript"}}` + "\n"
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("first")
+	for range 2 {
+		rows := listPiWebSessions(root)
+		if len(rows) != 1 || rows[0].Name != "first" || len(rows[0].Turns) != 0 {
+			t.Fatalf("summary: %+v", rows)
+		}
+	}
+	write("second name")
+	rows := listPiWebSessions(root)
+	if len(rows) != 1 || rows[0].Name != "second name" {
+		t.Fatalf("stale summary: %+v", rows)
+	}
+	full, err := loadPiSession(root, "topic.jsonl")
+	if err != nil || len(full.Turns) != 1 || full.Turns[0].User != "private transcript" {
+		t.Fatalf("detail: %+v %v", full, err)
+	}
+}
+
 func TestPiProjectRootAndSearch(t *testing.T) {
 	home := t.TempDir()
-	cwd := "/home/test/project"
+	cwd := "/workspace/test/project"
 	root := piProjectRoot(home, cwd)
-	if root != filepath.Join(home, ".pi", "agent", "sessions", "--home-test-project--") {
+	if root != filepath.Join(home, ".pi", "agent", "sessions", "--workspace-test-project--") {
 		t.Fatalf("wrong Pi project directory: %s", root)
 	}
 	if err := os.MkdirAll(root, 0700); err != nil {
 		t.Fatal(err)
 	}
-	data := "{\"type\":\"session\",\"id\":\"fixture-session\",\"version\":3,\"cwd\":\"/home/test/project\",\"timestamp\":\"2026-12-11T12:00:00Z\"}\n" +
+	data := "{\"type\":\"session\",\"id\":\"fixture-session\",\"version\":3,\"cwd\":\"/workspace/test/project\",\"timestamp\":\"2026-12-11T12:00:00Z\"}\n" +
 		"{\"type\":\"session_info\",\"id\":\"info\",\"parentId\":null,\"name\":\"PI TEST\"}\n" +
 		"{\"type\":\"message\",\"id\":\"u\",\"parentId\":\"info\",\"timestamp\":\"2026-12-11T12:01:00Z\",\"message\":{\"role\":\"user\",\"content\":\"needle\"}}\n" +
 		"{\"type\":\"message\",\"id\":\"a\",\"parentId\":\"u\",\"message\":{\"role\":\"assistant\",\"content\":\"reply\"}}\n"

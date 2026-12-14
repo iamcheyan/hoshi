@@ -8,12 +8,37 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/iamcheyan/hoshi/internal/chat"
 	pisession "github.com/iamcheyan/hoshi/internal/session"
 	"github.com/iamcheyan/hoshi/internal/store"
 )
+
+func TestNestedHoshiDiscovery(t *testing.T) {
+	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
+	root := t.TempDir()
+	nested := filepath.Join(root, "nested", "project")
+	h := store.Store{Root: t.TempDir(), Enabled: true, PiDir: nested}
+	s := h.New("Nested", "model")
+	if err := h.State(&s); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Pi.SaveEmpty(); err != nil {
+		t.Fatal(err)
+	}
+	server := &Server{History: store.Store{Root: h.Root, Enabled: true, PiDir: root}}
+	rows, err := server.allSessions()
+	if err != nil || len(rows) != 1 || rows[0].ID != s.ID {
+		t.Fatalf("discovery: %+v %v", rows, err)
+	}
+	loaded, err := server.loadSession(s.ID)
+	if err != nil || loaded.ID != s.ID {
+		t.Fatalf("load: %+v %v", loaded, err)
+	}
+}
 
 func TestWebAllWorkspaces(t *testing.T) {
 	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
@@ -58,8 +83,16 @@ func TestWebAllWorkspaces(t *testing.T) {
 		return w.Body.Bytes()
 	}
 	var rows []struct{ ID, Workspace string }
-	if err := json.Unmarshal(request("GET", ""), &rows); err != nil || len(rows) != 2 {
-		t.Fatalf("global: %d %v", len(rows), err)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		err := json.Unmarshal(request("GET", ""), &rows)
+		if err == nil && len(rows) == 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("global: %d %v", len(rows), err)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 	for _, row := range rows {
 		var detail struct{ ID, Workspace string }

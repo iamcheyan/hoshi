@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -622,74 +621,18 @@ func (a *app) commandSuggestions(current string) []terminal.Completion {
 		return nil
 	}
 	indent := current[:len(current)-len(lead)]
-	name, prefix, hasArgs := strings.Cut(strings.ToLower(lead), " ")
+	name, _, hasArgs := strings.Cut(strings.ToLower(lead), " ")
 	commands := a.slashCommands()
 	var results []terminal.Completion
 	if hasArgs {
-		for _, command := range commands {
-			if command.name != name {
-				continue
-			}
-			for _, sub := range command.subs {
-				if strings.HasPrefix(sub, strings.TrimLeft(prefix, " ")) {
-					value := name + " " + sub
-					results = append(results, terminal.Completion{Value: indent + value, Label: value})
-				}
-			}
-			return results
-		}
 		return nil
 	}
-
-	type match struct {
-		command slashCommand
-		score   int
-	}
-	var matches []match
 	for _, command := range commands {
-		if score, ok := commandMatch(name[1:], command.name[1:]); ok {
-			matches = append(matches, match{command, score})
+		if strings.HasPrefix(command.name, name) {
+			results = append(results, terminal.Completion{Value: indent + command.name + " ", Label: fmt.Sprintf("%-12s %s", command.name, command.desc)})
 		}
-	}
-	slices.SortStableFunc(matches, func(a, b match) int { return cmp.Compare(a.score, b.score) })
-	for _, item := range matches {
-		command := item.command
-		results = append(results, terminal.Completion{Value: indent + command.name + " ", Label: fmt.Sprintf("%-12s %s", command.name, command.desc)})
 	}
 	return results
-}
-
-// commandMatch rewards exact, consecutive, early, and word-boundary matches.
-func commandMatch(query, name string) (int, bool) {
-	if query == "" {
-		return 0, true
-	}
-	score, last, run := 0, -1, 0
-	for i := range len(query) {
-		distance := strings.IndexByte(name[last+1:], query[i])
-		if distance < 0 {
-			return 0, false
-		}
-		index := last + 1 + distance
-		if distance == 0 {
-			run++
-			score -= run * 50
-		} else {
-			run = 0
-			if last >= 0 {
-				score += distance * 20
-			}
-		}
-		if index == 0 || name[index-1] == '-' {
-			score -= 100
-		}
-		score += index
-		last = index
-	}
-	if query == name {
-		score -= 1000
-	}
-	return score, true
 }
 
 func (a *app) showTurns(start int) {

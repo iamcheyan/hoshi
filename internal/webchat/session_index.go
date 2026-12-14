@@ -1,0 +1,85 @@
+package webchat
+
+import (
+	"time"
+
+	"github.com/iamcheyan/hoshi/internal/store"
+)
+
+const sessionIndexRefreshInterval = 2 * time.Second
+
+// startSessionIndex starts a scan without making the first HTTP request wait.
+// Refreshes are coalesced, and only complete successful snapshots are published.
+func (s *Server) startSessionIndex() {
+	s.indexMu.Lock()
+	defer s.indexMu.Unlock()
+	if !s.indexStarted {
+		s.indexStarted = true
+		s.refreshSessionIndexLocked()
+	}
+}
+
+func (s *Server) refreshSessionIndexLocked() {
+	if s.indexScanning {
+		s.indexDirty = true
+		return
+	}
+	s.indexScanning = true
+	go func() {
+		for {
+			hoshi, err := s.allSessions()
+			var pi []store.Session
+			if s.ListPiSessions != nil {
+				pi = s.ListPiSessions()
+			}
+			// Indexes must never retain transcript data or session managers.
+			for i := range hoshi {
+				hoshi[i].Turns, hoshi[i].Pi = nil, nil
+			}
+			for i := range pi {
+				pi[i].Turns, pi[i].Pi = nil, nil
+			}
+			s.indexMu.Lock()
+			if err == nil {
+				s.indexHoshi = hoshi
+			}
+			s.indexFailed = err != nil
+			s.indexLastScan = time.Now()
+			s.indexPi = pi
+			if !s.indexDirty {
+				s.indexScanning = false
+				s.indexMu.Unlock()
+				return
+			}
+			s.indexDirty = false
+			s.indexMu.Unlock()
+		}
+	}()
+}
+
+func (s *Server) invalidateSessionIndex() {
+	s.indexMu.Lock()
+	defer s.indexMu.Unlock()
+	if s.indexStarted {
+		s.refreshSessionIndexLocked()
+	}
+}
+
+func (s *Server) sessionIndexSnapshot(force bool) ([]store.Session, []store.Session, string) {
+	s.indexMu.Lock()
+	defer s.indexMu.Unlock()
+	// Ordinary polling doesn't enqueue redundant scans while one is running.
+	// Explicit refresh and mutations do, so changes during a scan aren't lost.
+	if force {
+		s.refreshSessionIndexLocked()
+	} else if !s.indexScanning && time.Since(s.indexLastScan) >= sessionIndexRefreshInterval {
+		s.refreshSessionIndexLocked()
+	}
+	status := "ready"
+	if s.indexScanning {
+		status = "scanning"
+	} else if s.indexFailed {
+		status = "error"
+	}
+	return append([]store.Session(nil), s.indexHoshi...), append([]store.Session(nil), s.indexPi...), status
+}

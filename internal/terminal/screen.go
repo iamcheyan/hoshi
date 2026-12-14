@@ -118,20 +118,17 @@ func (s *screen) redraw(lead string, cells []cell, cursor int, label func(cell) 
 	}
 	s.lastWidth, s.lastHeight = width, height
 	fullscreen := s.composer > 0
-	// Live slash-command suggestions are the only floating UI, in both modes.
-	popup := len(s.suggestions) > 0
-	// The old completion card covers body cells. Restore that area before
-	// repainting the draft when the card closes, rather than erasing to EOL.
-	if !popup && s.popupHeight > 0 {
+	if s.popupHeight > 0 {
 		if err := s.clearPopup(); err != nil {
 			return err
 		}
 	}
 	draftRows, _, _ := layout(lead, cells, cursor, width, label)
 	if fullscreen {
-		s.composer = max(1, min(6, len(draftRows)))
+		menuHeight := min(5, len(s.suggestions))
+		available := max(1, height-s.header-s.anchorFooterRows()-1)
+		s.composer = min(available, max(1, min(6, len(draftRows)))+menuHeight)
 	}
-	terminalHeight := height
 	if s.anchor != nil && !s.anchor.active && s.fd < 0 {
 		height = 30
 		width = 100
@@ -160,32 +157,24 @@ func (s *screen) redraw(lead string, cells []cell, cursor int, label func(cell) 
 	}
 	var menu []string
 	menuStart := 0
-	menuEnd := len(s.suggestions)
-	if !popup {
-		menuEnd = min(len(s.suggestions), 5)
-		menuStart = max(0, min(s.selected-menuEnd+1, len(s.suggestions)-menuEnd))
-		menuEnd += menuStart
+	menuEnd := min(len(s.suggestions), 5)
+	if fullscreen {
+		menuEnd = min(menuEnd, max(0, s.composer-min(6, len(draftRows))))
 	}
+	menuStart = max(0, min(s.selected-menuEnd+1, len(s.suggestions)-menuEnd))
+	menuEnd += menuStart
 	for i := menuStart; i < menuEnd; i++ {
 		prefix := "  "
 		if i == s.selected {
 			prefix = "→ "
 		}
 		line := truncatePlain(prefix+singleLine(s.suggestions[i].Label), max(1, width-1))
-		if popup && s.color && pal.MenuBG != "" {
-			fg, bg := pal.MenuFG, pal.MenuBG
-			if i == s.selected {
-				fg, bg = pal.MenuSelectedFG, pal.MenuSelectedBG
-			}
-			line = "\x1b[" + fg + ";" + bg + "m" + line + strings.Repeat(" ", max(0, width-1-visibleWidth(line))) + "\x1b[0m"
-		} else if s.color && i == s.selected {
+		if s.color && i == s.selected {
 			line = "\x1b[" + pal.Info + "m" + line + "\x1b[39m"
 		}
 		menu = append(menu, line)
 	}
-	if !popup {
-		rows = append(rows, menu...)
-	}
+	rows = append(rows, menu...)
 	var b strings.Builder
 	if s.composer > 0 && s.anchor != nil && s.anchor.active {
 		s.rows, s.row = 0, 0
@@ -299,15 +288,7 @@ func (s *screen) redraw(lead string, cells []cell, cursor int, label func(cell) 
 	s.composerRows = newComposerRows
 	s.rows, s.row, s.col, s.menuRows = len(rows), row, col, len(menu)
 
-	if popup {
-		_, terminalHeight = terminalSize(s.fd)
-		if s.anchor != nil && s.anchor.active {
-			terminalHeight = s.anchor.height
-		}
-		err = errors.Join(err, s.drawPopup(menu, width, terminalHeight))
-	} else {
-		err = errors.Join(err, s.clearPopup())
-	}
+	err = errors.Join(err, s.clearPopup())
 	return err
 }
 
@@ -351,7 +332,7 @@ func (s *screen) drawPopup(_ []string, width, height int) error {
 	for _, item := range s.suggestions {
 		contentWidth = max(contentWidth, visibleWidth(singleLine(item.Label)))
 	}
-	popupWidth := min(maxWidth, max(32, contentWidth+4))
+	popupWidth := min(maxWidth, max(32, contentWidth+6))
 	available := height - s.anchorFooterRows() - s.composer - 3
 	if s.anchor != nil && s.anchor.active {
 		available = s.anchor.height - s.anchor.lines - s.anchor.composer - 3

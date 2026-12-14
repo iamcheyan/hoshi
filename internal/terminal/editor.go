@@ -746,7 +746,7 @@ func (e *Editor) read(initial []Part, paste func() (chat.Image, error), onError 
 
 	for {
 		current := ""
-		canSuggest := !textOnly && !modal && e.Suggest != nil && search == nil && d.pos == len(d.cells) && d.plainSingleLine()
+		canSuggest := !textOnly && e.Suggest != nil && search == nil && d.pos == len(d.cells) && d.plainSingleLine()
 		if canSuggest {
 			current = d.plainText()
 		}
