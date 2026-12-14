@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#161f25">
+  <title>hoshi · 功能指南</title>
+  <link rel="icon" href="mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="docs.css">
+  <script src="theme.js" defer></script>
+</head>
+<body>
+<header>
+  <a class="brand" href="index.html#features"><img src="mark.svg" alt="" width="24" height="24">hoshi</a>
+  <nav>
+    <a href="index.html#features" data-en="Features" data-ja="機能一覧">功能一览</a>
+    <a href="docs.html" data-en="Configuration" data-ja="設定マニュアル">配置手册</a>
+    <div class="language">
+      <a href="?lang=zh" data-lang="zh">中</a><a href="?lang=en" data-lang="en">EN</a><a href="?lang=ja" data-lang="ja">日</a>
+      <button id="theme" type="button" aria-label="切换深色模式">◐</button>
+    </div>
+  </nav>
+</header>
+<main class="docs" id="main">
+  <h1 data-en="Feature guide" data-ja="機能ガイド">功能指南</h1>
+  <p class="lede" data-en="Run hoshi in your project directory. Enter commands starting with / in the chat and commands starting with hoshi in your shell." data-ja="プロジェクトのディレクトリで hoshi を起動します。/ で始まるコマンドはチャットに、hoshi で始まるコマンドはシェルに入力してください。">在项目目录里启动 hoshi。以 / 开头的命令在聊天框里输入，以 hoshi 开头的命令在终端里运行。</p>
+  <nav class="contents">
+    <a href="#harness">Harness</a><a href="#vim">Vim</a><a href="#eco">ECO</a><a href="#pi">Pi</a><a href="#xerj">XERJ</a>
+  </nav>
+  <section id="harness">
+    <h2 data-en="Harness · Choose what the model can do" data-ja="Harness · モデルが使えるツールを選ぶ">Harness · 选择模型能用的工具</h2>
+    <dl>
+      <dt><code>/harness chat</code></dt>
+      <dd data-en="Disable tools. Paste a snippet and ask the model to explain it without opening any files." data-ja="ツールを使いません。ファイルを開かず、貼り付けたコードだけを解説してもらう場合に使います。">关闭工具。只想解释粘贴的代码、不需要模型打开文件时，选这个模式。</dd>
+      <dt><code>/harness readonly</code></dt>
+      <dd data-en="The default. Ask where a command is registered. The model can list, search and read files. To restrict file reads to the workspace, start with hoshi --no-read-outside." data-ja="既定のモードです。コマンドの登録箇所を尋ねると、モデルはファイルの一覧取得、検索、読み取りができます。読み取りを作業領域内に限るには hoshi --no-read-outside で起動します。">默认模式。问“这个命令在哪里注册？”时，模型可以列目录、搜索和读文件。默认也能读取工作区外的文件；要限制范围，请用 hoshi --no-read-outside 启动。</dd>
+      <dt><code>/harness full</code></dt>
+      <dd data-en="Allow edits and test runs. Shell commands run directly with your user permissions. The extra confirmation for write/edit outside the workspace does not restrict the shell. Switch back to readonly when done." data-ja="編集やテストの実行を許可します。シェルコマンドはユーザーの権限で直接実行されます。作業領域外への write/edit の確認はシェルには適用されません。作業後は readonly に戻してください。">允许改文件、跑测试。Shell 命令直接以当前用户的权限执行。工作区外的 write/edit 需要额外确认，但这项限制不适用于 Shell。完成后可切回 readonly。</dd>
+    </dl>
+  </section>
+  <section id="vim">
+    <h2 data-en="Vim · Check an earlier reply without losing your draft" data-ja="Vim · 下書きを残して前の回答を読む">Vim · 保留草稿，回看上文</h2>
+    <p data-en="Press Esc while drafting to return to NORMAL. Move with j/k, jump between messages with n/N, or press / to search. Press i to return to INSERT and finish your question." data-ja="入力中に Esc で NORMAL に戻ります。j/k で移動し、n/N でメッセージをたどり、/ で検索します。i で INSERT に戻り、質問の続きを入力できます。">写到一半按 Esc 回到 NORMAL。用 j/k 移动，n/N 跳转消息，按 / 搜索。找到要引用的内容后按 i 回到 INSERT，接着写草稿。</p>
+    <p data-en="In NORMAL, press Space then m to choose a model, or Space then h for tool permissions. While a reply is streaming, use Enter in INSERT to steer the current task or Alt+Enter to queue a follow-up." data-ja="NORMAL で Space の後に m を押すとモデル、h を押すとツール権限を選べます。回答の生成中は INSERT で Enter を押すと進行中の作業に指示を追加し、Alt+Enter なら次の質問として予約できます。">在 NORMAL 下按空格再按 m 选择模型，按空格再按 h 调整工具权限。生成期间，在 INSERT 中按 Enter 补充当前任务的要求，或按 Alt+Enter 排队等下一轮。</p>
+    <a href="vim.html" data-en="Keyboard reference" data-ja="キー操作一覧">完整按键说明</a>
+  </section>
+  <section id="eco">
+    <h2 data-en="ECO · Leave room for chat on local models" data-ja="ECO · ローカルモデルの会話に余裕を持たせる">ECO · 给本地模型留出对话空间</h2>
+    <p data-en="If long tool results crowd out recent messages, try /eco on. Check with /eco status and restore the default with /eco off. ECO applies to Intel NPU and local OpenAI-compatible endpoints, including private IP addresses and .local hosts." data-ja="ツールの出力が長く、直近の会話が収まらないときは /eco on を試してください。/eco status で確認し、/eco off で既定に戻せます。対象は Intel NPU と、プライベート IP や .local を含むローカルの OpenAI 互換サービスです。">工具返回的内容太长，挤掉了最近几轮对话？试试 /eco on，用 /eco status 查看状态，/eco off 恢复默认。适用于 Intel NPU 及本地 OpenAI 兼容服务，包括私有 IP 和 .local 主机。</p>
+    <p data-en="ECO reads up to 120 lines at a time and tells the model where to continue. With an 8K window, tools share a 4 KiB text budget per batch. By default, compaction reserves 1,024 tokens and keeps about 2,048 recent tokens. Explicit Pi thresholds take priority." data-ja="テキストは一度に最大 120 行を読み、続きの読み取り位置を示します。8K のコンテキストでは、同じバッチのツールが合計 4 KiB のテキスト枠を共有します。圧縮時は既定で 1,024 トークンを確保し、直近の約 2,048 トークンを残します。Pi で指定したしきい値が優先されます。">每次最多读取 120 行文本，并提示从哪里继续。以 8K 上下文窗口为例，同批工具共享 4 KiB 文本预算。压缩时默认预留 1,024 个 token，保留最近约 2,048 个 token。手动设置的 Pi 压缩阈值优先。</p>
+  </section>
+  <section id="pi">
+    <h2 data-en="Pi · Resume a session or work on a copy" data-ja="Pi · セッションを再開する、コピーで試す">Pi · 续接会话，或在副本上尝试</h2>
+    <p data-en="Hoshi reads and writes Pi v3 JSONL directly. Replace the example path with your session file and choose one command. You can also use a session ID or unique ID prefix." data-ja="Hoshi は Pi v3 JSONL を直接読み書きします。例のパスを実際のファイルに置き換え、いずれかのコマンドを選んでください。セッション ID や一意の接頭辞も使えます。">Hoshi 直接读写 Pi v3 JSONL，无需转换。将示例路径换成自己的会话文件，选择一条命令运行。也可用会话 ID 或能唯一匹配的 ID 前缀。</p>
+    <pre><code>hoshi --session ./session.jsonl
+hoshi --fork ./session.jsonl</code></pre>
+    <p data-en="Use --session to resume. To try another approach without changing the original, use --fork to copy the full tree to a new file with a new ID. In chat, use /tree to switch branches." data-ja="--session で再開します。元のファイルを変えずに別案を試すには、--fork でツリー全体を新しい ID の別ファイルにコピーします。チャット内では /tree で分岐を切り替えます。">--session 用于继续会话。想保留原文件、试试另一种方案，用 --fork 把整棵会话树复制到有新 ID 的文件中。聊天时用 /tree 切换分支。</p>
+    <p data-en="Compatibility is partial. Pi extensions and provider-specific reasoning data may not carry over. Hoshi still defaults to readonly." data-ja="互換性は一部に限られます。Pi の拡張機能やプロバイダー固有の推論データは引き継げない場合があります。Hoshi の既定の権限は readonly のままです。">兼容范围有限：Pi 扩展和供应商专有的推理数据不一定能沿用。Hoshi 仍默认使用 readonly 权限。</p>
+  </section>
+  <section id="xerj">
+    <h2 data-en="XERJ · Find code in an unfamiliar project" data-ja="XERJ · 初めて読むプロジェクトでコードを探す">XERJ · 在陌生项目里找代码</h2>
+    <p data-en="Install the local search plugin and enable it separately. Start Hoshi in the project directory." data-ja="ローカル検索プラグインをインストールしてから有効にします。プロジェクトのディレクトリで Hoshi を起動してください。">先安装本地检索插件，再单独启用它。在项目目录里启动 Hoshi。</p>
+    <pre><code>hoshi plugins install xerj
+hoshi plugins enable xerj
+hoshi</code></pre>
+    <p data-en="Turn on XERJ in /settings. The first search builds the index. In the Hoshi source tree, try asking “Where does --fork copy the session tree? Show the file and function.” Local search ranks snippets by word frequency, so include an exact flag or function name when possible." data-ja="/settings で XERJ をオンにします。初回の検索で索引を作成します。Hoshi のソースなら「--fork でセッションツリーをコピーするファイルと関数は？」と尋ねてみてください。ローカル検索は単語の出現頻度で候補を順位付けするため、わかれば正確なオプション名や関数名を添えます。">在 /settings 里打开 XERJ。首次检索会构建索引。在 Hoshi 源码目录里可以问：“--fork 在哪里复制会话树？请给出文件和函数名。”本地检索按词频为片段排序，知道参数或函数原名时，尽量写进问题。</p>
+    <p data-en="The Qwen4-35B-A3B test compared XERJ on and off with ECO off in both runs. It did not measure ECO performance." data-ja="Qwen4-35B-A3B のテストでは ECO を無効にしたまま XERJ の有無を比較しました。ECO の性能を測ったものではありません。">Qwen4-35B-A3B 实测对比的是 XERJ 开关，两组都关闭了 ECO，不能用来判断 ECO 的提速效果。</p>
+    <a href="https://github.com/iamcheyan/hoshi/blob/main/docs/xerj-local-benchmark.md" data-en="Test questions and results (Chinese)" data-ja="テストの設問と結果（中国語）">查看测试题目与结果</a>
+  </section>
+</main>
+<script>
+  const requested = new URLSearchParams(location.search).get('lang');
+  const lang = ['en', 'ja'].includes(requested) ? requested : 'zh';
+  if (lang !== 'zh') {
+    document.documentElement.lang = lang;
+    document.querySelectorAll('[data-en]').forEach(el => { el.textContent = el.dataset[lang]; });
+    document.querySelector('#theme').setAttribute('aria-label', lang === 'en' ? 'Dark mode' : 'ダークモード');
+  }
+  document.title = 'hoshi · ' + document.querySelector('h1').textContent;
+  document.querySelectorAll('a[href*=".html"]').forEach(link => { link.search = '?lang=' + lang; });
+  function updateLanguageLinks() {
+    document.querySelectorAll('[data-lang]').forEach(link => {
+      link.hash = location.hash;
+      if (link.dataset.lang === lang) link.setAttribute('aria-current', 'page');
+    });
+  }
+  updateLanguageLinks();
+  window.addEventListener('hashchange', updateLanguageLinks);
+</script>
+</body>
+</html>

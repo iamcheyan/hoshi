@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#161f25">
   <title>hoshi · Vim 会话浏览</title>
   <link rel="icon" href="mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="style.css">
@@ -16,11 +17,11 @@
 </header>
 <main class="docs">
   <h1 data-en="Vim conversation browsing" data-ja="Vim 会話閲覧">Vim 会话浏览</h1>
-  <p class="lede" data-en="Run /vim on or enable Vim conversation browsing in /settings. Use /vim off to disable it. Your choice is saved." data-ja="/vim on または /settings で有効化し、/vim off で無効化します。設定は保存されます。">输入 /vim on 或在 /settings 里开启，输入 /vim off 关闭。设置会自动保存。</p>
-  <pre><code>[ui]
-vim_mode = true</code></pre>
-  <p data-en="Scroll up or press PageUp to read. Esc exits reading or interrupts generation at the prompt. The browser opens near the latest reply. Esc dismisses completion or history search first when either is open." data-ja="上スクロールまたは PageUp で閲覧。Esc で閲覧を終了し、入力欄では生成を中断します。最初は最新の返信付近が表示されます。補完や履歴検索を使用中は、先に Esc で閉じます。">上滚或按 PageUp 进入阅读。Esc 退出阅读，在输入框中按 Esc 可中断生成。补全或历史搜索开启时，Esc 会先关闭它。</p>
-  <p data-en="While browsing, the ✦ help line shows the available shortcuts. The terminal cursor is hidden and the conversation keeps its Markdown colors and status bar." data-ja="閲覧中は ✦ の案内行に操作キーが表示されます。端末のカーソルは非表示になり、Markdown の配色とステータスバーは維持されます。">浏览时，✦ 提示行显示按键。终端光标隐藏，Markdown 配色和底部状态栏照常显示。</p>
+  <p class="lede" data-en="Interactive chat starts in NORMAL. Press i or Enter to switch to INSERT. Esc returns to NORMAL and keeps the draft." data-ja="対話は NORMAL から始まります。i または Enter で INSERT に移り、Esc で下書きを残したまま NORMAL に戻ります。">交互式聊天默认进入 NORMAL。按 i 或 Enter 切换到 INSERT，按 Esc 保留草稿并回到 NORMAL。</p>
+  <pre><code>NORMAL ── i / Enter ─→ INSERT
+NORMAL ←──── Esc ───── INSERT</code></pre>
+  <p data-en="In NORMAL, / searches the conversation. Space opens the leader menu: try Space m for models or Space r for sessions. Esc goes back one level. In INSERT, type slash commands directly." data-ja="NORMAL では / で会話を検索します。Space でリーダーメニューを開き、m でモデル、r で会話を選択。Esc で一つ戻ります。INSERT ではスラッシュコマンドを直接入力できます。">NORMAL 下按 / 搜索对话，按空格打开 Leader 菜单：接着按 m 选模型，按 r 恢复会话。Esc 返回上级。要输入斜杠命令，先进入 INSERT。</p>
+  <p data-en="During generation, Enter in INSERT steers the current task; Alt+Enter queues a follow-up. Ctrl+C clears the draft first and interrupts generation when the draft is empty." data-ja="生成中の INSERT では Enter で現在の作業に指示を追加し、Alt+Enter で次の依頼を予約します。Ctrl+C は下書きがあれば消去し、空なら生成を中断します。">生成期间，在 INSERT 按 Enter 插话，Alt+Enter 排队等待下一轮。Ctrl+C 优先清空草稿，草稿为空时才中断生成。</p>
   <section>
     <h2 data-en="Browse the conversation" data-ja="会話を閲覧する">会话浏览按键</h2>
     <dl>
@@ -28,7 +29,7 @@ vim_mode = true</code></pre>
       <dt><kbd>↓</kbd> / <kbd>↑</kbd></dt><dd data-en="Move one screen row down or up. Wrapped rows count." data-ja="折り返しを含めて、画面上で上下に 1 行移動。">向下或向上移动一个屏幕行，自动折行也计入。</dd>
       <dt><kbd>j</kbd> / <kbd>k</kbd> · <kbd>Page Down</kbd> / <kbd>Page Up</kbd></dt><dd data-en="Move one page down or up." data-ja="上下に 1 ページ移動。">向下或向上翻页。</dd>
       <dt><kbd>g</kbd> / <kbd>G</kbd> · <kbd>0</kbd> / <kbd>$</kbd></dt><dd data-en="Jump to the start or end of the conversation, or to the start or end of the row." data-ja="会話の先頭・末尾、または表示行の先頭・末尾へ移動。">跳到会话首尾，或当前屏幕行的首尾。</dd>
-      <dt><kbd>Esc</kbd> / <kbd>q</kbd> / <kbd>i</kbd> / <kbd>A</kbd></dt><dd data-en="Return to the draft at the same cursor position." data-ja="元のカーソル位置で入力に戻ります。">返回输入框，保留草稿和原光标位置。</dd>
+      <dt><kbd>n</kbd> / <kbd>N</kbd></dt><dd data-en="Jump between messages." data-ja="メッセージ間を移動。">在消息之间跳转。</dd>
     </dl>
   </section>
 </main>
