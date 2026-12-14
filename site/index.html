@@ -1,168 +1,29 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#101625">
-  <title>hoshi · 选好上下文，直接问模型。</title>
-  <meta name="description" content="像用终端智能体一样，用 @ 选文件、贴代码或截图，按 Enter 直接和模型聊。下次打开，还能接着上次的会话问。">
-  <link rel="canonical" href="https://hoshi.iamcheyan.com/">
-  <link rel="icon" href="mark.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css">
-  <script src="theme.js" defer></script>
-  <script src="landscape.js" defer></script>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#090b0f">
+<title>hoshi · AI at the speed of your terminal.</title><meta name="description" content="Vim-native、Local-first、Model-agnostic 的轻量终端 AI Agent。">
+<link rel="icon" href="mark.svg" type="image/svg+xml"><link rel="stylesheet" href="style.css"><script src="theme.js" defer></script>
 </head>
-<body>
-<a class="skip" href="#main" data-en="Skip to content" data-ja="本文へ移動">跳到正文</a>
-<header>
-  <a class="brand" href="#main"><img src="mark.svg" alt="" width="32" height="32">hoshi</a>
-  <nav aria-label="Main navigation"><a href="#features" data-en="Features" data-ja="機能">功能</a><a href="docs.html" data-text="manual">配置手册 ↗</a><a class="download" href="#download" data-text="download">下载 ↓</a><div class="language"><a href="?lang=zh" data-lang="zh">中</a><a href="?lang=en" data-lang="en">EN</a><a href="?lang=ja" data-lang="ja">日</a><button id="theme" type="button" aria-label="Toggle theme">◐</button></div></nav>
-</header>
-<main id="main">
-  <div class="opening folio">
-  <section class="mast">
-    <p class="descriptor" data-text="descriptor">轻量终端 harness</p>
-    <div><h1 data-text="tagline">选好上下文，直接问模型。</h1><p data-html="intro">像用终端智能体一样，用 @ 选文件、贴代码或截图，按 Enter 直接和模型聊。下次打开，还能接着上次的会话问。</p></div>
-  </section>
-  <section class="desk" aria-labelledby="demo">
-    <div class="bar"><h2 id="demo" data-text="demo">会话演示</h2><small data-text="demoNote">预设样例 · 本地交互</small></div>
-    <div class="workspace">
-      <fieldset class="sky"><canvas class="landscape" aria-hidden="true"></canvas><legend data-text="scenes">选择场景</legend>
-        <label><input type="radio" name="scene" value="paste" checked><b aria-hidden="true">✦</b> <span data-text="codeScene">讨论代码</span></label>
-        <label><input type="radio" name="scene" value="image"><b aria-hidden="true">✦</b> <span data-text="imageScene">阅读截图</span></label>
-        <label><input type="radio" name="scene" value="resume"><b aria-hidden="true">✦</b> <span data-text="resumeScene">接续会话</span></label>
-      </fieldset>
-      <div class="screen">
-        <article id="paste"><p class="prompt" data-text="pasteQuestion">这个函数为什么会改动原数组？</p>
-          <details><summary data-text="pasteCode">展开粘贴的代码 · 12 行</summary><pre><code>function topThree(items) {
-  const ranked = items.sort(
-    (a, b) =&gt; b.score - a.score
-  );
-  return ranked.slice(0, 3);
-}
-
-const items = [
-  { score: 3 },
-  { score: 8 }
-];
-console.log(topThree(items));</code></pre></details>
-          <p data-html="pasteAnswer"><code>sort()</code> 会直接重排传入的数组。先复制数组再排序，调用方就能保留原顺序。</p>
-          <pre><code>const ranked = [...items].sort(
-  (a, b) =&gt; b.score - a.score
-);</code></pre>
-        </article>
-        <article id="image"><p class="prompt" data-text="imageQuestion">这张截图里的任务卡在哪里？</p>
-          <details><summary data-text="imageAttachment">查看示例附件 · 看板截图</summary><div class="board"><div><span data-text="todo">待办</span><strong data-text="docsTask">更新文档</strong></div><div><span data-text="doing">进行中</span><strong data-text="searchTask">修复搜索</strong></div><div><span data-text="done">完成</span><strong data-text="publishTask">发布首页</strong></div></div></details>
-          <p data-text="imageAnswer">「修复搜索」在中间的「进行中」列。「更新文档」还在待办，「发布首页」已完成。</p><aside data-text="imageTip">在支持的终端中按 Ctrl+G 添加剪贴板图片，也可以用 /image 指定文件。发送时选择支持图片的模型。</aside>
-        </article>
-        <article id="resume"><p class="prompt">/resume</p><details open><summary data-text="restored">已恢复 · 周末骑行</summary><blockquote data-text="rideContext">昨天聊到：从河边出发，午饭前到灯塔。</blockquote></details>
-          <p class="prompt" data-text="rideQuestion">那回程呢？</p><p data-text="rideAnswer">下午从灯塔沿原路返回。去程经过河边补给点时，可以先确认它的营业时间。</p>
-        </article>
-      </div>
-    </div>
-  </section>
-  </div>
-  <section id="features" class="atlas">
-    <h2 data-en="Five ways to work in the terminal" data-ja="ターミナルでの 5 つの使い方">在终端里工作的五种方式</h2>
-    <a href="features.html#harness">
-      <svg viewBox="0 0 320 126" aria-hidden="true">
-        <circle cx="247" cy="34" r="19" class="sun"/>
-        <path d="M0 85 52 54 103 79 161 39 184 54 196 50 253 85 320 62M0 98 46 88 103 94 153 79 220 89 320 75"/>
-        <path class="trail" d="M117 126Q183 108 111 91T55 41M117 126Q195 105 160 81V27M117 126Q238 103 247 57"/>
-        <g class="pins"><circle cx="55" cy="41" r="4"/><circle cx="160" cy="27" r="4"/><circle cx="247" cy="57" r="4"/></g>
-      </svg>
-      <div><small>01　/　Harness</small>
-        <h3 data-en="Chat, read or make changes" data-ja="会話だけ、読み取り、編集まで">仅聊天、只读、全功能</h3>
-        <p data-en="Chat skips tools for a lighter local request. Read-only lets the model trace code with ls, find, grep and read without editing it. Switch to full for changes and tests." data-ja="会話だけならツールを使わず、ローカルモデルの負担を軽く。読み取り専用では ls、find、grep、read でコードを追い、ファイルは変更しません。編集やテストにはフルモードを選べます。">只想问一句时，不调用工具，让本地模型少处理一些输入。读陌生项目时，用只读模式让模型通过 ls、find、grep、read 追踪代码，不改文件。需要修改和测试时再切到全功能。</p>
-      </div>
-    </a>
-    <a href="features.html#vim">
-      <svg viewBox="0 0 320 126" aria-hidden="true">
-        <path d="M0 105 62 87 119 104 204 79 266 96 320 76M0 114 69 109 113 116 209 98 320 110"/>
-        <path class="trail" d="M39 58 108 28 184 61 274 31"/>
-        <g class="keys"><rect x="23" y="42" width="32" height="32"/><rect x="92" y="12" width="32" height="32"/><rect x="168" y="45" width="32" height="32"/><rect x="243" y="15" width="62" height="32"/></g>
-        <text x="39" y="63">i</text><text x="108" y="33">/</text><text x="184" y="66">j</text><text x="274" y="36">Space</text>
-      </svg>
-      <div><small>02　/　Vim</small>
-        <h3 data-en="Look back without losing your draft" data-ja="下書きを残したまま会話をたどる">回看对话，保留草稿</h3>
-        <p data-en="Press Esc to leave INSERT for NORMAL. Search with /, open the leader menu with Space, then press i to pick up where you left off." data-ja="INSERT から Esc で NORMAL へ。/ で検索、Space でリーダーメニューを開きます。i で書きかけの質問に戻れます。">在插入模式按 Esc 回到普通模式，用 / 搜索对话，按空格打开 Leader 菜单。按 i 回到输入框，接着写刚才的问题。</p>
-      </div>
-    </a>
-    <a href="features.html#eco">
-      <svg viewBox="0 0 320 126" aria-hidden="true">
-        <circle cx="159" cy="62" r="39" class="sun"/>
-        <path class="land" d="M0 72 50 41 97 73 122 65 170 85 222 55 240 65 289 37 320 59V126H0Z"/>
-        <path d="M0 94Q75 67 159 94T320 88M0 107Q87 92 144 108T320 96"/>
-        <path class="trail" d="M129 87H185M141 94H179M153 101H167"/>
-      </svg>
-      <div><small>03　/　ECO</small>
-        <h3 data-en="Leave room for the next question" data-ja="次の質問のために余白を残す">给下一次追问留出空间</h3>
-        <p data-en="Running a local model like Qwen4-35B-A3B? ECO limits tool output and adapts history compaction to the known context window, so long logs take up less space." data-ja="Qwen4-35B-A3B などをローカルで使うときは ECO を。ツールの出力を絞り、既知のコンテキスト長に合わせて履歴を圧縮します。">用 Qwen4-35B-A3B 等本地模型读项目时，ECO 会限制每批工具返回的内容，并按已知窗口大小调整历史压缩，避免长日志占满上下文。</p>
-      </div>
-    </a>
-    <a href="features.html#pi">
-      <svg viewBox="0 0 320 126" aria-hidden="true">
-        <path d="M0 97 33 73 70 90 108 70 153 99 230 68 290 91 320 75M0 112 64 104 105 115 199 97 262 106 320 96"/>
-        <path d="M33 55H95Q128 55 148 32T198 13H266"/>
-        <path class="trail" d="M33 55H95Q127 55 155 67T205 62L273 38"/>
-        <g class="pins"><circle cx="33" cy="55" r="4"/><circle cx="95" cy="55" r="5"/><circle cx="160" cy="68" r="4"/><circle cx="205" cy="62" r="4"/><circle cx="273" cy="38" r="6"/></g>
-        <circle cx="266" cy="13" r="4"/>
-      </svg>
-      <div><small>04　/　Pi × Go</small>
-        <h3 data-en="Continue a Pi session in Hoshi" data-ja="Pi の会話を Hoshi で続ける">在 Hoshi 里接着读 Pi 会话</h3>
-        <p data-en="Hoshi reimplements the core Pi agent loop in Go and reads shared Pi settings. Open a Pi v3 session with /resume. Continue on a branch and keep the original intact." data-ja="Pi のエージェントループの中核を Go で再実装し、Pi の設定を共有できます。/resume で Pi v3 の会話を開き、元の記録を残して別の枝で続けられます。">Hoshi 用 Go 重现 Pi Agent 的核心运行逻辑，读取兼容的 Pi 配置。用 /resume 打开 Pi v3 会话，继续对话时另开分支，保留原始记录。</p>
-      </div>
-    </a>
-    <a href="features.html#xerj" id="workspace-search">
-      <svg viewBox="0 0 320 126" aria-hidden="true">
-        <path d="M0 95 54 56 111 88 162 67 220 94 265 77 320 90M0 111 83 95 148 109 257 94 320 107"/>
-        <path stroke-dasharray="2 5" d="M32 26 92 45 122 18 180 47 247 23 289 54"/>
-        <circle cx="180" cy="47" r="33"/><path class="trail" d="M204 71 237 104M180 29V65M162 47H198"/>
-        <g class="pins"><circle cx="32" cy="26" r="2"/><circle cx="92" cy="45" r="3"/><circle cx="122" cy="18" r="2"/><circle cx="247" cy="23" r="3"/><circle cx="289" cy="54" r="2"/><circle cx="180" cy="47" r="6"/></g>
-      </svg>
-      <div><small>05　/　XERJ</small>
-        <h3 data-en="Search by meaning · Experimental" data-ja="意味で探す · 実験的機能">按含义查找代码 · 实验性</h3>
-        <p data-en="Ask where a session gets saved even if you don’t know the function name. XERJ searches a project index for relevant passages, which can cost fewer tokens than reading whole files." data-ja="関数名が分からなくても「会話はどこで保存される？」と聞けます。XERJ は索引から関連箇所を探し、ファイル全体を読むよりもトークンを節約できる場合があります。">不知道函数名，也可以问「会话在哪里保存？」XERJ 从项目索引里找出相关片段，减少整份文件反复读入带来的 token 消耗。</p>
-      </div>
-    </a>
-  </section>
-  <section class="local-model" id="local-model">
-    <h2 data-text="whyLocal">HX90 实测 · Qwen4</h2>
-    <p data-text="toolCost">在 HX90 上用 Hoshi 和 Pi 调用同一台 MacBook M1 Max 的 Qwen4。相同提示词，每项三轮，关闭思考、历史和工具。</p>
-    <div class="benchmark" tabindex="0" role="region" aria-labelledby="benchmark-caption">
-      <table>
-        <caption id="benchmark-caption" data-text="performance">三轮中位数 · Hoshi / Pi</caption>
-        <thead><tr><th scope="col" data-text="benchTask">任务</th><th scope="col" data-text="benchInput">输入 token</th><th scope="col" data-text="benchOutput">输出 token</th><th scope="col" data-text="benchTime">总耗时（秒）</th><th scope="col">Token/s</th></tr></thead>
-        <tbody>
-          <tr><th scope="row" data-text="benchChat">日常对话</th><td>57 / 75</td><td>69 / 75</td><td>1.72 / 2.15</td><td>39.46 / 34.86</td></tr>
-          <tr><th scope="row" data-text="benchDocs">解释文档</th><td>84 / 102</td><td>127 / 167</td><td>2.37 / 3.58</td><td>55.59 / 45.62</td></tr>
-          <tr><th scope="row" data-text="benchCode">解释代码</th><td>92 / 110</td><td>212 / 303</td><td>3.54 / 4.54</td><td>61.70 / 66.70</td></tr>
-        </tbody>
-      </table>
-    </div>
-    <p data-text="timing">这组测试中 Hoshi 每次少用 18 个输入 token。答复长度有差异，解释代码时 Pi 的端到端输出速度更高。Token/s 包含客户端启动和网络耗时。</p>
-    <a href="https://github.com/iamcheyan/hoshi#hx90-实测--qwen4" data-text="tradeoff">测试条件与提示词 ↗</a>
-  </section>
-  <section class="setup" id="download"><div><h2 data-text="openTerminal">在你的终端打开</h2><p data-text="downloadNote">选择系统和架构，下载可执行文件及校验和。</p><a class="cta" href="https://github.com/iamcheyan/hoshi/releases/latest" data-text="downloadhoshi">下载 hoshi ↓</a><small>Linux / macOS / Windows · amd64 / arm64</small></div>
-    <div class="start"><h3 data-text="firstModel">选择第一个模型</h3><p data-text="ollama">已运行 Ollama？启动模型菜单，选择本机模型。</p><pre><code>hoshi model --provider openai</code></pre><p data-text="providers">导出云端供应商密钥后，也可以在菜单里选择云端模型。AWS Bedrock 的区域和模型 ID 设置见配置手册。</p><a href="docs.html" data-text="configExample">查看配置示例 ↗</a> · <a href="docs.html#npu">Intel NPU ↗</a></div>
-  </section>
-</main>
-<footer><span>hoshi</span><a href="https://github.com/iamcheyan/hoshi">GitHub ↗</a></footer>
+<body class="terminal-site">
+<header><a class="brand" href="#top"><span class="brand-mark">✦</span>hoshi</a><nav><a href="#vim" data-en="Vim-native" data-ja="Vim-native">Vim-native</a><a href="#eco">ECO</a><a href="#models" data-en="Models" data-ja="モデル">模型</a><a href="docs.html" data-en="Docs ↗" data-ja="ドキュメント ↗">文档 ↗</a><div class="language"><a href="?lang=zh">中</a><a href="?lang=en">EN</a><a href="?lang=ja">日</a><button id="theme" type="button" aria-label="Toggle theme">◐</button></div></nav></header>
+<main id="top">
+<section class="hero"><div class="hero-copy"><p class="eyebrow">01 / TERMINAL AI AGENT</p><h1>AI at the<br><em>speed</em> of your terminal.</h1><p class="lede" data-en="A lightweight, Vim-native AI agent built for local models, cloud intelligence, and everything in between." data-ja="ローカルモデル、クラウドの知性、その間のすべてのための軽量 Vim-native AI エージェント。">为本地模型、云端智能以及两者之间的一切而生的轻量 Vim-native AI Agent。</p><div class="actions"><a class="button" href="#install" data-en="Get started ↓" data-ja="始める ↓">开始使用 ↓</a><a href="https://github.com/iamcheyan/hoshi" data-en="View on GitHub ↗" data-ja="GitHub で見る ↗">在 GitHub 查看 ↗</a></div><p class="tagline">Vim-native&nbsp; / &nbsp;Local-first&nbsp; / &nbsp;Model-agnostic</p></div>
+<div class="terminal-demo" id="demo" tabindex="0" aria-label="Interactive Hoshi terminal demo"><div class="term-top"><span><i></i><i></i><i></i></span><b>hoshi — ~/project</b><span class="term-mode" id="mode">NORMAL</span></div><div class="term-body" id="term-body"><div class="term-muted">✦ HOSHI　 <span data-en="Your terminal. Your models. Your flow." data-ja="あなたのターミナル。モデル。フロー。">你的终端。你的模型。你的工作流。</span></div><p><span class="prompt">›</span> Explain this Go function</p><p class="answer">The append operation may reuse the<br>underlying array when capacity allows.</p><p class="term-muted">──────────────────────────────────</p><p class="term-help" id="term-help">Press <b>i</b> to compose · <b>/</b> to search</p></div><div class="term-status"><span>● LOCAL</span><span id="eco-status">ECO OFF</span><span>2.4K TOKENS</span></div><div class="term-input" id="term-input"><span>›</span><span id="term-placeholder" data-en="Try i, j, k, / or click here" data-ja="i、j、k、/ を試す">试试 i、j、k、/ 或点击这里</span></div></div></section>
+<section class="manifest"><div class="section-label">02 / THE IDEA</div><div><h2 data-en="Your AI conversations deserve the same keyboard-first workflow as your editor." data-ja="AI との会話にも、エディターと同じキーボード中心の流れを。">AI 对话也应该拥有和编辑器一样的键盘优先工作流。</h2><p data-en="Hoshi keeps you in the terminal, makes the model replaceable, and gives local intelligence room to think." data-ja="Hoshi はターミナルに留まり、モデルを交換可能にし、ローカルの知性に考える余地を残します。">Hoshi 让你留在终端里，自由更换模型，并为本地智能留出思考空间。</p></div></section>
+<section class="feature feature-vim" id="vim"><div class="section-label">03 / VIM-NATIVE</div><div class="feature-content"><h2>Think in Vim.<br><em>Chat in Hoshi.</em></h2><p data-en="Navigate conversations like code. Read, search, branch, and return to your draft without reaching for the mouse." data-ja="会話をコードのように移動。マウスに手を伸ばさず、読む、検索する、分岐する、下書きへ戻る。">像浏览代码一样浏览对话。不用伸手找鼠标，就能阅读、搜索、创建分支，然后回到草稿。</p><div class="vim-window"><div class="vim-log"><span class="line-no">01</span><span>› Why did this test fail?</span><span class="line-no">02</span><span class="dim">The fixture loads before the temporary directory is ready.</span><span class="line-no">03</span><span>› How should we fix it?</span><span class="line-no">04</span><span class="cursor-line">The setup should create the directory first.<b>▌</b></span></div><div class="vim-keybar"><kbd>j</kbd><kbd>k</kbd><kbd>g</kbd><kbd>G</kbd><kbd>/</kbd><kbd>i</kbd><span>NORMAL</span></div></div><a href="vim.html" data-en="Read the keyboard guide ↗" data-ja="キー操作ガイド ↗">查看键盘指南 ↗</a></div></section>
+<section class="feature eco-feature" id="eco"><div class="section-label">04 / ECO ENGINE</div><div class="feature-content"><h2>Small models.<br><em>Smarter context.</em></h2><p data-en="Adaptive context compression designed for local AI. Keep the useful parts of a long session and leave room for what comes next." data-ja="ローカル AI のための適応型コンテキスト圧縮。長いセッションの要点を残し、次の質問のための余白を作ります。">为本地 AI 设计的自适应上下文压缩。保留长会话里有用的部分，为下一次提问留下空间。</p><div class="compression"><div class="context-stack"><span>System instructions</span><span>Conversation history</span><span>Relevant code</span><span>Tool results</span><span>Current question</span></div><button id="eco-toggle" type="button" class="eco-button">Enable ECO <b>→</b></button><div class="context-result" id="context-result"><strong>Context / <span id="context-percent">100</span>%</strong><span>Relevant code</span><span>Current question</span><span>Recent decisions</span><small>less overhead · more room</small></div></div><p class="fine-print" data-en="Use /eco on, /eco off or /eco status. The actual reduction depends on the model window and conversation." data-ja="/eco on、/eco off、/eco status で操作します。実際の削減量はモデルのウィンドウと会話内容によって変わります。">用 /eco on、/eco off 或 /eco status 操作。实际减少量取决于模型窗口和对话内容。</p></div></section>
+<section class="models" id="models"><div class="section-label">05 / ONE INTERFACE</div><div><h2 data-en="Your machine. Your models. Your rules." data-ja="あなたのマシン。モデル。ルール。">你的机器。你的模型。你的规则。</h2><p data-en="Switch from a local Qwen model to cloud intelligence with /model. The terminal workflow stays the same." data-ja="/model でローカルの Qwen からクラウドへ。ターミナルの操作は変わりません。">用 /model 从本地 Qwen 切换到云端智能，终端工作流始终不变。</p></div><div class="model-map"><div><small>LOCAL</small><b>Ollama</b><b>Qwen</b><b>Intel NPU</b><b>OpenVINO GenAI</b></div><div class="switch-line"><span>hoshi</span><span>↔</span></div><div><small>CLOUD</small><b>AWS Bedrock</b><b>OpenAI</b><b>Anthropic</b><b>Gemini / DeepSeek</b></div></div></section>
+<section class="bento"><div class="section-label">06 / BUILT FOR FLOW</div><div class="bento-grid"><article><small>01</small><h3>One binary.<br>No runtime.</h3><p data-en="A Go binary for Linux, macOS and Windows." data-ja="Linux、macOS、Windows 向けの Go バイナリ。">面向 Linux、macOS、Windows 的 Go 二进制文件。</p></article><article><small>02</small><h3>Read.<br>Search. Edit. Execute.</h3><p data-en="Choose chat, readonly or full harness permissions." data-ja="chat、readonly、full の権限を選べます。">选择 chat、readonly 或 full Harness 权限。</p></article><article><small>03</small><h3>Conversations<br>that branch.</h3><p data-en="Fork ideas without losing the original context." data-ja="元のコンテキストを失わずに分岐。">用 /fork 分支探索，不丢失原始上下文。</p></article><article><small>04</small><h3>Queue<br>without waiting.</h3><p data-en="Steer now. Follow up next. Keep thinking." data-ja="今すぐ指示、次にフォローアップ。思考を止めない。">现在插话，下一轮排队。让模型继续思考。</p></article><article><small>05</small><h3>Every token<br>in view.</h3><p data-en="Usage, context and cost stay visible." data-ja="使用量、コンテキスト、コストを表示。">用量、上下文和费用始终可见。</p></article><article><small>06</small><h3>Terminal-first.<br>Web-ready.</h3><p><code>hoshi --web</code></p></article></div></section>
+<section class="install" id="install"><div class="section-label">07 / START HERE</div><div><h2>Stay in your terminal.<br><em>Stay in flow.</em></h2><p data-en="Download one binary, choose a model, and begin." data-ja="バイナリを一つ取得し、モデルを選んで始めます。">下载一个二进制文件，选择模型，然后开始。</p><pre><code>hoshi model</code></pre><a class="button" href="https://github.com/iamcheyan/hoshi/releases/latest" data-en="Download Hoshi ↓" data-ja="Hoshi をダウンロード ↓">下载 Hoshi ↓</a><a href="docs.html" data-en="Configuration guide ↗" data-ja="設定ガイド ↗">配置手册 ↗</a></div></section>
+</main><footer><span>hoshi · open source, terminal native</span><a href="https://github.com/iamcheyan/hoshi">GitHub ↗</a></footer>
 <script>
-const translations={
- zh:{descriptor:"轻量终端 harness",performance:"三轮中位数 · Hoshi / Pi",manual:'配置手册 ↗',download:'下载 ↓',tagline:"选好上下文，直接问模型。",intro:"像用终端智能体一样，用 @ 选文件、贴代码或截图，按 Enter 直接和模型聊。下次打开，还能接着上次的会话问。",whyLocal:"HX90 实测 · Qwen4",toolCost:"在 HX90 上用 Hoshi 和 Pi 调用同一台 MacBook M1 Max 的 Qwen4。相同提示词，每项三轮，关闭思考、历史和工具。",timing:"这组测试中 Hoshi 每次少用 18 个输入 token。答复长度有差异，解释代码时 Pi 的端到端输出速度更高。Token/s 包含客户端启动和网络耗时。",tradeoff:"测试条件与提示词 ↗",benchTask:"任务",benchInput:"输入 token",benchOutput:"输出 token",benchTime:"总耗时（秒）",benchChat:"日常对话",benchDocs:"解释文档",benchCode:"解释代码",demo:'会话演示',demoNote:'预设样例 · 本地交互',scenes:'选择场景',codeScene:'讨论代码',imageScene:'阅读截图',resumeScene:'接续会话',pasteQuestion:'这个函数为什么会改动原数组？',pasteCode:'展开粘贴的代码 · 12 行',pasteAnswer:'<code>sort()</code> 会直接重排传入的数组。先复制数组再排序，调用方就能保留原顺序。',imageQuestion:'这张截图里的任务卡在哪里？',imageAttachment:'查看示例附件 · 看板截图',todo:'待办',doing:'进行中',done:'完成',docsTask:'更新文档',searchTask:'修复搜索',publishTask:'发布首页',imageAnswer:'「修复搜索」在中间的「进行中」列。「更新文档」还在待办，「发布首页」已完成。',imageTip:'在支持的终端中按 Ctrl+G 添加剪贴板图片，也可以用 /image 指定文件。发送时选择支持图片的模型。',restored:'已恢复 · 周末骑行',rideContext:'昨天聊到：从河边出发，午饭前到灯塔。',rideQuestion:'那回程呢？',rideAnswer:'下午从灯塔沿原路返回。去程经过河边补给点时，可以先确认它的营业时间。',openTerminal:'在你的终端打开',downloadNote:'选择系统和架构，下载可执行文件及校验和。',downloadhoshi:'下载 hoshi ↓',firstModel:'选择第一个模型',ollama:'已运行 Ollama？启动模型菜单，选择本机模型。',providers:'导出云端供应商密钥后，也可以在菜单里选择云端模型。AWS Bedrock 的区域和模型 ID 设置见配置手册。',configExample:'查看配置示例 ↗'},
- en:{descriptor:"Lightweight terminal harness",performance:"Median of three runs · Hoshi / Pi",manual:'Configuration ↗',download:'Download ↓',tagline:"Pick the context. Ask the model.",intro:"Attach a file with @, paste code or a screenshot, and press Enter to chat from your terminal. Pick up the same conversation tomorrow.",whyLocal:"Qwen4 benchmark on HX90",toolCost:"Hoshi and Pi ran on HX90 against Qwen4 on the same MacBook M1 Max. Both used identical prompts, with three runs per task and thinking, session history and tools disabled.",timing:"Hoshi used 18 fewer input tokens per request in this test. Response lengths varied, and Pi had higher end-to-end output throughput on the code task. Token/s includes client startup and network time.",tradeoff:"Test setup and prompts ↗",benchTask:"Task",benchInput:"Input tokens",benchOutput:"Output tokens",benchTime:"Total time (s)",benchChat:"Chat",benchDocs:"Explain docs",benchCode:"Explain code",demo:'Conversation demos',demoNote:'Preset scenes · interactive locally',scenes:'Choose a scene',codeScene:'Discuss code',imageScene:'Read a screenshot',resumeScene:'Resume a session',pasteQuestion:'Why does this function change the original array?',pasteCode:'Show pasted code · 12 lines',pasteAnswer:'<code>sort()</code> reorders the supplied array in place. Copy it before sorting to preserve the caller’s order.',imageQuestion:'Where is the task card in this screenshot?',imageAttachment:'View sample attachment · task board',todo:'Backlog',doing:'In progress',done:'Done',docsTask:'Update docs',searchTask:'Fix search',publishTask:'Publish homepage',imageAnswer:'“Fix search” is in the middle “In progress” column. “Update docs” is still in the backlog and “Publish homepage” is done.',imageTip:'Press Ctrl+G in a supported terminal to attach a clipboard image, or use /image to select a file. Choose a vision model before sending.',restored:'Restored · Weekend ride',rideContext:'Yesterday’s plan was to leave the riverbank and reach the lighthouse before lunch.',rideQuestion:'And the ride back?',rideAnswer:'Retrace the route from the lighthouse in the afternoon. On the way out, check when the riverside supply stop closes.',openTerminal:'Open it in your terminal',downloadNote:'Choose your platform and architecture, then download the binary and checksum.',downloadhoshi:'Download hoshi ↓',firstModel:'Choose your first model',ollama:'Already running Ollama? Open the model menu and choose a local model.',providers:'Export a cloud provider key to see its models in the menu. For AWS Bedrock, see the guide to choosing a region and model ID.',configExample:'Configuration examples ↗'},
- ja:{descriptor:"軽量なターミナルハーネス",performance:"3回の中央値 · Hoshi / Pi",manual:'設定マニュアル ↗',download:'ダウンロード ↓',tagline:"必要なものを添えて、モデルに直接聞く。",intro:"ターミナルで @ からファイルを選んだり、コードや画像を貼ったりして、Enter で質問。次に開いたときも、前の会話を続けられます。",whyLocal:"HX90 での Qwen4 実測",toolCost:"HX90 の Hoshi と Pi から、同じ MacBook M1 Max の Qwen4 を利用しました。同じプロンプトで各タスクを3回実行し、思考、履歴、ツールは無効にしました。",timing:"この測定では Hoshi の入力が毎回18トークン少なくなりました。回答の長さは異なり、コードの説明では Pi の出力速度が上回りました。Token/s には起動時間と通信時間が含まれます。",tradeoff:"測定条件とプロンプト ↗",benchTask:"タスク",benchInput:"入力トークン",benchOutput:"出力トークン",benchTime:"所要時間（秒）",benchChat:"会話",benchDocs:"文書の説明",benchCode:"コードの説明",demo:'会話デモ',demoNote:'プリセット例 · ローカルで操作',scenes:'シーンを選択',codeScene:'コードを相談',imageScene:'画像を読む',resumeScene:'会話を再開',pasteQuestion:'なぜこの関数は元の配列を書き換えるの？',pasteCode:'貼り付けたコードを表示 · 12 行',pasteAnswer:'<code>sort()</code> は渡された配列を直接並べ替えます。先にコピーを作れば、呼び出し元の順序を保てます。',imageQuestion:'この画像のタスクカードはどこ？',imageAttachment:'添付を見る · タスクボード',todo:'未着手',doing:'進行中',done:'完了',docsTask:'ドキュメント更新',searchTask:'検索を修正',publishTask:'トップページ公開',imageAnswer:'「検索を修正」は中央の「進行中」です。「ドキュメント更新」は未着手で、「トップページ公開」は完了しています。',imageTip:'対応端末では Ctrl+G でクリップボードの画像を添付できます。ファイルは /image で指定し、画像対応モデルに送信します。',restored:'再開 · 週末のサイクリング',rideContext:'昨日は川沿いを出発して昼食前に灯台へ着く計画でした。',rideQuestion:'帰り道は？',rideAnswer:'午後は灯台から来た道を戻りましょう。行きに川沿いの補給所の営業時間を確認しておくと安心です。',openTerminal:'ターミナルで始める',downloadNote:'OS とアーキテクチャを選び、実行ファイルとチェックサムを取得します。',downloadhoshi:'hoshi をダウンロード ↓',firstModel:'最初のモデルを選ぶ',ollama:'Ollama を起動したら、モデルメニューから選択できます。',providers:'API キーを環境変数に設定するとクラウドモデルも選択できます。AWS Bedrock のリージョンとモデル ID の指定方法は設定例を参照してください。',configExample:'設定例を見る ↗'}
-};
-const requested = new URLSearchParams(location.search).get('lang');
-const lang = ['en','ja'].includes(requested) ? requested : 'zh';
-const copy = translations[lang];
-document.documentElement.lang = lang;
-if (lang !== 'zh') document.querySelectorAll('[data-en]').forEach(el => el.textContent = el.dataset[lang]);
-document.title = 'hoshi · ' + copy.tagline;
-document.querySelector('meta[name=description]').content = copy.intro;
-document.querySelectorAll('a[href^="features.html"], a[href^="docs.html"]').forEach(link => { link.search = '?lang=' + lang });
-document.querySelectorAll('[data-text]').forEach(e=>e.textContent=copy[e.dataset.text]); document.querySelectorAll('[data-html]').forEach(e=>e.innerHTML=copy[e.dataset.html]); document.querySelectorAll('[data-lang]').forEach(e=>e.toggleAttribute('aria-current',e.dataset.lang===lang));
-</script>
-</body>
-</html>
+const lang=new URLSearchParams(location.search).get('lang')||'zh';document.documentElement.lang=lang;
+if(lang==='en'||lang==='ja')document.querySelectorAll('[data-'+lang+']').forEach(e=>e.textContent=e.dataset[lang]);
+document.querySelectorAll('a[href="docs.html"],a[href="vim.html"]').forEach(a=>{if(lang==='en'||lang==='ja')a.search='?lang='+lang});
+const body=document.querySelector('#term-body'),mode=document.querySelector('#mode');
+function setMode(next){mode.textContent=next;mode.classList.toggle('insert',next==='INSERT');document.querySelector('#term-placeholder').textContent=next==='INSERT'?(lang==='zh'?'输入内容，按 Esc 返回 NORMAL':lang==='ja'?'入力して Esc で NORMAL へ':'type here · Esc to return NORMAL'):(lang==='zh'?'试试 i、j、k、/ 或点击这里':lang==='ja'?'i、j、k、/ を試す':'Try i, j, k, / or click here');}
+document.querySelector('#demo').addEventListener('keydown',e=>{if(e.key==='i'||e.key==='Enter')setMode('INSERT');if(e.key==='Escape')setMode('NORMAL');if(e.key==='j'||e.key==='ArrowDown')body.scrollTop+=26;if(e.key==='k'||e.key==='ArrowUp')body.scrollTop-=26;if(e.key==='/'){document.querySelector('#term-help').textContent='／ search history …';setMode('SEARCH')}});
+document.querySelector('#term-input').addEventListener('click',()=>setMode('INSERT'));
+const eco=document.querySelector('#eco-toggle');eco.addEventListener('click',()=>{const on=!eco.classList.contains('on');eco.classList.toggle('on',on);eco.innerHTML=on?'ECO enabled <b>✓</b>':'Enable ECO <b>→</b>';document.querySelector('#eco-status').textContent=on?'ECO ON':'ECO OFF';document.querySelector('#context-percent').textContent=on?'42':'100';document.querySelector('#context-result').classList.toggle('active',on)});
+</script></body></html>

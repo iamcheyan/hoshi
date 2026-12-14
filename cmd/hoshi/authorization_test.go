@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -71,6 +72,46 @@ func TestFullAuthorizationUsesSymlinkDestination(t *testing.T) {
 	}
 	if rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		t.Fatalf("symlink target classified as inside: %s", resolved)
+	}
+}
+
+func TestDanglingSymlinkWriteFailsClosed(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	old, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chdir(old)
+	if err := os.Chdir(root); err != nil {
+		t.Fatal(err)
+	}
+	outsideFile := filepath.Join(outside, "created.txt")
+	if err := os.Symlink(outsideFile, "link"); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	a := app{cfg: store.Settings{Harness: store.HarnessFull}}
+	call := func(path string) error {
+		args, err := json.Marshal(map[string]string{"path": path, "content": "written"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = fullToolHandlerWithApproval(context.Background(), chat.ToolCall{Name: "write", Arguments: string(args)}, a.authorizeFullTool)
+		return err
+	}
+	for _, path := range []string{"link", filepath.Join("link", "child")} {
+		if err := call(path); err == nil {
+			t.Fatalf("dangling symlink write %q succeeded without authorization", path)
+		}
+	}
+	if _, err := os.Stat(outsideFile); !os.IsNotExist(err) {
+		t.Fatalf("outside file created: %v", err)
+	}
+	if err := call(filepath.Join("new", "inside.txt")); err != nil {
+		t.Fatalf("ordinary inside write failed: %v", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(root, "new", "inside.txt")); err != nil || string(data) != "written" {
+		t.Fatalf("inside write = %q, %v", data, err)
 	}
 }
 

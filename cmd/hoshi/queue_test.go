@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"io"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
@@ -63,6 +65,29 @@ func TestQueueRestoreDropAndClear(t *testing.T) {
 	if len(a.queuedMessages()) != 0 {
 		t.Fatal("clear left messages queued")
 	}
+}
+
+func TestQueueCommandsConcurrentWithConsumption(t *testing.T) {
+	a := app{out: io.Discard, lang: "en"}
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 2000; i++ {
+			a.enqueueMessage([]terminal.Part{{Text: "queued"}}, false)
+			a.takeQueuedPrompts(i%2 == 0)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 2000; i++ {
+			for _, action := range []string{"later", "steer", "drop"} {
+				a.queueCommand([]string{action, "1"})
+			}
+			a.queueCommand([]string{"clear"})
+		}
+	}()
+	wg.Wait()
 }
 
 func TestPendingQueueMatchesPiDisplay(t *testing.T) {

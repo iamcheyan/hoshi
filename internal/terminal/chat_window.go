@@ -792,7 +792,11 @@ func (v *ChatWindow) documentWithOptionsLocked(width int, starts *[]int, focused
 			plain := ansi.Strip(text)
 			prefix := ""
 			if strings.HasPrefix(plain, PromptPrefix) {
-				prefix = ansi.Cut(text, 0, 2)
+				if color := theme.Current().Prompt; color != "" {
+					prefix = "\x1b[" + color + "m" + PromptPrefix + "\x1b[0m"
+				} else {
+					prefix = PromptPrefix
+				}
 				plain = strings.TrimPrefix(plain, PromptPrefix)
 			}
 			if color := theme.Current().UserMessage; color != "" {

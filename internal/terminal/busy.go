@@ -20,7 +20,23 @@ func busyBrowserAction(policy *BrowserPolicy, k key, text string) string {
 
 // WatchBusyBrowser handles transcript navigation, draft edits, queue submission,
 // and interruption while a model is running.
-func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pause <-chan bool, before, after func(), interrupt func(), saved *[]Part, uiLock func() func()) error {
+// BusyPause transfers input ownership after the busy reader acknowledges it.
+type BusyMenuResult struct {
+	Choices           []Choice
+	Initial           int
+	Select            func(int)
+	SelectQuery       func(int, string)
+	ToggleFavorite    func(int, bool)
+	AlwaysVisibleLast bool
+	OnError           func()
+}
+
+type BusyPause struct {
+	Paused bool
+	Ack    chan struct{}
+}
+
+func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pause <-chan BusyPause, before, after func(), interrupt func(), saved *[]Part, uiLock func() func()) error {
 	if e == nil || e.in == nil || (e.BrowserPolicy == nil && e.OnScroll == nil && e.OnScrollLines == nil && e.BusyQueue == nil) || e.Transcript == nil || !term.IsTerminal(int(e.in.Fd())) {
 		return nil
 	}
@@ -44,6 +60,42 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 	d := newDraft(*saved)
 	defer func() { *saved = d.parts() }()
 	selected, dismissed := 0, ""
+	var menuWait <-chan BusyMenuResult
+	var menu *BusyMenuResult
+	menuSelected := 0
+	menuQuery := ""
+	favoritesOnly := false
+	var menuFiltered []int
+	filterMenu := func() {
+		menuFiltered = nil
+		if menu == nil {
+			return
+		}
+		for i, choice := range menu.Choices {
+			if favoritesOnly && (!choice.Favoritable || !choice.Favorite) {
+				continue
+			}
+			text := choice.Label + " " + choice.Search + " " + choice.Detail + " " + choice.Right
+			if (menu.AlwaysVisibleLast && i == len(menu.Choices)-1) || len(filterOptionIndices([]string{text}, menuQuery)) != 0 {
+				menuFiltered = append(menuFiltered, i)
+			}
+		}
+		menuSelected = min(menuSelected, max(0, len(menuFiltered)-1))
+	}
+	closeMenu := func() {
+		menu, menuWait = nil, nil
+		menuQuery = ""
+		favoritesOnly = false
+		s.popupTabs = [2]string{}
+		s.popupFavoriteTab = false
+		menuFiltered = nil
+		s.popupQuery = ""
+		s.popupLarge = false
+		s.popupChoices = nil
+		s.suggestions = nil
+		_ = s.clearPopup()
+	}
+	defer func() { unlock := uiLock(); closeMenu(); unlock() }()
 	preferredColumn := -1
 	drawDraft := func(complete bool) error {
 		unlock := uiLock()
@@ -60,6 +112,27 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 		}
 		selected = min(selected, max(0, len(s.suggestions)-1))
 		s.selected = selected
+		if menu != nil {
+			s.suggestions = make([]Completion, len(menuFiltered))
+			s.popupChoices = make([]Choice, len(menuFiltered))
+			for i, index := range menuFiltered {
+				choice := menu.Choices[index]
+				s.suggestions[i] = Completion{Label: choice.Label}
+				s.popupChoices[i] = choice
+			}
+			if len(menuFiltered) == 0 {
+				s.suggestions = []Completion{{Label: "No matching models"}}
+				s.popupChoices = []Choice{{Label: "No matching models"}}
+			}
+			s.popupQuery = menuQuery
+			s.popupSearchHint = "Search models or providers..."
+			s.popupLarge = true
+			s.popupTitle = "Switch model"
+			s.popupTabs = [2]string{"All", "Favorites"}
+			s.popupFavoriteTab = favoritesOnly
+			s.popupControls = "↑↓ Move · Enter Select · Ctrl+F Favorite · Tab Filter · Esc Cancel"
+			s.selected = menuSelected
+		}
 		lead := prompt
 		if !e.BusyStarted.IsZero() && e.BusyLabel != "" {
 			elapsed := time.Since(e.BusyStarted)
@@ -117,13 +190,43 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 	modal := e.ModalEditing && e.BrowserPolicy != nil
 	normal, initial := modal, keyIgnore
 	for {
-		if paused {
+		if !paused && e.BusyMenu != nil {
+			if requested := e.BusyMenu(); requested != nil {
+				unlock := uiLock()
+				closeMenu()
+				unlock()
+				menuWait = requested
+			}
+		}
+		if menuWait != nil {
 			select {
-			case <-ctx.Done():
-				return nil
-			case <-stop:
-				return nil
-			case paused = <-pause:
+			case result, ok := <-menuWait:
+				menuWait = nil
+				if ok && result.OnError != nil {
+					result.OnError()
+					if err := repaint(); err != nil {
+						return err
+					}
+				} else if ok && len(result.Choices) > 0 {
+					menu = &result
+					menuSelected = min(max(0, result.Initial), len(result.Choices)-1)
+					filterMenu()
+					if err := repaint(); err != nil {
+						return err
+					}
+				}
+			default:
+			}
+		}
+		if paused {
+			// The prompt owns input until it explicitly releases it. In
+			// particular, cancellation must not restore terminal state under it.
+			select {
+			case request := <-pause:
+				paused = request.Paused
+				if request.Ack != nil {
+					close(request.Ack)
+				}
 				continue
 			}
 		}
@@ -132,7 +235,16 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 			return nil
 		case <-stop:
 			return nil
-		case paused = <-pause:
+		case request := <-pause:
+			if request.Paused {
+				unlock := uiLock()
+				closeMenu()
+				unlock()
+			}
+			paused = request.Paused
+			if request.Ack != nil {
+				close(request.Ack)
+			}
 			continue
 		default:
 		}
@@ -146,6 +258,10 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 			initial = keyIgnore
 			if errors.Is(err, errBusyBrowserPaused) {
 				paused = true
+				var p busyPauseError
+				if errors.As(err, &p) && p.request.Ack != nil {
+					close(p.request.Ack)
+				}
 				continue
 			}
 			if err != nil {
@@ -180,13 +296,97 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 			return nil
 		case <-stop:
 			return nil
-		case paused = <-pause:
+		case request := <-pause:
+			if request.Paused {
+				unlock := uiLock()
+				closeMenu()
+				unlock()
+			}
+			paused = request.Paused
+			if request.Ack != nil {
+				close(request.Ack)
+			}
 			continue
 		default:
 		}
 		k, text, readErr := e.input.nextRaw()
 		if readErr != nil {
 			return readErr
+		}
+		if menu != nil || menuWait != nil {
+			if k == 3 {
+				unlock := uiLock()
+				closeMenu()
+				unlock()
+				interruptOrClear()
+				continue
+			}
+			if k == 0x1b {
+				unlock := uiLock()
+				closeMenu()
+				unlock()
+				if err := repaint(); err != nil {
+					return err
+				}
+				continue
+			}
+			if menu != nil {
+				switch k {
+				case '\t':
+					favoritesOnly = !favoritesOnly
+					menuSelected = 0
+					filterMenu()
+				case 6:
+					if len(menuFiltered) > 0 {
+						index := menuFiltered[menuSelected]
+						choice := &menu.Choices[index]
+						if choice.Favoritable && menu.ToggleFavorite != nil {
+							choice.Favorite = !choice.Favorite
+							menu.ToggleFavorite(index, choice.Favorite)
+							filterMenu()
+						}
+					}
+				case keyUp:
+					if len(menuFiltered) > 0 {
+						menuSelected = (menuSelected + len(menuFiltered) - 1) % len(menuFiltered)
+					}
+				case keyDown:
+					if len(menuFiltered) > 0 {
+						menuSelected = (menuSelected + 1) % len(menuFiltered)
+					}
+				case 8, 127:
+					if query := []rune(menuQuery); len(query) > 0 {
+						menuQuery = string(query[:len(query)-1])
+						menuSelected = 0
+						filterMenu()
+					}
+				case '\r', '\n':
+					if len(menuFiltered) == 0 {
+						break
+					}
+					choose, chooseQuery := menu.Select, menu.SelectQuery
+					query := menuQuery
+					index := menuFiltered[menuSelected]
+					unlock := uiLock()
+					closeMenu()
+					unlock()
+					if chooseQuery != nil {
+						chooseQuery(index, query)
+					} else if choose != nil {
+						choose(index)
+					}
+				case keyText, keyPaste:
+					if text != "" {
+						menuQuery += singleLine(text)
+						menuSelected = 0
+						filterMenu()
+					}
+				}
+				if err := repaint(); err != nil {
+					return err
+				}
+			}
+			continue
 		}
 		if k == keyFocusIn || k == keyFocusOut {
 			if k == keyFocusIn {
@@ -243,6 +443,10 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 			err := openReader(k)
 			if errors.Is(err, errBusyBrowserPaused) {
 				paused = true
+				var p busyPauseError
+				if errors.As(err, &p) && p.request.Ack != nil {
+					close(p.request.Ack)
+				}
 				continue
 			}
 			if err != nil || e.resumeReader != nil {
@@ -309,7 +513,11 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 				command := d.plainText()
 				name, _, _ := strings.Cut(command, " ")
 				if strings.HasPrefix(name, "/") && !strings.Contains(name[1:], "/") && command != "/queue restore" {
-					// Commands belong to the idle editor; preserve them as its draft.
+					if e.BusyCommand != nil {
+						e.BusyCommand(command)
+						d = newDraft(nil)
+						dismissed = ""
+					}
 					if err := repaint(); err != nil {
 						return err
 					}

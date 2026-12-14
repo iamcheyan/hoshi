@@ -54,7 +54,7 @@ func (a *app) authorizeFullTool(ctx context.Context, call chat.ToolCall) error {
 			return err
 		}
 		if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			return a.confirmFullTool(call.Name, path, "write outside the workspace")
+			return a.confirmFullTool(ctx, call.Name, path, "write outside the workspace")
 		}
 	}
 	return ctx.Err()
@@ -75,6 +75,15 @@ func resolveAuthorizationPath(path string) (string, error) {
 		if !os.IsNotExist(err) {
 			return "", err
 		}
+		// EvalSymlinks also returns ENOENT for a dangling link. Never treat
+		// that link itself as a missing path component: WriteFile follows it.
+		info, statErr := os.Lstat(path)
+		if statErr == nil && info.Mode()&os.ModeSymlink != 0 {
+			return "", fmt.Errorf("cannot authorize dangling symlink %q", path)
+		}
+		if statErr != nil && !os.IsNotExist(statErr) {
+			return "", statErr
+		}
 		parent := filepath.Dir(path)
 		if parent == path {
 			return "", err
@@ -84,18 +93,21 @@ func resolveAuthorizationPath(path string) (string, error) {
 	}
 }
 
-func (a *app) confirmFullTool(tool, target, reason string) error {
+func (a *app) confirmFullTool(ctx context.Context, tool, target, reason string) error {
 	if !a.interactive || a.editor == nil {
 		return fmt.Errorf("%s requires per-operation authorization in full harness; no interactive approval UI is available", tool)
 	}
 	if a.busyBrowserPause != nil {
-		a.editor.DiscardQueuedBusyInput()
 		a.busyBrowserPause(true)
+		a.editor.DiscardQueuedBusyInput()
 		defer a.busyBrowserPause(false)
 	}
-	prompt := "? " + a.tr("允许一次？[y] 允许 · [N/Enter/Esc] 取消", "Allow once? [y] allow · [N/Enter/Esc] cancel", "一度だけ許可？[y] 許可 · [N/Enter/Esc] キャンセル")
-	allowed, err := a.editor.Confirm(a.fullApprovalLabel(tool, target, reason), prompt)
+	prompt := "? " + a.tr("输入以下验证码并按 Enter 允许一次；其他输入取消：", "Type this code and press Enter to allow once; other input cancels:", "一度だけ許可するにはコードを入力して Enter、その他はキャンセル：")
+	allowed, err := a.editor.ConfirmChallengeContext(ctx, a.fullApprovalLabel(tool, target, reason), prompt)
 	if err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if !allowed {

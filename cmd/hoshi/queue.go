@@ -157,9 +157,7 @@ func (a *app) queueCommand(args []string) {
 		a.queueMu.Lock()
 		a.queued = nil
 		a.queueMu.Unlock()
-		if a.editor != nil {
-			a.editor.PaintBottom()
-		}
+		a.refreshQueueDisplay()
 		a.line(a.tr("已清空排队消息。", "Cleared queued messages.", "キューを消去しました。"))
 		return
 	}
@@ -177,18 +175,25 @@ func (a *app) queueCommand(args []string) {
 	}
 	if len(args) == 2 && (args[0] == "drop" || args[0] == "steer" || args[0] == "later") {
 		var index int
-		if _, err := fmt.Sscan(args[1], &index); err != nil || index < 1 || index > len(messages) {
+		if _, err := fmt.Sscan(args[1], &index); err != nil || index < 1 {
+			a.problem(errors.New("queued message not found"))
+			return
+		}
+		a.queueMu.Lock()
+		if index > len(a.queued) {
+			a.queueMu.Unlock()
 			a.problem(errors.New("queued message not found"))
 			return
 		}
 		if args[0] == "drop" {
-			a.dropQueued(index - 1)
-			a.line(a.tr("已删除排队消息。", "Dropped queued message.", "キューのメッセージを削除しました。"))
+			a.queued = append(a.queued[:index-1], a.queued[index:]...)
 		} else {
-			a.queueMu.Lock()
 			a.queued[index-1].FollowUp = args[0] == "later"
-			a.queueMu.Unlock()
-			a.refreshQueueDisplay()
+		}
+		a.queueMu.Unlock()
+		a.refreshQueueDisplay()
+		if args[0] == "drop" {
+			a.line(a.tr("已删除排队消息。", "Dropped queued message.", "キューのメッセージを削除しました。"))
 		}
 		return
 	}

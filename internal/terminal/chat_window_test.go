@@ -51,14 +51,17 @@ func TestUserPromptUsesCurrentThemeWhenRendered(t *testing.T) {
 	defer theme.SetTheme(theme.Current())
 	var out bytes.Buffer
 	v := NewChatWindow(&out, func() (int, int, int) { return 80, 1, 20 })
-	_, _ = v.WriteUserMessage([]byte(PromptPrefix + "first\n" + ChatIndent + "second\n"))
-	_, _ = v.Write([]byte("\x1b[35m  assistant\x1b[0m\n" + PromptPrefix + "assistant marker\n"))
 	active := theme.Current()
+	active.Prompt = "31"
+	theme.SetTheme(active)
+	_, _ = v.WriteUserMessage([]byte("\x1b[31m" + PromptPrefix + "\x1b[0mfirst\n" + ChatIndent + "second\n"))
+	_, _ = v.Write([]byte("\x1b[35m  assistant\x1b[0m\n" + PromptPrefix + "assistant marker\n"))
+	active.Prompt = "34"
 	active.UserMessage = "32"
 	theme.SetTheme(active)
 	got := v.Transcript(80)
 	rows := strings.Split(got, "\n")
-	if len(rows) != 4 || !strings.Contains(rows[0], "\x1b[32mfirst") || !strings.Contains(rows[1], "\x1b[32msecond") || !strings.Contains(rows[2], "\x1b[35massistant") || strings.Contains(rows[3], "\x1b[32m") {
+	if len(rows) != 4 || !strings.Contains(rows[0], "\x1b[34m"+PromptPrefix) || strings.Contains(rows[0], "\x1b[31m") || !strings.Contains(rows[0], "\x1b[32mfirst") || !strings.Contains(rows[1], "\x1b[32msecond") || !strings.Contains(rows[2], "\x1b[35massistant") || strings.Contains(rows[3], "\x1b[32m") {
 		t.Fatalf("roles or active theme not preserved: %q", got)
 	}
 	assistant := rows[2]

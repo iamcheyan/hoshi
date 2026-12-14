@@ -27,6 +27,34 @@ func TestHighlightSelectionReappliesColorsAfterSGR(t *testing.T) {
 	}
 }
 
+func TestWideSelectionIncludesWholeGrapheme(t *testing.T) {
+	row := "a\x1b[31m界\x1b[0mb"
+	for _, bounds := range [][2]int{{1, 1}, {2, 2}, {0, 1}, {2, 3}, {2, 1}} {
+		got := highlightSelection(row, 0, 0, bounds[0], 0, bounds[1])
+		if ansi.Strip(got) != "a界b" {
+			t.Errorf("bounds %v changed text: %q", bounds, got)
+		}
+		want := "界"
+		if bounds[0] == 0 {
+			want = "a界"
+		}
+		if bounds[1] == 3 {
+			want = "界b"
+		}
+		plainHighlight := highlightSelection("a界b", 0, 0, bounds[0], 0, bounds[1])
+		style := "\x1b[" + theme.Current().VisualFG + ";" + theme.Current().VisualBG + "m"
+		if !strings.Contains(plainHighlight, style+want) {
+			t.Errorf("bounds %v did not highlight %q: %q", bounds, want, plainHighlight)
+		}
+		if copy := selectedText([]string{row}, 0, bounds[0], 0, bounds[1]); copy != want {
+			t.Errorf("bounds %v copied %q, want %q", bounds, copy, want)
+		}
+	}
+	if got := selectedText([]string{"a界", "界b"}, 0, 2, 1, 0); got != "界\n界" {
+		t.Errorf("multiline boundary copied %q", got)
+	}
+}
+
 func TestHighlightSelectionInlineStylesAndBoundaries(t *testing.T) {
 	style := "\x1b[" + theme.Current().VisualFG + ";" + theme.Current().VisualBG + "m"
 	row := "a界\x1b[31mB\x1b[44mC\x1b[0mD"

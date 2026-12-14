@@ -280,6 +280,11 @@ func (e *Editor) BrowseTranscript(transcript func(int) string) (err error) {
 	return e.browseTranscript(fd)
 }
 
+type busyPauseError struct{ request BusyPause }
+
+func (e busyPauseError) Error() string { return errBusyBrowserPaused.Error() }
+func (e busyPauseError) Unwrap() error { return errBusyBrowserPaused }
+
 var errBusyBrowserPaused = errors.New("busy conversation browser paused for a prompt")
 
 // The full-screen reader borrows the chat body; the inline reader uses a
@@ -288,7 +293,7 @@ func (e *Editor) browseTranscript(fd int) error {
 	return e.browseTranscriptUntil(fd, nil, nil, nil, keyIgnore, nil)
 }
 
-func (e *Editor) browseTranscriptUntil(fd int, pause <-chan bool, stop <-chan struct{}, interrupt func(), initial key, resizeComposer func() error) (err error) {
+func (e *Editor) browseTranscriptUntil(fd int, pause <-chan BusyPause, stop <-chan struct{}, interrupt func(), initial key, resizeComposer func() error) (err error) {
 	if e.BrowserPolicy == nil || e.Transcript == nil {
 		return errors.New("conversation browser unavailable")
 	}
@@ -587,7 +592,7 @@ redraw:
 				readerPopup.popupTitle = " SPC " + readerQuery + " · " + leaderText(lang, "Commands", "命令", "コマンド") + " "
 			}
 			if stop != nil {
-				readerPopup.popupTitle = " " + leaderText(lang, "Available after generation", "生成结束后可用", "生成終了後に使用可能") + " "
+				readerPopup.popupTitle = " " + leaderText(lang, "Commands during generation", "生成期间命令", "生成中のコマンド") + " "
 			}
 			readerSelected = min(readerSelected, max(0, len(readerPopup.suggestions)-1))
 			readerPopup.selected = readerSelected
@@ -670,9 +675,12 @@ redraw:
 					v.fullscreenReading, v.focusedReading = fullscreenReading, focusedReading
 					e.resumeReader = &v
 					return nil
-				case paused := <-pause:
-					if paused {
-						return errBusyBrowserPaused
+				case request := <-pause:
+					if request.Paused {
+						return busyPauseError{request}
+					}
+					if request.Ack != nil {
+						close(request.Ack)
 					}
 				default:
 				}
@@ -791,6 +799,12 @@ redraw:
 				value := strings.TrimSpace(readerPopup.suggestions[choice].Value)
 				if readerQuery == "" && !strings.HasPrefix(value, "/") {
 					readerQuery, readerSelected = value, 0
+				} else if stop != nil && e.BusyCommand != nil {
+					e.BusyCommand(value)
+					readerMenu = false
+					if value == "/model" {
+						return nil
+					}
 				} else if stop == nil {
 					if value == "/quit" {
 						e.QuitRequested = true

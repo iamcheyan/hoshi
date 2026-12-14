@@ -53,6 +53,28 @@ func (a *app) chooseModel() (string, bool) {
 	})
 }
 
+func (a *app) applyBusyModel(c modelChoice, source store.Settings) error {
+	if !c.xai && !c.codex && c.piModel == nil && c.endpoint == "" &&
+		(a.cfg.Provider != source.Provider || a.cfg.Endpoint != source.Endpoint || a.cfg.PiProvider != source.PiProvider) {
+		return errors.New("model provider changed since selection; select the model again")
+	}
+	var err error
+	switch {
+	case c.xai:
+		err = a.useXAI(c.id)
+	case c.codex:
+		err = a.useCodex(c.id)
+	case c.piModel != nil:
+		err = a.usePiModel(*c.piModel)
+	case c.endpoint != "":
+		err = a.useOpenAIEndpoint(c.endpoint, c.id)
+	}
+	if err != nil {
+		return err
+	}
+	return a.selectModel(c.id)
+}
+
 func (a *app) modelChoices(ctx context.Context) ([]modelChoice, error) {
 	if a.cfg.Provider == chat.NPUProvider {
 		return []modelChoice{{id: a.cfg.Model, label: "Intel NPU · OpenVINO", ready: true}}, nil

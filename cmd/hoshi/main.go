@@ -1312,6 +1312,9 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 			maxOutput = min(maxOutput, max(1, window/8))
 		}
 	}
+	// Associate the completed turn with the model in use when it started,
+	// rather than a later selection made while the request is running.
+	turnModel := a.effectiveModel()
 	req := chat.Request{Model: a.session.Model, Text: msg, System: a.cfg.System, History: history, Images: imgs, BlockImages: a.cfg.PiRun.BlockImages() || a.textOnly(), ImageUnsupported: a.textOnly(), Thinking: thinking, Retry: a.cfg.PiRun.RetryPolicy(), PreserveStream: a.markdown == nil}
 	if localModel {
 		req.MaxOutput = maxOutput
@@ -1478,10 +1481,189 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	}
 	stopCurrentSpinner := func() { setSpinner(func() {}) }
 	var busyDraft []terminal.Part
+	var pendingCommands []func() bool
+	var busyMenu <-chan terminal.BusyMenuResult
+	quitAfterCancel := false
+	if a.editor != nil {
+		a.editor.BusyMenu = func() <-chan terminal.BusyMenuResult { result := busyMenu; busyMenu = nil; return result }
+		defer func() { a.editor.BusyMenu = nil }()
+		a.editor.BusyCommand = func(msg string) {
+			uiMu.Lock()
+			defer uiMu.Unlock()
+			words, err := splitWords(msg)
+			if err != nil {
+				a.problem(err)
+				return
+			}
+			if len(words) == 0 {
+				return
+			}
+			switch strings.ToLower(words[0]) {
+			case "/quit", "/exit", "/q":
+				if len(words) != 1 {
+					a.line("Usage: " + words[0])
+					return
+				}
+				quitAfterCancel = true
+				cancel()
+				a.line("Stopping generation and exiting…")
+			case "/queue":
+				if len(words) >= 2 && words[1] == "restore" {
+					pendingCommands = append(pendingCommands, func() bool { return a.command(msg) })
+					a.line(fmt.Sprintf("Queued command: %s (runs after this response)", words[0]))
+				} else {
+					a.queueCommand(words[1:])
+				}
+			case "/session":
+				if len(words) == 1 {
+					a.sessionInfo()
+				} else {
+					a.line("Usage: /session")
+				}
+			case "/theme":
+				if len(words) > 1 {
+					stopCurrentSpinner()
+					a.command(msg)
+					break
+				}
+				pendingCommands = append(pendingCommands, func() bool { return a.command(msg) })
+				a.line(fmt.Sprintf("Queued command: %s (runs after this response)", words[0]))
+			case "/model":
+				if len(words) != 1 {
+					pendingCommands = append(pendingCommands, func() bool { return a.command(msg) })
+					a.line(fmt.Sprintf("Queued command: %s (runs after this response)", words[0]))
+					break
+				}
+				// Discovery uses a snapshot and never owns terminal input.
+				snapshot := &app{cfg: a.cfg, session: a.session, backend: a.backend, lang: a.lang, prefs: a.prefs}
+				favorites := make(map[string]bool)
+				if a.favoriteModels != nil {
+					for key, value := range a.favoriteModels {
+						favorites[key] = value
+					}
+				}
+				needFavorites := a.favoriteModels == nil
+				results := make(chan terminal.BusyMenuResult, 1)
+				busyMenu = results
+				go func() {
+					if needFavorites {
+						if prefs, err := snapshot.prefs.RuntimePreferences(); err == nil {
+							for _, key := range prefs.FavoriteModels {
+								favorites[key] = true
+							}
+						}
+					}
+					choices, err := snapshot.modelChoices(ctx)
+					if err != nil {
+						results <- terminal.BusyMenuResult{OnError: func() {
+							uiMu.Lock()
+							defer uiMu.Unlock()
+							a.problem(fmt.Errorf("model discovery failed: %w", err))
+						}}
+						return
+					}
+					b, compatible := snapshot.backend.(*chat.OpenAI)
+					local := compatible && b.LocalOllama()
+					var available []modelChoice
+					result := terminal.BusyMenuResult{AlwaysVisibleLast: true}
+					for _, c := range choices {
+						item := snapshot.modelMenuItem(c, local)
+						item.FavoriteKey = snapshot.modelFavoriteKey(c)
+						item.Favoritable, item.Favorite = true, favorites[item.FavoriteKey]
+						if item.Current {
+							result.Initial = len(result.Choices)
+						}
+						result.Choices = append(result.Choices, item)
+						available = append(available, c)
+					}
+					result.Choices = append(result.Choices, terminal.Choice{Label: snapshot.tr("使用搜索框输入的模型 ID 或别名", "Use model ID or alias from search", "検索欄のモデル ID または別名を使用")})
+					result.ToggleFavorite = func(index int, favorite bool) {
+						if index < 0 || index >= len(available) {
+							return
+						}
+						uiMu.Lock()
+						defer uiMu.Unlock()
+						key := snapshot.modelFavoriteKey(available[index])
+						if a.favoriteModels == nil {
+							a.favoriteModels = make(map[string]bool, len(favorites))
+							for k, v := range favorites {
+								a.favoriteModels[k] = v
+							}
+						}
+						if favorite {
+							a.favoriteModels[key] = true
+						} else {
+							delete(a.favoriteModels, key)
+						}
+						pendingCommands = append(pendingCommands, func() bool {
+							if err := a.setFavoriteModel(key, favorite); err != nil {
+								a.problem(err)
+							}
+							return true
+						})
+					}
+					result.SelectQuery = func(index int, query string) {
+						if index == len(available) {
+							id, err := snapshot.cfg.ResolveModel(strings.TrimSpace(query))
+							uiMu.Lock()
+							defer uiMu.Unlock()
+							if err != nil || strings.TrimSpace(query) == "" {
+								a.line("Enter a model ID or alias in the search box.")
+								return
+							}
+							pendingCommands = append(pendingCommands, func() bool {
+								if err := a.applyBusyModel(modelChoice{id: id}, snapshot.cfg); err != nil {
+									a.problem(err)
+								}
+								return true
+							})
+							a.line("Model change queued: " + id + " (runs after this response)")
+							return
+						}
+						if index < 0 || index >= len(available) {
+							return
+						}
+						choice := available[index]
+						uiMu.Lock()
+						defer uiMu.Unlock()
+						if local && choice.endpoint == "" && !choice.ready {
+							download := b.EffectiveModel(choice.id, snapshot.cfg.Thinking)
+							a.startOllamaDownload(b, "", choice.id, download, true)
+							return
+						}
+						pendingCommands = append(pendingCommands, func() bool {
+							if err := a.applyBusyModel(choice, snapshot.cfg); err != nil {
+								a.problem(err)
+							}
+							return true
+						})
+						a.line("Model change queued: " + choice.id + " (runs after this response)")
+					}
+					results <- result
+				}()
+			case "/think", "/thinking", "/harness", "/style":
+				if a.busyReadOnlyCommand(words) {
+					break
+				}
+				// Never run an interactive selector on the busy input thread.
+				// It would prevent authorization from taking input ownership and
+				// would hold uiMu across an unbounded terminal read.
+				pendingCommands = append(pendingCommands, func() bool { return a.command(msg) })
+				a.line(fmt.Sprintf("Queued command: %s (runs after this response)", words[0]))
+			default:
+				if a.busyReadOnlyCommand(words) {
+					return
+				}
+				pendingCommands = append(pendingCommands, func() bool { return a.command(msg) })
+				a.line(fmt.Sprintf("Queued command: %s (runs after this response)", words[0]))
+			}
+		}
+		defer func() { a.editor.BusyCommand = nil }()
+	}
 	var watchStop chan struct{}
 	var watchDone chan struct{}
 	var watchErr chan error
-	var watchPause chan bool
+	var watchPause chan terminal.BusyPause
 	composerStatus := a.chatWindow != nil
 	if !composerStatus && a.markdown != nil {
 		setSpinner(preview.showSpinner(a.tr("正在生成回答…", "Generating response…", "回答を生成中…")))
@@ -1491,10 +1673,15 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 			a.editor.BusyStarted = started
 			a.editor.BusyLabel = a.tr("正在生成回答…", "Generating response…", "回答を生成中…")
 		}
-		watchStop, watchDone, watchErr, watchPause = make(chan struct{}), make(chan struct{}), make(chan error, 1), make(chan bool)
+		watchStop, watchDone, watchErr, watchPause = make(chan struct{}), make(chan struct{}), make(chan error, 1), make(chan terminal.BusyPause)
 		a.busyBrowserPause = func(paused bool) {
+			ack := make(chan struct{})
 			select {
-			case watchPause <- paused:
+			case watchPause <- terminal.BusyPause{Paused: paused, Ack: ack}:
+				select {
+				case <-ack:
+				case <-watchDone:
+				}
 			case <-watchDone:
 			}
 		}
@@ -1835,7 +2022,7 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		a.line(a.tr("模型服务报告输出被截断，请继续提问以接续回答。", "The model service truncated the response. Ask to continue.", "モデルサービスが回答を打ち切りました。続きを依頼してください。"))
 	}
 	elapsed := time.Since(started)
-	t := store.Turn{Model: a.effectiveModel(), User: msg, Assistant: result.Text, Usage: result.Usage, Status: status, Timestamp: time.Now().UTC().Format(time.RFC3339Nano), ToolRounds: storeToolRounds(result.ToolTurns), Elapsed: elapsed}
+	t := store.Turn{Model: turnModel, User: msg, Assistant: result.Text, Usage: result.Usage, Status: status, Timestamp: time.Now().UTC().Format(time.RFC3339Nano), ToolRounds: storeToolRounds(result.ToolTurns), Elapsed: elapsed}
 	if price, ok := a.modelPrice(t.Model); ok {
 		if cost, ok := chat.EstimateCost(price, t.Usage); ok {
 			t.EstimatedCost, t.CostSource = &cost, price.Source
@@ -1886,6 +2073,9 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	if len(busyDraft) > 0 {
 		a.draft = busyDraft
 	}
+	if quitAfterCancel {
+		return false
+	}
 	if a.printErrors != nil {
 		return true
 	}
@@ -1901,6 +2091,11 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		fmt.Fprintln(a.out)
 	} else {
 		a.showUsage()
+	}
+	for _, command := range pendingCommands {
+		if !command() {
+			return false
+		}
 	}
 	return true
 }
@@ -2326,6 +2521,47 @@ func sessionChoice(s store.Session, currentID string, now time.Time) terminal.Ch
 		Right:        sessionRelativeTime(s.Updated, now), Detail: detail,
 		Current: s.ID == currentID,
 	}
+}
+
+// busyReadOnlyCommand only handles forms that neither open a menu nor mutate
+// request/session state. Other forms must wait until the active turn finishes.
+func (a *app) busyReadOnlyCommand(words []string) bool {
+	if len(words) == 0 {
+		return false
+	}
+	command := strings.ToLower(words[0])
+	if len(words) != 1 && !(command == "/eco" && len(words) == 2 && words[1] == "status") {
+		return false
+	}
+	switch command {
+	case "/", "/help":
+		a.showHelp()
+	case "/think", "/thinking":
+		a.showThinking()
+	case "/style":
+		a.showStyle()
+	case "/harness":
+		a.showHarness()
+	case "/lang":
+		a.line(a.lang + " · zh 简体中文 / en English / ja 日本語")
+	case "/name":
+		a.line(a.session.Name)
+	case "/eco":
+		state := a.tr("关闭", "off", "無効")
+		if a.cfg.Eco {
+			state = a.tr("开启", "on", "有効")
+		}
+		if a.cfg.Eco && !a.isLocalModel() {
+			a.line(a.tr("ECO 已保存为开启，切换到本地模型后生效。", "ECO is saved as on and will apply when you switch to a local model.", "ECO は有効に設定され、ローカルモデルに切り替えると適用されます。"))
+		} else {
+			a.line(a.tr("本地模型 ECO：", "Local-model ECO: ", "ローカルモデル ECO：") + state)
+		}
+	case "/web":
+		a.line(fmt.Sprintf("Web service: %s · %s", a.onOff(a.cfg.WebEnabled), webServiceDetails(a.cfg.WebAddr)))
+	default:
+		return false
+	}
+	return true
 }
 
 func (a *app) command(msg string) bool {

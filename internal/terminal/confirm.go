@@ -1,6 +1,9 @@
 package terminal
 
 import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"strings"
 
@@ -10,7 +13,30 @@ import (
 
 // Confirm asks for approval with ordinary terminal lines at the bottom of the
 // transcript. It does not create a selector, popup, or floating panel.
-func (e *Editor) Confirm(label, prompt string) (allowed bool, err error) {
+func (e *Editor) Confirm(label, prompt string) (bool, error) {
+	return e.confirm(context.Background(), label, prompt, "")
+}
+
+// ConfirmChallenge requires an unpredictable response, so input queued before
+// the approval request cannot accidentally authorize it, on any platform.
+func (e *Editor) ConfirmChallenge(label, prompt string) (bool, error) {
+	return e.ConfirmChallengeContext(context.Background(), label, prompt)
+}
+
+// ConfirmChallengeContext denies approval if ctx is canceled while awaiting input.
+func (e *Editor) ConfirmChallengeContext(ctx context.Context, label, prompt string) (bool, error) {
+	var nonce [16]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return false, fmt.Errorf("confirmation challenge: %w", err)
+	}
+	challenge := hex.EncodeToString(nonce[:])
+	return e.confirm(ctx, label, prompt+" "+challenge, challenge)
+}
+
+func (e *Editor) confirm(ctx context.Context, label, prompt, challenge string) (allowed bool, err error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
 	if e == nil || e.in == nil || e.out == nil {
 		return false, fmt.Errorf("confirmation requires an interactive terminal")
 	}
@@ -44,7 +70,33 @@ func (e *Editor) Confirm(label, prompt string) (allowed bool, err error) {
 	}
 	defer clearNotice()
 
+	matched := 0
 	for {
+		if challenge != "" {
+			if err := ctx.Err(); err != nil {
+				return false, err
+			}
+			if !e.input.ready(100) {
+				continue
+			}
+			// Read one byte: rune and escape-sequence parsing can block on
+			// incomplete input, preventing cancellation of the approval.
+			b, readErr := e.input.readByte()
+			if readErr != nil {
+				return false, readErr
+			}
+			if err := ctx.Err(); err != nil {
+				return false, err
+			}
+			if b == '\r' || b == '\n' {
+				return matched == len(challenge), nil
+			}
+			if matched >= len(challenge) || b != challenge[matched] {
+				return false, nil
+			}
+			matched++
+			continue
+		}
 		k, text, readErr := e.input.nextRaw()
 		if readErr != nil {
 			return false, readErr

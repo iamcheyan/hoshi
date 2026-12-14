@@ -21,6 +21,25 @@ func (b replyBackend) Send(ctx context.Context, req chat.Request, emit func(stri
 	return b(ctx, req, emit)
 }
 
+func TestTurnKeepsModelSelectedWhenRequestStarted(t *testing.T) {
+	var out bytes.Buffer
+	h := store.Store{}
+	a := app{cfg: store.Settings{Provider: "openai", MaxInput: 1024, MaxOutput: 64}, history: h,
+		session: h.New("fixture", "first-model"), out: &out, lang: "en"}
+	a.backend = replyBackend(func(_ context.Context, req chat.Request, _ func(string)) chat.Result {
+		if req.Model != "first-model" {
+			t.Fatalf("request model = %q", req.Model)
+		}
+		// Simulate a later selection without introducing a data race in the test.
+		a.session.Model = "next-model"
+		return chat.Result{Text: "answer", StopReason: "end_turn"}
+	})
+	a.dispatch([]terminal.Part{{Text: "hello"}})
+	if len(a.session.Turns) != 1 || a.session.Turns[0].Model != "first-model" {
+		t.Fatalf("turns = %+v", a.session.Turns)
+	}
+}
+
 func TestAssistantReplyFormattingAddsDisplayMarkerOnly(t *testing.T) {
 	a := app{lang: "en"}
 	const answer = "# Answer"

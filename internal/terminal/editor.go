@@ -18,6 +18,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/iamcheyan/hoshi/internal/chat"
 	"github.com/iamcheyan/hoshi/internal/theme"
+	"github.com/rivo/uniseg"
 	"golang.org/x/term"
 )
 
@@ -102,7 +103,11 @@ type Editor struct {
 	OnIdle func() string
 	// BusyQueue receives a submitted line while a model request is running.
 	// followUp distinguishes Alt+Enter from ordinary Enter.
-	BusyQueue   func(parts []Part, followUp bool)
+	BusyQueue func(parts []Part, followUp bool)
+	// BusyCommand handles a slash command without submitting it as a prompt.
+	BusyCommand func(string)
+	// BusyMenu polls for a menu request on the busy input goroutine.
+	BusyMenu    func() <-chan BusyMenuResult
 	BusyRestore func() []Part
 	BusyPaste   func() (chat.Image, error)
 	BusyError   func(error)
@@ -197,9 +202,27 @@ func selectedText(rows []string, r1, c1, r2, c2 int) string {
 		if i == r2 {
 			end = min(end, c2+1)
 		}
-		result = append(result, ansi.Cut(line, start, max(start, end)))
+		start, end = selectionGraphemeBounds(line, start, max(start, end))
+		result = append(result, ansi.Cut(line, start, end))
 	}
 	return strings.Join(result, "\n")
+}
+
+// Expand cell boundaries that bisect a grapheme so selection and copying agree.
+func selectionGraphemeBounds(row string, start, end int) (int, int) {
+	g := uniseg.NewGraphemes(ansi.Strip(row))
+	col := 0
+	for g.Next() {
+		next := col + g.Width()
+		if col < start && start < next {
+			start = col
+		}
+		if col < end && end < next {
+			end = next
+		}
+		col = next
+	}
+	return start, end
 }
 
 func highlightSelection(row string, line, r1, c1, r2, c2 int) string {
@@ -220,6 +243,7 @@ func highlightSelection(row string, line, r1, c1, r2, c2 int) string {
 	if end <= start {
 		return row
 	}
+	start, end = selectionGraphemeBounds(row, start, end)
 	selectionStyle := "\x1b[" + theme.Current().VisualFG + ";" + theme.Current().VisualBG + "m"
 	selection := ansi.Cut(row, start, end)
 	var highlighted strings.Builder

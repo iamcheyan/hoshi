@@ -33,6 +33,8 @@ class Fixture(http.server.ThreadingHTTPServer):
         self.partial = threading.Event()
         self.queue_release = threading.Event()
         self.queue_started = threading.Event()
+        self.queue_update = threading.Event()
+        self.queue_updated = threading.Event()
         self.long_started = threading.Event()
         self.long_continue = threading.Event()
         self.long_updated = threading.Event()
@@ -49,7 +51,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         body = json.dumps({"object": "list", "data": [
-            {"id": "terminal-fixture", "object": "model"}]}).encode()
+            {"id": "terminal-fixture", "object": "model"},
+            {"id": "terminal-next", "object": "model"}]}).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
@@ -75,7 +78,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.wfile.write(("data: " + json.dumps(chunk) + "\n\n").encode())
                 self.wfile.flush()
 
-            if turn == 1:
+            if "QUEUE-TRIGGER" in json.dumps(request.get("messages", [])) and not self.server.queue_started.is_set():
+                event("QUEUE-STARTED")
+                self.server.queue_started.set()
+                deadline = time.monotonic() + 120
+                while not self.server.queue_update.is_set() and not self.server.queue_release.is_set():
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError("test never requested queue update or release")
+                    self.server.queue_update.wait(0.05)
+                if self.server.queue_update.is_set():
+                    event("-DURING-MENU")
+                    self.server.queue_updated.set()
+                if not self.server.queue_release.wait(120):
+                    raise TimeoutError("test never released queue response")
+                event("-COMPLETE")
+            elif turn == 1:
                 prefix = ""
                 if "draft first" in json.dumps(self.server.requests[-1]):
                     prefix = "\n\n".join("SCROLL-LINE-%02d" % i for i in range(55)) + "\n\n"
@@ -94,12 +111,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.server.long_updated.set()
                 if not self.server.long_finish.wait(25): raise TimeoutError("long stream not completed")
                 event("\n\n" + "\n\n".join("HISTORY-LINE-%03d" % i for i in range(65, 75)))
-            elif turn == 5:
-                event("QUEUE-STARTED")
-                self.server.queue_started.set()
-                if not self.server.queue_release.wait(25):
-                    raise TimeoutError("test never released queue response")
-                event("-COMPLETE")
             elif turn == 6:
                 event("STEERING-ANSWER")
             elif turn == 7:
@@ -238,6 +249,12 @@ class Regression:
         composer = max((i for i, row in enumerate(rows) if row.startswith(PROMPT) or re.match(r"[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] ", row)), default=len(rows)-2)
         return not visible or y < composer
 
+    def document_caret(self):
+        style = r"\x1b\[(?:[0-9]+;)*(?:7|47)(?:;[0-9]+)*m"
+        return [(i, re.findall(style + r"([^\x1b]+)", line))
+                for i, line in enumerate(self.screen(styled=True).splitlines())
+                if re.search(style, line)]
+
     def reader_controls(self, server):
         normal = lambda _: self.in_reader()
         self.wait(lambda s: 'Recent sessions' in s)
@@ -330,7 +347,11 @@ class Regression:
         server.release.set()
 
     def completion_overlay(self, server):
+        self.wait(lambda s: "New session" in s)
+        self.keys("n")
         self.wait(lambda s: HINT in s)
+        self.keys("i")
+        self.wait(lambda _: not self.in_reader())
         for theme in ("blue", "default"):
             self.submit("/theme " + theme)
             self.wait(lambda s: HINT in s)
@@ -350,26 +371,88 @@ class Regression:
                              for x,(a,b) in enumerate(zip(old,new)) if a != b]
                     raise AssertionError("changed cells: " + repr(diffs[:5]) + "; row widths: " + repr([(len(a),len(b)) for a,b in zip(before[1:-2],after[1:-2]) if len(a)!=len(b)]))
                 return True
-            for draft in ("/", "the"):
-                self.text(draft)
-                self.wait(lambda s: "╭" in s and ("/theme" in s if draft == "the" else "Tool permissions" in s))
-                if theme == "blue":
-                    self.check("blue popup " + draft + " has no black cells at wide glyph edges", background_ok)
-            self.keys("Escape")
+            # Modal editing intentionally disables slash completion in INSERT.
+            # Exercise the actual completion-based leader overlay instead.
+            self.keys("Escape", "Space")
+            self.wait(lambda s: "Commands" in s and "╭" in s)
+            if theme == "blue":
+                self.check("blue leader popup has no black cells at wide glyph edges", background_ok)
+            self.keys("Escape", "i")
             self.wait(lambda s: "╭" not in s)
             self.check(theme + " popup close restores every body cell and color", restored)
-            self.keys("C-u")
-            self.text("/")
-            self.wait(lambda s: "Tool permissions" in s)
-            for _ in range(18): self.keys("Down")
-            self.keys("Tab")
-            self.wait(lambda s: "╭" not in s)
-            self.check(theme + " scrolled popup Tab restores every body cell and color", restored)
-            self.keys("C-u")
             self.submit("/clear")
             self.wait(lambda s: HINT in s)
 
+    def busy_model_command(self, server):
+        self.wait(lambda s: "New session" in s)
+        self.keys("n")
+        self.wait(lambda s: HINT in s)
+        self.keys("i")
+        self.submit("QUEUE-TRIGGER")
+        try:
+            self.check("response is streaming", lambda: server.queue_started.wait(self.timeout))
+            self.keys("i")
+            self.submit("QUEUE-ONE")
+            self.check("busy prompt queued", lambda: self.wait(lambda s: "Steering: QUEUE-ONE" in s))
+            self.keys("i")
+            self.submit("/queue later 1")
+            self.check("later takes effect before response completes", lambda:
+                       self.wait(lambda s: "Follow-up: QUEUE-ONE" in s) and not server.queue_release.is_set())
+            self.submit("/queue steer 1")
+            self.check("steer takes effect before response completes", lambda:
+                       self.wait(lambda s: "Steering: QUEUE-ONE" in s) and not server.queue_release.is_set())
+            self.submit("/queue drop 1")
+            self.check("drop takes effect before response completes", lambda:
+                       self.wait(lambda s: "Dropped queued message." in s) and not server.queue_release.is_set())
+            self.submit("QUEUE-TWO")
+            self.check("second busy prompt queued", lambda: self.wait(lambda s: "Steering: QUEUE-TWO" in s))
+            self.keys("i")
+            self.submit("/queue clear")
+            self.check("clear takes effect before response completes", lambda:
+                       self.wait(lambda s: "Cleared queued messages." in s) and not server.queue_release.is_set())
+            self.keys("Escape")
+            self.keys("Space")
+            self.check("SPC opens the busy command menu", lambda:
+                       self.wait(lambda s: "Commands during generation" in s))
+            self.keys("i")
+            self.check("SPC i executes session info during generation", lambda:
+                       self.wait(lambda s: "Session Info" in s))
+            self.keys("i")
+            self.text("/model terminal-next")
+            self.check("SPC inserts a space while generating", lambda:
+                       self.wait(lambda s: "/model terminal-next" in s))
+            self.keys("Enter")
+            self.check("model selection is deferred during generation", lambda:
+                       self.wait(lambda s: "Queued command: /model" in s)
+                       and "terminal-fixture" in self.screen().splitlines()[-1]
+                       and len(server.requests) == 1
+                       and server.requests[0]["model"] == "terminal-fixture")
+            self.submit("/model")
+            self.check("interactive model menu opens before stream completion", lambda:
+                       self.wait(lambda s: "Switch model" in s and "terminal-next" in s)
+                       and not server.queue_release.is_set() and len(server.requests) == 1)
+            server.queue_update.set()
+            self.check("stream sends an update while menu is open", lambda: server.queue_updated.wait(self.timeout))
+            self.keys("Down", "Enter")
+            self.check("interactive choice is deferred", lambda:
+                       self.wait(lambda s: "Model change queued" in s)
+                       and "terminal-fixture" in self.screen().splitlines()[-1])
+        finally:
+            server.queue_release.set()
+        self.check("stream update survives the selector", lambda:
+                   self.wait(lambda s: "QUEUE-STARTED-DURING-MENU-COMPLETE" in s))
+        self.check("deferred model is applied after completion", lambda:
+                   self.wait(lambda s: "Switch model" not in s
+                             and "terminal-next" in s.splitlines()[-1] and HINT in s))
+        self.keys("i")
+        self.submit("next prompt")
+        self.check("next prompt uses selected model", lambda:
+                   self.wait(lambda s: len(server.requests) >= 2)
+                   and server.requests[1]["model"] == "terminal-next")
+
     def run(self, server):
+        self.wait(lambda s: "New session" in s)
+        self.keys("n")
         self.wait(lambda s: HINT in s)
         self.check("startup placeholder and prompt", lambda: PROMPT in self.screen())
         self.check("startup placeholder is gray", lambda: bool(re.search(
@@ -378,49 +461,35 @@ class Regression:
                    self.tmux("display-message", "-p", "-t", "chat:0.0",
                              "#{alternate_on}").strip() == "1")
 
-        self.text("/")
-        self.check("slash menu opens", lambda: self.wait(lambda s: "Tool permissions" in s))
-        self.text("re")
-        self.check("popup resizes without stacked ghost panels", lambda: self.wait(
-            lambda s: s.count("╭") == 1 and s.count("╰") == 1 and "/resume" in s))
-        self.keys("C-u")
-        self.text("/")
-        self.wait(lambda s: "Tool permissions" in s)
-        self.keys("Down")
-        self.check("Down selects next completion", lambda: bool(re.search(
-            "│› /harness", self.screen())))
-        self.keys("Up")
-        self.check("Up selects previous completion", lambda: bool(re.search(
-            "│› /eco", self.screen())))
-        self.keys("Down", "Tab")
-        self.check("Tab fills selected command", lambda:
-                   bool(re.search(PROMPT + r"\s*/harness", self.screen())))
-        self.check("Tab removes menu without ghosts", self.no_menu)
-        self.keys("C-u")
-        self.text("/")
-        self.wait(lambda s: "╭" in s and "/harness" in s)
-        for _ in range(18): self.keys("Down")
-        self.check("long command menu scrolls to selected item", lambda:
-                   "│› " in self.screen() and "🟨" not in self.screen()
-                   and "╭" in self.screen())
+        self.check("startup is NORMAL", lambda: self.in_reader())
+        self.keys("i")
+        self.wait(lambda s: not self.in_reader())
+        self.text("/re")
+        self.check("INSERT slash draft has no completion popup", lambda:
+                   self.wait(lambda s: re.search(PROMPT + r"\s*/re\s*$", s, re.M)
+                             and "╭" not in s and self.no_menu()))
         self.keys("Escape")
-        self.check("long menu closes cleanly", self.no_menu)
-        self.keys("C-u")
+        self.check("Escape preserves slash draft in NORMAL", lambda:
+                   self.wait(lambda s: self.in_reader() and re.search(PROMPT + r"\s*/re\s*$", s, re.M)))
+        self.keys("Space")
+        self.check("NORMAL Space opens command menu", lambda:
+                   self.wait(lambda s: "SPC" in s and "Open settings menu" in s))
+        self.keys("Escape")
+        self.check("closing command menu preserves draft", lambda:
+                   self.wait(lambda s: self.in_reader() and "SPC" not in s
+                             and re.search(PROMPT + r"\s*/re\s*$", s, re.M)))
+        self.keys("i", "C-u")
         self.submit("/settings")
         self.check("settings opens a single bordered second-level page", lambda: self.wait(
-            lambda s: "Settings" in s and s.count("┌") == 1 and s.count("└") == 1))
+            lambda s: "│ Settings" in s and s.count("╭") == 1 and s.count("╰") == 1))
         self.keys("Escape")
-        self.check("settings page restores prompt and chat", lambda: self.wait(
-            lambda s: HINT in s and "?/0" in s and "Settings" not in s))
-        self.text("/")
-        self.wait(lambda s: "Tool permissions" in s)
+        self.check("settings returns to command menu", lambda: self.wait(
+            lambda s: HINT in s and "SPC · Commands" in s))
         self.keys("Escape")
-        self.check("Escape removes menu without ghosts", lambda: self.wait(
-            lambda _s: self.no_menu()))
-        self.check("Escape preserves slash draft", lambda:
-                   bool(re.search(PROMPT + r"\s*/\s*$", self.screen(), re.M)))
-        self.keys("C-u")
-
+        self.check("command menu closes after settings", lambda: self.wait(
+            lambda s: HINT in s and "SPC · Commands" not in s and self.in_reader()))
+        self.keys("i")
+        self.wait(lambda s: not self.in_reader())
         self.submit("USER-TURN-ONE")
         try:
             self.check("fixture received streaming request", lambda:
@@ -438,10 +507,11 @@ class Regression:
         self.check("completed response is not duplicated", lambda: all(
             self.screen().count(t) == 1 for t in (
                 "STREAM-FIRST", "STREAM-SECOND", "STREAM-UNFINISHED-COMPLETE", "STREAM-END")))
+        self.keys("i")
         self.submit("USER-TURN-TWO")
         self.check("second turn completes", lambda: self.idle("SECOND-ANSWER"))
         self.check("both user echoes occur once", lambda: all(
-            sum(line.strip() == t for line in self.screen().splitlines()) == 1
+            sum(line.strip() == PROMPT + " " + t for line in self.screen().splitlines()) == 1
             for t in ("USER-TURN-ONE", "USER-TURN-TWO")))
         self.check("second turn keeps conversation context", lambda:
                    len(server.requests) == 2 and all(t in json.dumps(
@@ -451,6 +521,7 @@ class Regression:
         # Give the editor one idle redraw after the previous request's final
         # status frame before the next fixture turn is entered.
         time.sleep(0.35)
+        self.keys("i")
         self.submit("USER-TURN-LONG")
         try:
             self.check("long stream begins before completion", lambda: server.long_started.wait(self.timeout) and self.wait(lambda s: "HISTORY-LINE-049" in s))
@@ -472,6 +543,7 @@ class Regression:
         for _ in range(12): self.keys("NPage")
         self.check("long response completes", lambda: self.idle("HISTORY-LINE-074"))
         time.sleep(0.2)
+        self.keys("i")
         self.text("DRAFT-SURVIVES")
         self.wait(lambda s: "DRAFT-SURVIVES" in s)
         bottom = self.screen()
@@ -517,20 +589,28 @@ class Regression:
 
         for width, height in ((64, 22), (112, 38)):
             self.tmux("resize-window", "-t", "chat:0", "-x", str(width), "-y", str(height))
+            # tmux reports the new pane size before the application handles SIGWINCH.
+            # Wait for the right-aligned footer to be painted at the new width too.
             self.check("resize %dx%d retains body and draft" % (width, height), lambda:
                        self.wait(lambda s: "HISTORY-LINE-074" in s
                                  and "DRAFT-SURVIVES" in s and len(s.splitlines()) >= height
-                                 and "(openai) terminal-fixture" in s.splitlines()[height-1]))
+                                 and len(s.splitlines()[-1].rstrip()) >= width - 2))
         reader_return_anchor = next((line.strip() for line in self.screen().splitlines() if "HISTORY-LINE-" in line), "")
         self.keys("Escape")
         self.check("reader opens without leaving alternate screen", lambda:
                    self.wait(lambda s: self.in_reader()) and self.tmux("display-message", "-p", "-t", "chat:0.0", "#{alternate_on}").strip() == "1")
         self.check("reader leaves draft visible without a help prompt", lambda: self.wait(
                    lambda s: self.in_reader() and "DRAFT-SURVIVES" in s and "Reading session" not in s))
-        self.mouse_event(0, 4, 4)
-        self.mouse_event(0, 4, 4, release=True)
+        self.keys("j")
+        self.wait(lambda _: bool(self.document_caret()))
+        # Click an actual transcript glyph, not an intervening blank line.
+        rows = self.screen().splitlines()
+        click_row = next(i for i, line in enumerate(rows) if "HISTORY-LINE-" in line)
+        click_col = rows[click_row].index("HISTORY-LINE-") + 1
+        self.mouse_event(0, click_col + 1, click_row + 1)
+        self.mouse_event(0, click_col + 1, click_row + 1, release=True)
         self.check("reader mouse click positions visible cursor", lambda: self.wait(
-            lambda _s: self.tmux("display-message", "-p", "-t", "chat:0.0", "#{cursor_y} #{cursor_flag}").strip() == "3 1"))
+            lambda _s: self.document_caret() == [(click_row, ["I"])]))
         reader_start = self.screen(styled=True)
         self.mouse_wheel()
         self.check("mouse wheel moves within reader", lambda: self.wait(
@@ -544,23 +624,20 @@ class Regression:
             lambda s: self.tmux("capture-pane", "-p", "-e", "-t", "chat:0.0").count("48;") > 0))
         self.keys("y")
         self.check("y copies selected session text and leaves visual mode", lambda:
-                   self.wait(lambda s: self.in_reader()
-                             and self.tmux("display-message", "-p", "-t", "chat:0.0",
-                                           "#{cursor_flag}").strip() == "1"))
+                   self.wait(lambda s: self.in_reader() and bool(self.document_caret())))
         self.keys("V", "j")
         self.check("V selects whole lines with block cursor", lambda:
-                   self.wait(lambda s: self.tmux("display-message", "-p", "-t", "chat:0.0", "#{cursor_flag}").strip() == "1"
+                   self.wait(lambda s: bool(self.document_caret())
                              and "48;" in self.tmux("capture-pane", "-p", "-e", "-t", "chat:0.0")))
         self.keys("y")
         self.check("V y exits linewise visual mode", lambda:
-                   self.wait(lambda s: self.in_reader() and
-                             self.tmux("display-message", "-p", "-t", "chat:0.0", "#{cursor_flag}").strip() == "1"))
+                   self.wait(lambda s: self.in_reader() and bool(self.document_caret())))
         self.keys("j")
         time.sleep(0.15)
-        moved_reader = self.tmux("display-message", "-p", "-t", "chat:0.0", "#{cursor_x} #{cursor_y}")
+        moved_reader = self.document_caret()
         self.keys("k")
         self.check("j/k navigate transcript in browser mode", lambda: self.wait(
-            lambda _s: self.tmux("display-message", "-p", "-t", "chat:0.0", "#{cursor_x} #{cursor_y}") != moved_reader))
+            lambda _s: bool(self.document_caret()) and self.document_caret() != moved_reader))
         self.keys("k", "a")
         self.check("reader returns with draft intact", lambda:
                    self.wait(lambda s: "DRAFT-SURVIVES" in s and reader_return_anchor in s))
@@ -571,36 +648,42 @@ class Regression:
         self.check("blue theme paints background", lambda:
                    bool(re.search(r"\x1b\[[0-9;]*48;(?:2;0;0;135|5;18)(?:;|m)",
                                   self.screen(True))))
+        self.keys("i")
         self.submit("/theme default")
         self.check("default theme refresh keeps transcript", lambda:
                    self.wait(lambda s: HINT in s and reader_return_anchor in s))
         self.check("default theme clears blue background", lambda:
                    not re.search(r"48;(?:2;0;0;135|5;18)(?:;|m)", self.screen(True)))
 
+        self.keys("i")
         self.submit("/new")
         self.check("new clears all old chat", lambda: self.wait(lambda s:
                    HINT in s and not any(t in s for t in (
                        "USER-TURN-", "STREAM-", "SECOND-ANSWER", "HISTORY-LINE-"))))
+        self.keys("i")
         self.submit("USER-FRESH")
         self.check("new session accepts conversation", lambda: self.idle("FRESH-ANSWER"))
         self.check("new resets request context", lambda: len(server.requests) == 4
                    and "USER-FRESH" in json.dumps(server.requests[-1].get("messages", []))
                    and "USER-TURN-" not in json.dumps(server.requests[-1].get("messages", [])))
+        self.keys("i")
         self.submit("QUEUE-TRIGGER")
         try:
             self.check("busy editor starts with a running response", lambda: server.queue_started.wait(self.timeout))
+            self.keys("i")
             self.text("QUEUED-FOLLOW-UP")
             self.keys("M-Enter")
-            self.check("Alt+Enter queues a follow-up", lambda: self.wait(lambda s: "queued 1" in s))
+            self.check("Alt+Enter queues a follow-up", lambda: self.wait(lambda s: "Follow-up: QUEUED-FOLLOW-UP" in s))
+            self.keys("i")
             self.submit("QUEUED-STEERING")
-            self.check("Enter queues steering", lambda: self.wait(lambda s: "queued 2" in s))
+            self.check("Enter queues steering", lambda: self.wait(lambda s: "Steering: QUEUED-STEERING" in s))
         finally:
             server.queue_release.set()
         self.check("steering and follow-up run in Pi queue order", lambda: self.idle("FOLLOW-UP-ANSWER")
                    and len(server.requests) == 7
                    and server.requests[5]["messages"][-1]["content"] == "QUEUED-STEERING"
                    and server.requests[6]["messages"][-1]["content"] == "QUEUED-FOLLOW-UP")
-        self.keys("C-d")
+        self.keys("i", "C-d")
         self.check("Ctrl-D exits normally and restores terminal modes", lambda:
                    self.wait(lambda s: "HOSHI-EXIT=0 MODES=restored" in s))
         self.check("primary screen restored", lambda:
@@ -618,6 +701,7 @@ def main():
     parser.add_argument("--timeout", type=float, default=8)
     parser.add_argument("--completion-overlay-only", action="store_true")
     parser.add_argument('--reader-controls-only', action='store_true')
+    parser.add_argument('--busy-model-only', action='store_true')
     args = parser.parse_args()
     binary = args.binary.resolve()
     if not binary.is_file() or not os.access(binary, os.X_OK):
@@ -648,7 +732,9 @@ def main():
                 test.tmux("-f", "/dev/null", "new-session", "-d", "-s", "chat", "-x", "100",
                           "-y", "36", "-c", tmp, shlex.join(["/bin/sh", "-c", shell]))
                 print("Binary:", binary, "mtime:", time.ctime(binary.stat().st_mtime), flush=True)
-                if args.reader_controls_only:
+                if args.busy_model_only:
+                    test.busy_model_command(server)
+                elif args.reader_controls_only:
                     test.reader_controls(server)
                 elif args.completion_overlay_only:
                     test.completion_overlay(server)
