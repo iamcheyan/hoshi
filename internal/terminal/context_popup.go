@@ -71,7 +71,7 @@ func (e *Editor) paintContextPopup() {
 	start := min(e.contextPopupScroll, max(0, len(rows)-(cardHeight-2)))
 	pal := theme.Current()
 	// The card shares the chat surface rather than the contrasting menu tint.
-	fg, bg := "38;2;255;255;255", pal.Background
+	fg, bg := pal.OverlayFG, pal.Background
 	if bg == "" {
 		bg = "49"
 	}

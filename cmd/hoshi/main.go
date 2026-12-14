@@ -867,7 +867,13 @@ func (a *app) echoSupplement(text string) {
 		seq := "\x1b[" + theme.Current().UserMessage + "m"
 		body = seq + strings.ReplaceAll(body, "\n", "\x1b[0m\n"+seq) + "\x1b[0m"
 	}
-	fmt.Fprintf(a.out, "\n%s%s\n\n", prefix, body)
+	if a.chatWindow != nil && a.out == a.chatWindow && a.color {
+		fmt.Fprintln(a.out)
+		_, _ = a.chatWindow.WriteUserMessage([]byte(prefix + body + "\n"))
+		fmt.Fprintln(a.out)
+	} else {
+		fmt.Fprintf(a.out, "\n%s%s\n\n", prefix, body)
+	}
 }
 
 // showDeliveredPrompts records delivered queue entries even while the reader

@@ -44,14 +44,7 @@ func (e *Editor) DeviceLoginPopup(ctx context.Context, title, address, code, wai
 		}
 		h := min(max(7, len(lines)+2), height-2)
 		p := theme.Current()
-		fg, bg := p.MenuFG, p.MenuBG
-		if fg == "" {
-			fg = "37"
-		}
-		if bg == "" {
-			bg = "48;2;24;24;24"
-		}
-		style := "\x1b[" + fg + ";" + bg + "m"
+		style := "\x1b[" + p.MenuFG + ";" + p.MenuBG + "m"
 		row := func(text string) string {
 			text = ansi.Truncate(singleLine(ansi.Strip(text)), w-4, "…")
 			return style + "│ " + text + strings.Repeat(" ", max(0, w-3-visibleWidth(text))) + "│\x1b[0m"

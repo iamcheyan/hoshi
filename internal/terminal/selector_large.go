@@ -99,19 +99,7 @@ func (s *screen) drawLargePopup(width, height int) error {
 
 	p := theme.Current()
 	fg, bg := p.MenuFG, p.MenuBG
-	if fg == "" {
-		fg = "37"
-	}
-	if bg == "" {
-		bg = "48;2;24;24;24"
-	}
 	sfg, sbg := p.MenuSelectedFG, p.MenuSelectedBG
-	if sfg == "" {
-		sfg = "30"
-	}
-	if sbg == "" {
-		sbg = "47"
-	}
 	normal := "\x1b[" + fg + ";" + bg + "m"
 	selected := "\x1b[" + sfg + ";" + sbg + "m"
 	row := func(text string, active bool) string {

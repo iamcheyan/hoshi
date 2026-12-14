@@ -314,10 +314,6 @@ func (c *shellCapture) snapshot() string {
 	return strings.ToValidUTF8(string(c.tail), "�")
 }
 
-func runShellTool(ctx context.Context, raw string) (string, error) {
-	return runShellToolWithUpdates(ctx, raw, nil)
-}
-
 func runShellToolWithUpdates(ctx context.Context, raw string, update func(string)) (string, error) {
 	return runShellToolWithOutputLimits(ctx, raw, update, shellMaxBytes, shellMaxLines)
 }

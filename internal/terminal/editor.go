@@ -220,9 +220,20 @@ func highlightSelection(row string, line, r1, c1, r2, c2 int) string {
 	if end <= start {
 		return row
 	}
-	bg := "\x1b[" + theme.Current().FocusBG + "m"
-	selection := strings.ReplaceAll(ansi.Cut(row, start, end), "\x1b[0m", "\x1b[0m"+bg)
-	return ansi.Cut(row, 0, start) + bg + selection + "\x1b[0m" + ansi.Cut(row, end, width)
+	selectionStyle := "\x1b[" + theme.Current().VisualFG + ";" + theme.Current().VisualBG + "m"
+	selection := ansi.Cut(row, start, end)
+	var highlighted strings.Builder
+	var state byte
+	for len(selection) > 0 {
+		seq, _, n, next := ansi.DecodeSequence(selection, state, nil)
+		highlighted.WriteString(seq)
+		// Restore selection colors after every SGR, including combined colors and resets.
+		if strings.HasPrefix(seq, "\x1b[") && strings.HasSuffix(seq, "m") {
+			highlighted.WriteString(selectionStyle)
+		}
+		selection, state = selection[n:], next
+	}
+	return ansi.Cut(row, 0, start) + selectionStyle + highlighted.String() + "\x1b[0m" + ansi.Cut(row, end, width)
 }
 
 func (e *Editor) copySelection(text string) {

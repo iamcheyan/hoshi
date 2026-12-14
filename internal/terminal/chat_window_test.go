@@ -47,6 +47,29 @@ func TestSubmittedPromptSeparatedFromAnswer(t *testing.T) {
 	}
 }
 
+func TestUserPromptUsesCurrentThemeWhenRendered(t *testing.T) {
+	defer theme.SetTheme(theme.Current())
+	var out bytes.Buffer
+	v := NewChatWindow(&out, func() (int, int, int) { return 80, 1, 20 })
+	_, _ = v.WriteUserMessage([]byte(PromptPrefix + "first\n" + ChatIndent + "second\n"))
+	_, _ = v.Write([]byte("\x1b[35m  assistant\x1b[0m\n" + PromptPrefix + "assistant marker\n"))
+	active := theme.Current()
+	active.UserMessage = "32"
+	theme.SetTheme(active)
+	got := v.Transcript(80)
+	rows := strings.Split(got, "\n")
+	if len(rows) != 4 || !strings.Contains(rows[0], "\x1b[32mfirst") || !strings.Contains(rows[1], "\x1b[32msecond") || !strings.Contains(rows[2], "\x1b[35massistant") || strings.Contains(rows[3], "\x1b[32m") {
+		t.Fatalf("roles or active theme not preserved: %q", got)
+	}
+	assistant := rows[2]
+	active.UserMessage = ""
+	theme.SetTheme(active)
+	got = v.Transcript(80)
+	if strings.Contains(got, "\x1b[32m") || !strings.Contains(got, assistant) {
+		t.Fatalf("empty user color retained old style or altered assistant: %q", got)
+	}
+}
+
 func TestChatWindowHidesDocumentCursorWhenComposerFocused(t *testing.T) {
 	var out bytes.Buffer
 	v := NewChatWindow(&out, func() (int, int, int) { return 40, 1, 8 })

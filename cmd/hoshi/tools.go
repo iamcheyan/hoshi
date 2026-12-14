@@ -154,10 +154,6 @@ var workspaceTools = []chat.ToolDefinition{
 	},
 }
 
-func workspaceSystemPrompt(base string, availableTools []string, semantic, webSearch, readOutside bool) string {
-	return workspaceSystemPromptWithBudget(base, availableTools, semantic, webSearch, readOutside, 0, 32)
-}
-
 func workspaceSystemPromptWithBudget(base string, availableTools []string, semantic, webSearch, readOutside bool, projectBudget, topLevelLimit int) string {
 	cwd := "."
 	if dir, err := os.Getwd(); err == nil && dir != "" {
@@ -278,10 +274,6 @@ func discoverProjectContextFrom(start string) []projectContextFile {
 		files = append(files, ancestors[i])
 	}
 	return files
-}
-
-func projectContextPrompt() string {
-	return projectContextPromptWithBudget(0)
 }
 
 func projectContextPromptWithBudget(maxBytes int) string {
