@@ -116,6 +116,10 @@ type Request struct {
 	OnContextRetry  func() error
 	Images          []Image
 	Tools           []ToolDefinition
+	// AdditionalTools returns dynamically activated tools after a tool batch.
+	AdditionalTools func() []ToolDefinition
+	// RestoreTools reactivates currently available tools recorded in the branch.
+	RestoreTools func([]pimsg.Message)
 	// ToolFallbackSystem is used only when an endpoint explicitly rejects tool calling.
 	ToolFallbackSystem string
 	ToolChoice         string

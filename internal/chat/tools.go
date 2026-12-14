@@ -76,6 +76,12 @@ func runToolLoop(ctx context.Context, req Request, onText func(string), sendOnce
 		return withToolTurns(Result{Err: err, StopReason: "error", Usage: usageIfAny(gotUsage, total)})
 	}
 	if ctx.Err() == nil {
+		if req.ProjectContext != nil && req.RestoreTools != nil {
+			req.RestoreTools(req.ProjectContext())
+			if req.AdditionalTools != nil {
+				req.Tools = append(req.Tools, req.AdditionalTools()...)
+			}
+		}
 		if req.ProjectContext != nil {
 			patch, err := piToolChanges(req.ProjectContext(), req.Tools)
 			if err != nil {
@@ -143,6 +149,31 @@ func runToolLoop(ctx context.Context, req Request, onText func(string), sendOnce
 	for round := 0; ; round++ {
 		if err := ctx.Err(); err != nil {
 			return withToolTurns(Result{StopReason: "interrupted", Err: err, Usage: usageIfAny(gotUsage, total)})
+		}
+		if req.AdditionalTools != nil {
+			known := make(map[string]bool, len(req.Tools))
+			for _, tool := range req.Tools {
+				known[tool.Name] = true
+			}
+			changed := false
+			for _, tool := range req.AdditionalTools() {
+				if !known[tool.Name] {
+					req.Tools = append(req.Tools, tool)
+					known[tool.Name] = true
+					changed = true
+				}
+			}
+			if changed && req.ProjectContext != nil {
+				patch, err := piToolChanges(req.ProjectContext(), req.Tools)
+				if err != nil {
+					return failed(err)
+				}
+				if patch != nil {
+					if err := emit(*patch); err != nil {
+						return failed(err)
+					}
+				}
+			}
 		}
 		wireRequest := req
 		if req.ProjectContext != nil {

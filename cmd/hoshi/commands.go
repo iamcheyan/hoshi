@@ -58,6 +58,7 @@ func (a *app) slashCommands() []slashCommand {
 		{"/style", a.tr("回答风格", "Response style", "回答スタイル") + " [" + styleState + "]", []string{"brief", "normal", "detailed"}},
 		{"/clean", a.tr("干净模式（收缩工具调用）", "Clean mode (collapse tool calls)", "クリーンモード（ツール呼び出しを折りたたむ）") + " [" + a.onOff(a.chatWindow != nil && a.chatWindow.FocusedTools()) + "]", nil},
 		{"/index", a.tr("工作区检索", "Workspace search", "ワークスペース検索") + " [" + indexState + "]", []string{"enable", "disable", "status", "build", "clear"}},
+		{"/mcp", a.tr("查看 MCP 服务器", "List MCP servers", "MCP サーバーを表示"), nil},
 		{"/plugins", a.tr("安装、启用或停用插件", "Install, enable or disable plugins", "プラグインの導入・有効化・無効化"), nil},
 		{"/web", a.tr("本地网页聊天服务", "Local web chat service", "ローカルWebチャット"), []string{"start", "stop", "status"}},
 		{"/update", a.tr("检查并安装最新版本", "Check for and install the latest release", "最新版を確認・インストール"), nil},
@@ -73,11 +74,17 @@ func (a *app) slashCommands() []slashCommand {
 		{"/delete", a.tr("删除会话", "Delete a session", "会話を削除"), nil},
 		{"/lang", a.tr("切换语言", "Change language", "言語を変更") + " [" + a.lang + "]", []string{"zh", "en", "ja"}},
 		{"/theme", a.tr("切换配色主题", "Change color theme", "カラーテーマを変更") + " [" + a.cfg.Theme + "]", theme.Names()},
+		{"/reload", a.tr("重新扫描 Skills 并显示诊断", "Rescan skills and show diagnostics", "スキルを再読み込みして診断を表示"), nil},
 		{"/help", a.tr("查看命令与快捷键", "Show commands and shortcuts", "コマンドと操作を表示"), nil},
 		{"/quit", a.tr("退出 Hoshi", "Quit Hoshi", "Hoshi を終了"), nil},
 	}
 	if pluginIsInstalled("xerj") {
 		commands = slices.Insert(commands, 11, slashCommand{"/xerj", "XERJ · " + a.xerjModeLabel(), nil})
+	}
+	if skillCommandsEnabled(a.cwd(), !a.cfg.ReadOutside) {
+		for _, skill := range a.availableSkills() {
+			commands = append(commands, slashCommand{"/skill:" + skill.Name, skill.Description, nil})
+		}
 	}
 	return commands
 }
