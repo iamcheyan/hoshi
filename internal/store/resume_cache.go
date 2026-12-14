@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	pisession "github.com/iamcheyan/hoshi/internal/session"
 )
@@ -26,6 +27,8 @@ type resumeCacheView struct {
 	Turns                         []resumeCacheTurn
 }
 type resumeCacheTurn struct{ User, Assistant string }
+
+var resumeCacheMu sync.Mutex
 
 func resumeCachePath(path string) string {
 	root, err := os.UserCacheDir()
@@ -50,6 +53,8 @@ func resumeCachePath(path string) string {
 // ResumeProjection returns disposable list/search data without opening a writable session.
 func ResumeProjection(path string) (Session, bool) { return resumeProjection(path) }
 func resumeProjection(path string) (Session, bool) {
+	resumeCacheMu.Lock()
+	defer resumeCacheMu.Unlock()
 	info, err := os.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() {
 		return Session{}, false

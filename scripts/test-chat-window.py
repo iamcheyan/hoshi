@@ -171,6 +171,33 @@ class Regression:
     def keys(self, *keys):
         self.tmux("send-keys", "-t", "chat:0.0", *keys)
 
+    def delete_current(self, server):
+        server.release.set()
+        self.wait(lambda s: "New session" in s)
+        self.keys("n")
+        self.wait(lambda s: HINT in s)
+        self.keys("i")
+        self.submit("DELETE-OLD-PROMPT")
+        self.wait(lambda s: "STREAM-END" in s and HINT in s)
+        self.keys("i")
+        self.submit("/delete")
+        self.wait(lambda s: "Choose a session to delete" in s)
+        self.keys("Enter")
+        self.wait(lambda s: "Delete session" in s)
+        self.keys("Down", "Enter")
+        self.check("deleting current session clears transcript", lambda: self.wait(
+            lambda s: "Deleted" in s and HINT in s and "DELETE-OLD-PROMPT" not in s
+            and "STREAM-END" not in s))
+        self.keys("i", "Up")
+        time.sleep(0.3)
+        self.check("deleting current session clears editor history", lambda:
+                   "DELETE-OLD-PROMPT" not in self.screen())
+        self.submit("DELETE-NEW-PROMPT")
+        self.check("deleted session is absent from next request", lambda:
+                   self.wait(lambda s: "SECOND-ANSWER" in s and HINT in s)
+                   and "DELETE-NEW-PROMPT" in json.dumps(server.requests[-1].get("messages", []))
+                   and "DELETE-OLD-PROMPT" not in json.dumps(server.requests[-1].get("messages", [])))
+
     def mouse_wheel(self, down=False):
         # SGR wheel reports are CSI < 64/65 ; x ; y M. Send through the real
         # pane PTY so the application's terminal input decoder handles it.
@@ -702,6 +729,7 @@ def main():
     parser.add_argument("--completion-overlay-only", action="store_true")
     parser.add_argument('--reader-controls-only', action='store_true')
     parser.add_argument('--busy-model-only', action='store_true')
+    parser.add_argument('--delete-current-only', action='store_true')
     args = parser.parse_args()
     binary = args.binary.resolve()
     if not binary.is_file() or not os.access(binary, os.X_OK):
@@ -732,7 +760,9 @@ def main():
                 test.tmux("-f", "/dev/null", "new-session", "-d", "-s", "chat", "-x", "100",
                           "-y", "36", "-c", tmp, shlex.join(["/bin/sh", "-c", shell]))
                 print("Binary:", binary, "mtime:", time.ctime(binary.stat().st_mtime), flush=True)
-                if args.busy_model_only:
+                if args.delete_current_only:
+                    test.delete_current(server)
+                elif args.busy_model_only:
                     test.busy_model_command(server)
                 elif args.reader_controls_only:
                     test.reader_controls(server)

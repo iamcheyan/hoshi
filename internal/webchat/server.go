@@ -3,6 +3,7 @@ package webchat
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -245,12 +246,30 @@ func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "Pi Agent sessions are read-only")
 		return
 	}
-	if err := s.deleteConversation(id); err != nil {
-		writeError(w, 404, "Conversation not found")
+	value, _ := s.locks.LoadOrStore(id, &sync.Mutex{})
+	lock := value.(*sync.Mutex)
+	if !lock.TryLock() {
+		writeError(w, http.StatusConflict, "Conversation is busy; stop generation and try again")
 		return
 	}
-	if err := s.updateOrganization(func(o *sessionOrganization) { delete(o.Pinned, id); delete(o.Folders, id) }); err != nil {
-		writeError(w, 500, "Could not save conversation organization")
+	defer lock.Unlock()
+	err := s.deleteConversation(id)
+	var cacheWarning *store.DeleteCacheError
+	if err != nil && !errors.As(err, &cacheWarning) {
+		if errors.Is(err, errAmbiguousSession) {
+			writeError(w, http.StatusConflict, "Multiple conversations share this ID; deletion is unavailable")
+		} else if errors.Is(err, os.ErrNotExist) {
+			writeError(w, http.StatusNotFound, "Conversation not found")
+		} else {
+			writeError(w, http.StatusInternalServerError, "Could not delete conversation")
+		}
+		return
+	}
+	s.removeFromSessionIndex(id)
+	// Deletion has succeeded even if optional organization cleanup fails.
+	_ = s.updateOrganization(func(o *sessionOrganization) { delete(o.Pinned, id); delete(o.Folders, id) })
+	if cacheWarning != nil {
+		writeJSON(w, map[string]string{"warning": "cleanup_failed"})
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

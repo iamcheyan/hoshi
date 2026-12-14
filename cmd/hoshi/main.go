@@ -2295,7 +2295,7 @@ func (a *app) chooseSession(title, query string, all ...bool) (store.Session, bo
 	return a.pickSession(title, sessions)
 }
 
-func (a *app) pickSession(title string, sessions []store.Session) (store.Session, bool) {
+func (a *app) pickSession(title string, sessions []store.Session, deleting ...bool) (store.Session, bool) {
 	if len(sessions) == 0 {
 		a.line(a.tr("没有匹配会话。", "No matching sessions.", "該当する会話はありません。"))
 		return store.Session{}, false
@@ -2311,11 +2311,17 @@ func (a *app) pickSession(title string, sessions []store.Session) (store.Session
 	menu.SessionColumns = true
 	menu.ColumnHeaders = []string{a.tr("类型", "Type", "種類"), a.tr("会话", "Session", "会話"), a.tr("模型", "Model", "モデル"), a.tr("更新", "Updated", "更新")}
 	menu.SearchHint = a.tr("搜索会话或正文…", "Search sessions or messages...", "会話・本文を検索…")
+	if len(deleting) == 0 || !deleting[0] {
+		menu.Controls += a.tr(" · 返回后用 /delete 删除", " · Back, then /delete to delete", " · 戻って /delete で削除")
+	}
 	idx, err := a.editor.SelectMenu(title, options, menu, initial)
 	if err != nil || idx < 0 || idx >= len(sessions) {
 		return store.Session{}, false
 	}
 	selected := sessions[idx]
+	if len(deleting) > 0 && deleting[0] {
+		return selected, true
+	}
 	if selected.ListPath != "" {
 		loaded, err := store.OpenPiPath(selected.ListPath)
 		if err != nil {
@@ -2827,8 +2833,14 @@ func (a *app) command(msg string) bool {
 	case "/delete":
 		var s store.Session
 		var ok bool
-		if len(args) == 0 {
-			s, ok = a.chooseSession(a.tr("选择要删除的会话", "Choose a session to delete", "削除する会話を選択"), "")
+		if len(args) == 0 || len(args) == 1 && args[0] == "--all" {
+			var sessions []store.Session
+			sessions, e = a.resumeSessionsMode("", len(args) == 1, true)
+			if e != nil {
+				a.problem(e)
+				break
+			}
+			s, ok = a.pickSession(a.tr("选择要删除的会话", "Choose a session to delete", "削除する会話を選択"), sessions, true)
 		} else if len(args) == 1 {
 			s, e = a.findWorkspaceSession(args[0])
 			ok = e == nil
@@ -2842,25 +2854,28 @@ func (a *app) command(msg string) bool {
 		if !ok {
 			break
 		}
-		if a.editor != nil && !a.confirm(a.tr("删除会话 ", "Delete session ", "会話を削除 ")+s.Name+"?", a.tr("删除", "Delete", "削除")) {
-			break
-		}
 		if s.ExternalPi {
 			a.problem(errors.New("external Pi sessions are read-only"))
 			break
 		}
-		if e = a.sessionHistory(s).Delete(s.ID); e != nil {
+		if a.editor != nil && !a.confirm(a.tr("删除会话 ", "Delete session ", "会話を削除 ")+s.Name+" ("+s.ID+")?", a.tr("删除", "Delete", "削除")) {
+			break
+		}
+		var cacheWarning *store.DeleteCacheError
+		if e = a.deleteSelectedSession(s); e != nil && !errors.As(e, &cacheWarning) {
 			a.problem(e)
 			break
 		}
-		if a.session.ID == s.ID {
-			a.history = a.defaultHistory()
-			a.resumeDefault = nil
-			a.session = a.history.New(a.tr("未命名", "Untitled", "無題"), a.session.Model)
-			a.session.Cwd = a.cwd()
-			a.draft = nil
+		if a.sameSessionPath(s, a.session) {
+			history := a.defaultHistory()
+			next := history.New(a.tr("未命名", "Untitled", "無題"), a.session.Model)
+			next.Cwd = a.cwd()
+			a.openSession(next)
 		}
 		a.line(a.tr("已删除", "Deleted", "削除しました"))
+		if cacheWarning != nil {
+			a.problem(cacheWarning)
+		}
 	case "/compact":
 		if len(args) != 0 {
 			bad()

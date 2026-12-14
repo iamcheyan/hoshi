@@ -76,7 +76,13 @@ func (s *Server) allSessions() ([]store.Session, error) {
 
 // Only accept complete IDs from local Hoshi-owned files. External Pi sessions
 // have their own opt-in, read-only API.
+var errAmbiguousSession = errors.New("ambiguous session ID")
+
 func (s *Server) loadSession(id string) (store.Session, error) {
+	return s.findSession(id, false)
+}
+
+func (s *Server) findSession(id string, rejectAmbiguous bool) (store.Session, error) {
 	if s.History.PiDir == "" {
 		return s.History.Load(id)
 	}
@@ -87,6 +93,7 @@ func (s *Server) loadSession(id string) (store.Session, error) {
 	if err != nil {
 		return store.Session{}, err
 	}
+	var found store.Session
 	for _, dir := range dirs {
 		entries, err := os.ReadDir(dir)
 		if errors.Is(err, os.ErrNotExist) {
@@ -109,20 +116,33 @@ func (s *Server) loadSession(id string) (store.Session, error) {
 				return store.Session{}, err
 			}
 			if !session.ExternalPi && session.ID == id {
-				return session, nil
+				if !rejectAmbiguous {
+					return session, nil
+				}
+				if found.ID != "" {
+					return store.Session{}, errAmbiguousSession
+				}
+				found = session
 			}
 		}
+	}
+	if found.ID != "" {
+		return found, nil
 	}
 	return store.Session{}, os.ErrNotExist
 }
 
 func (s *Server) deleteConversation(id string) error {
-	if s.History.PiDir == "" {
-		return s.History.Delete(id)
-	}
-	session, err := s.loadSession(id)
+	session, err := s.findSession(id, true)
 	if err != nil {
 		return err
 	}
-	return os.Remove(session.Pi.Path())
+	if session.ID != id {
+		return os.ErrNotExist
+	}
+	history := s.History
+	if history.PiDir != "" {
+		history.PiDir = filepath.Dir(session.Pi.Path())
+	}
+	return history.DeleteExact(session)
 }

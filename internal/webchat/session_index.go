@@ -40,21 +40,37 @@ func (s *Server) refreshSessionIndexLocked() {
 				pi[i].Turns, pi[i].Pi = nil, nil
 			}
 			s.indexMu.Lock()
+			if s.indexDirty {
+				s.indexDirty = false
+				s.indexMu.Unlock()
+				continue
+			}
 			if err == nil {
 				s.indexHoshi = hoshi
 			}
 			s.indexFailed = err != nil
 			s.indexLastScan = time.Now()
 			s.indexPi = pi
-			if !s.indexDirty {
-				s.indexScanning = false
-				s.indexMu.Unlock()
-				return
-			}
-			s.indexDirty = false
+			s.indexScanning = false
 			s.indexMu.Unlock()
+			return
 		}
 	}()
+}
+
+func (s *Server) removeFromSessionIndex(id string) {
+	s.indexMu.Lock()
+	defer s.indexMu.Unlock()
+	filtered := s.indexHoshi[:0]
+	for _, session := range s.indexHoshi {
+		if session.ID != id {
+			filtered = append(filtered, session)
+		}
+	}
+	s.indexHoshi = filtered
+	if s.indexStarted {
+		s.refreshSessionIndexLocked()
+	}
 }
 
 func (s *Server) invalidateSessionIndex() {

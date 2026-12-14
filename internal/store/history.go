@@ -196,6 +196,22 @@ func withSession(root *os.File, id string, create, write bool, action func(*os.F
 	if lock != nil {
 		defer unlockSession(lock)
 	}
+	current, err := childDirectory(root, id, false)
+	if err != nil {
+		return err
+	}
+	defer current.Close()
+	openedInfo, err := dir.Stat()
+	if err != nil {
+		return err
+	}
+	currentInfo, err := current.Stat()
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(openedInfo, currentInfo) {
+		return errors.New("session changed on disk")
+	}
 	return action(dir)
 }
 
@@ -531,14 +547,23 @@ func sessionMatches(s Session, match func(string) bool) bool {
 // Delete removes a session, never following links within it.
 func (s Store) Delete(prefix string) error {
 	if s.PiDir != "" {
-		conversation, err := s.piLoad(prefix)
+		cwd, err := os.Getwd()
 		if err != nil {
 			return err
 		}
-		if !IsHoshiPiSession(conversation.Pi) {
-			return errors.New("session is read-only")
+		var selected Session
+		for _, info := range pisession.ListSessions(s.PiDir) {
+			if filepath.Clean(info.CWD) == filepath.Clean(cwd) && strings.HasPrefix(info.ID, prefix) {
+				if selected.ListPath != "" {
+					return errors.New("ambiguous session prefix")
+				}
+				selected = Session{ID: info.ID, ListPath: info.Path}
+			}
 		}
-		return os.Remove(conversation.Pi.Path())
+		if selected.ListPath == "" {
+			return os.ErrNotExist
+		}
+		return s.DeleteExact(selected)
 	}
 	if !prefixRE.MatchString(prefix) {
 		return errors.New("invalid session ID or prefix")
@@ -562,6 +587,9 @@ func (s Store) Delete(prefix string) error {
 		}
 		err := removeTree(root, tomb)
 		_ = root.Sync()
-		return err
+		if err != nil {
+			return &DeleteCacheError{Err: err, legacyDirectory: true}
+		}
+		return nil
 	})
 }
