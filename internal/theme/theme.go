@@ -52,7 +52,16 @@ type Theme struct {
 	// floating notification; FooterFG/FooterBG paint the pinned status bar.
 	// Background fills the full-screen surface; empty leaves the terminal
 	// default. Only full-screen themes set it.
-	Foreground      string
+	Foreground string
+	CursorFG   string
+	CursorBG   string
+	VisualFG   string
+	VisualBG   string
+	// OverlayFG paints floating cards such as context details. BadgeFG/BadgeBG
+	// paint the reading-mode label at the bottom edge.
+	OverlayFG       string
+	BadgeFG         string
+	BadgeBG         string
 	MenuFG          string
 	MenuBG          string
 	MenuSelectedFG  string
@@ -80,6 +89,9 @@ func Default() Theme {
 		MarkdownMuted: "38;5;248", MarkdownMarker: "38;5;141", MarkdownHeading: "38;5;221",
 		MarkdownLink: "38;5;111", MarkdownCode: "38;5;114", MarkdownString: "38;5;186",
 		DiffAdded: "32", DiffRemoved: "31", DiffContext: "90",
+		CursorFG: "30", CursorBG: "47", VisualFG: "30", VisualBG: "47",
+		OverlayFG: "37", BadgeFG: "30", BadgeBG: "102",
+		MenuFG: "37", MenuBG: "48;2;24;24;24", MenuSelectedFG: "30", MenuSelectedBG: "47",
 		FocusBG: "48;2;48;48;48", ComposerBG: "48;2;32;32;32", ComposerFocusBG: "48;2;60;60;60", NoticeFG: "38;2;230;236;230", NoticeBG: "48;2;48;64;52",
 		ScrollbarTrackBG: "48;2;18;18;18", ScrollbarThumbBG: "48;2;255;255;0",
 	}
@@ -97,7 +109,7 @@ func Blue() Theme {
 		MarkdownMuted: "38;5;110", MarkdownMarker: "38;5;33", MarkdownHeading: "38;5;226",
 		MarkdownLink: "38;5;45", MarkdownCode: "38;5;87", MarkdownString: "38;5;117",
 		DiffAdded: "38;5;231;48;5;19", DiffRemoved: "38;5;231;48;5;53", DiffContext: "38;5;110",
-		Foreground: "38;2;255;215;0", Background: "48;2;0;0;135",
+		Foreground: "38;2;255;215;0", CursorFG: "30", CursorBG: "48;2;255;215;0", VisualFG: "38;2;255;255;255", VisualBG: "48;5;30", OverlayFG: "38;2;255;255;255", BadgeFG: "30", BadgeBG: "48;5;30", Background: "48;2;0;0;135",
 		MenuFG: "38;2;255;255;255", MenuBG: "48;2;0;0;135",
 		MenuSelectedFG: "38;2;0;0;135", MenuSelectedBG: "48;2;255;255;255",
 		FocusBG: "48;2;0;95;175", ComposerBG: "48;2;0;35;125", ComposerFocusBG: "48;2;0;95;175", NoticeFG: "38;2;255;255;255", NoticeBG: "48;2;0;135;135",
@@ -151,6 +163,13 @@ func Kanagawa() Theme {
 		DiffRemoved:      "38;2;" + waveRed + ";48;2;" + winterRed,
 		DiffContext:      "38;2;" + springViolet,
 		Foreground:       "38;2;" + fujiWhite,
+		CursorFG:         "38;2;" + sumiInk3,
+		CursorBG:         "48;2;" + fujiWhite,
+		VisualFG:         "38;2;" + fujiWhite,
+		VisualBG:         "48;2;" + waveBlue2,
+		OverlayFG:        "38;2;" + fujiWhite,
+		BadgeFG:          "38;2;" + fujiWhite,
+		BadgeBG:          "48;2;" + waveBlue1,
 		Background:       "48;2;" + sumiInk3,
 		MenuFG:           "38;2;" + fujiWhite,
 		MenuBG:           "48;2;" + waveBlue1,

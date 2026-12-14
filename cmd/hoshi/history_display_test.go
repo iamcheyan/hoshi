@@ -11,6 +11,7 @@ import (
 	"github.com/iamcheyan/hoshi/internal/chat"
 	"github.com/iamcheyan/hoshi/internal/store"
 	"github.com/iamcheyan/hoshi/internal/terminal"
+	"github.com/iamcheyan/hoshi/internal/theme"
 )
 
 func TestTurnSummaryIsFlushLeftAndIncludesPerTurnMetrics(t *testing.T) {
@@ -89,6 +90,25 @@ func TestShowTurnsUsesCompactFileLabelAndKeepsStoredPrompt(t *testing.T) {
 	}
 	if a.session.Turns[0].User != user {
 		t.Fatal("displaying transcript changed the stored prompt")
+	}
+}
+
+func TestHistoryAndQueuedPromptsRetainRolesAcrossThemeChanges(t *testing.T) {
+	defer theme.SetTheme(theme.Current())
+	pal := theme.Current()
+	pal.UserMessage = "31"
+	theme.SetTheme(pal)
+	window := terminal.NewChatWindow(io.Discard, func() (int, int, int) { return 100, 1, 30 })
+	a := app{out: window, chatWindow: window, color: true, session: store.Session{Turns: []store.Turn{{User: "history\ncontinuation", Assistant: "answer"}}}}
+	a.writeTurns(window, 0, true, func(string) {}, func(string) string { return "\x1b[35m  answer\x1b[0m\n" })
+	a.echoSupplement("queued\ncontinuation")
+	pal.UserMessage = "32"
+	theme.SetTheme(pal)
+	got := window.Transcript(100)
+	for _, want := range []string{"\x1b[32mhistory", "\x1b[32mcontinuation", "\x1b[32mqueued", "\x1b[35manswer"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %q in %q", want, got)
+		}
 	}
 }
 

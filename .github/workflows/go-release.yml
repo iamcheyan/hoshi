@@ -94,7 +94,7 @@ jobs:
           mkdir dist
           asset="hoshi-${TARGET_OS}-${TARGET_ARCH}${TARGET_EXT}"
           GOOS="$TARGET_OS" GOARCH="$TARGET_ARCH" go build -mod=readonly -trimpath \
-            -ldflags="-s -w -X main.version=$VERSION" -o "dist/$asset" ./cmd/hoshi
+            -ldflags="-s -w -funcalign=8 -X main.version=$VERSION" -o "dist/$asset" ./cmd/hoshi
           size=$(stat -c %s "dist/$asset")
           test "$size" -ge 4096 && test "$size" -le $((128 * 1024 * 1024))
           if [[ "$TARGET_OS/$TARGET_ARCH" == linux/amd64 ]]; then

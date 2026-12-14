@@ -64,6 +64,7 @@ type transcriptView struct {
 	policy                      BrowserPolicy
 	visual                      bool
 	visualLine                  bool
+	selectionActive             bool
 	visualStart                 int
 	visualColumn                int
 	mouseRow, mouseColumn       int
@@ -515,7 +516,7 @@ redraw:
 		lines := make([]string, bodyRows)
 		for i, row := range v.rows[v.top:min(v.top+visible, len(v.rows))] {
 			absolute := v.top + i
-			if e.mouseSelecting {
+			if e.mouseSelecting || v.selectionActive {
 				row = highlightSelection(row, absolute, e.mouseStartRow, e.mouseStartCol, v.mouseRow, v.mouseColumn)
 			} else if v.visual {
 				row = highlightSelection(row, absolute, v.visualStart, v.visualColumn, v.row, v.column)
@@ -531,7 +532,7 @@ redraw:
 					}
 				}
 			}
-			if absolute == v.row && (!e.ModalEditing || v.cursorActive) && !v.visual && !v.messageActive && !e.mouseSelecting && !v.viewportDetached && e.Color {
+			if absolute == v.row && (!e.ModalEditing || v.cursorActive) && !v.visual && !v.selectionActive && !v.messageActive && !e.mouseSelecting && !v.viewportDetached && e.Color {
 				row = highlightTranscriptRow(row, width)
 			}
 			if hits, first := searchRowMatches(matches, absolute); len(hits) != 0 {
@@ -644,7 +645,7 @@ redraw:
 			badge := ansi.Truncate(" -- "+singleLine(label)+" -- ", max(0, w-1), "…")
 			style := ""
 			if e.Color {
-				style = "\x1b[30;102m"
+				style = "\x1b[" + theme.Current().BadgeFG + ";" + theme.Current().BadgeBG + "m"
 			}
 			fmt.Fprintf(&frame, "\x1b7\x1b[%d;1H%s%s\x1b[0m\x1b8", height, style, badge)
 		}
@@ -943,6 +944,7 @@ redraw:
 				continue
 			}
 			if k == keyMousePress {
+				v.selectionActive = false
 				e.mouseSelecting = row >= topRows && row < topRows+visible && v.top+row-topRows < len(v.rows)
 				if e.mouseSelecting {
 					v.cursorActive = true
@@ -964,8 +966,10 @@ redraw:
 				v.mouseRow, v.mouseColumn = min(row, len(v.rows)-1), col
 				if k == keyMouseRelease {
 					e.mouseSelecting = false
+					v.row, v.column, v.preferred = v.mouseRow, col, col
 					if row != e.mouseStartRow || col != e.mouseStartCol {
 						e.copySelection(selectedText(v.rows, e.mouseStartRow, e.mouseStartCol, v.mouseRow, col))
+						v.selectionActive = true
 					} else if !focusedReading && e.OnDocumentClick != nil && e.OnDocumentClick(row, width) {
 						v.rows = e.transcriptRows(width)
 						v.row = min(row, len(v.rows)-1)
@@ -1015,9 +1019,14 @@ redraw:
 				continue
 			}
 			v.visual = true
+			if v.selectionActive {
+				v.visualStart, v.visualColumn = e.mouseStartRow, e.mouseStartCol
+				v.row, v.column = v.mouseRow, v.mouseColumn
+			} else {
+				v.visualStart, v.visualColumn = v.row, v.column
+			}
+			v.selectionActive = false
 			v.visualLine = text == "V"
-			v.visualStart = v.row
-			v.visualColumn = v.column
 			continue
 		}
 		if k == keyText && text == "y" && v.visual {
@@ -1032,19 +1041,26 @@ redraw:
 				selected = lines.String()
 			}
 			e.copySelection(selected)
-			v.visual = false
-			v.visualLine = false
-			continue
+			previous = nil
+			continue redraw
 		}
 		if e.ModalEditing && k == 0x1b {
 			v.cursorActive = false
 			v.messageActive = false
 			v.visual, v.visualLine = false, false
+			v.selectionActive = false
 			e.mouseSelecting = false
 			previous = nil
 			continue
 		}
 		k = readerKey(k)
+		if v.selectionActive && isTranscriptNavigation(k, text, v.policy) {
+			v.visual = true
+			v.visualLine = false
+			v.visualStart, v.visualColumn = e.mouseStartRow, e.mouseStartCol
+			v.row, v.column, v.preferred = v.mouseRow, v.mouseColumn, v.mouseColumn
+			v.selectionActive = false
+		}
 		// Keyboard navigation resumes from the visible portion of the document.
 		if v.viewportDetached && (k == keyUp || k == keyDown || k == keyPageUp || k == keyPageDown || k == keyLeft || k == keyRight || k == keyHome || k == keyEnd || k == keyText && (v.policy.Bindings[text] == "up" || v.policy.Bindings[text] == "down" || v.policy.Bindings[text] == "page-up" || v.policy.Bindings[text] == "page-down" || v.policy.Bindings[text] == "top" || v.policy.Bindings[text] == "bottom" || v.policy.Bindings[text] == "left" || v.policy.Bindings[text] == "right" || v.policy.Bindings[text] == "home" || v.policy.Bindings[text] == "end")) {
 			v.row = min(max(v.row, v.top), min(len(v.rows)-1, v.top+visible-1))
@@ -1212,11 +1228,13 @@ func documentCursorCell(row string, column, width int) string {
 	for cells.Next() {
 		end := start + cells.Width()
 		if column < end {
-			return ansi.Cut(row, 0, start) + "\x1b[30;47m" + cells.Str() + "\x1b[0m" + ansi.Cut(row, end, width)
+			cursor := "\x1b[" + theme.Current().CursorFG + ";" + theme.Current().CursorBG + "m"
+			return ansi.Cut(row, 0, start) + cursor + cells.Str() + "\x1b[0m" + ansi.Cut(row, end, width)
 		}
 		start = end
 	}
-	return row + strings.Repeat(" ", max(0, column-start)) + "\x1b[30;47m \x1b[0m"
+	cursor := "\x1b[" + theme.Current().CursorFG + ";" + theme.Current().CursorBG + "m"
+	return row + strings.Repeat(" ", max(0, column-start)) + cursor + " \x1b[0m"
 }
 
 func searchRowMatches(matches []transcriptMatch, row int) ([]transcriptMatch, int) {

@@ -702,11 +702,12 @@ func (a *app) writeTurns(out io.Writer, start int, showPrompt bool, status func(
 			fmt.Fprintln(out)
 		}
 		fmt.Fprintln(out, a.statusText(turnSummaryLine(historyTurnSummary(start+i+1, turn))))
+		prefix := ""
 		if showPrompt {
 			if a.color {
-				fmt.Fprint(out, "\x1b["+theme.Current().Accent+"m"+terminal.PromptPrefix+"\x1b[0m")
+				prefix = "\x1b[" + theme.Current().Accent + "m" + terminal.PromptPrefix + "\x1b[0m"
 			} else {
-				fmt.Fprint(out, terminal.PromptPrefix)
+				prefix = terminal.PromptPrefix
 			}
 		}
 		body := strings.ReplaceAll(clean(historyPrompt(turn.User)), "\n", "\n"+terminal.ChatIndent)
@@ -714,7 +715,11 @@ func (a *app) writeTurns(out io.Writer, start int, showPrompt bool, status func(
 			seq := "\x1b[" + theme.Current().UserMessage + "m"
 			body = seq + strings.ReplaceAll(body, "\n", "\x1b[0m\n"+seq) + "\x1b[0m"
 		}
-		fmt.Fprintln(out, body)
+		if a.chatWindow != nil && out == a.chatWindow && a.color && showPrompt {
+			_, _ = a.chatWindow.WriteUserMessage([]byte(prefix + body + "\n"))
+		} else {
+			fmt.Fprintln(out, prefix+body)
+		}
 		for j, img := range turn.Attachments {
 			status(fmt.Sprintf("  #%d %s · %d×%d · %d B", j+1, img.Name, img.Width, img.Height, img.Size))
 		}

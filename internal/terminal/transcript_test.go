@@ -255,8 +255,8 @@ func TestReaderUsesCurrentChatAnchor(t *testing.T) {
 	}
 }
 
-func TestTranscriptVisualSelectionCopiesCharacters(t *testing.T) {
-	ed, out := withKeys(t, "vjyq")
+func TestTranscriptVisualSelectionYanksAndRetainsSelection(t *testing.T) {
+	ed, out := withKeys(t, "vjyjq")
 	ed.BrowserPolicy = loadBrowserPolicy(t)
 	ed.Transcript = func(int) string { return "alpha\nbeta\ngamma\ndelta" }
 	ed.TranscriptEntryRow = func(int, int) int { return 1 }
@@ -270,6 +270,9 @@ func TestTranscriptVisualSelectionCopiesCharacters(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "\x1b]52;c;") {
 		t.Fatal("OSC 52 clipboard write missing")
+	}
+	if !strings.Contains(out.String(), "\x1b["+theme.Current().VisualFG+";"+theme.Current().VisualBG+"m") {
+		t.Fatal("visual selection was not retained after yank")
 	}
 }
 
@@ -302,23 +305,62 @@ func TestReaderMouseClickMovesCursorAndDragCopiesText(t *testing.T) {
 	}
 }
 
+func TestMouseDragSelectionCanExtendWithVimMotionAfterCopy(t *testing.T) {
+	ed, out := withKeys(t, "\x1b[<0;2;1M\x1b[<32;3;2M\x1b[<0;3;2mlyq")
+	ed.BrowserPolicy = loadBrowserPolicy(t)
+	ed.Transcript = func(int) string { return "abcd\nefgh" }
+	ed.TranscriptEntryRow = func(int, int) int { return 0 }
+	var copied string
+	ed.TranscriptCopy = func(text string) error { copied = text; return nil }
+	if err := ed.browseTranscript(-1); err != nil {
+		t.Fatal(err)
+	}
+	if copied != "bcd\nefgh" {
+		t.Fatalf("extended yank copied %q", copied)
+	}
+	if !strings.Contains(out.String(), "\x1b["+theme.Current().VisualFG+";"+theme.Current().VisualBG+"m") {
+		t.Fatal("mouse selection did not remain visibly selected")
+	}
+}
+
 func TestVimVisualAndVisualLineCopy(t *testing.T) {
 	for _, tc := range []struct{ key, want string }{{"v", "beta\ng"}, {"V", "beta\ngamma\n"}} {
-		ed, out := withKeys(t, tc.key+"jyq")
-		ed.BrowserPolicy = loadBrowserPolicy(t)
-		ed.Transcript = func(int) string { return "alpha\nbeta\ngamma\ndelta" }
-		ed.TranscriptEntryRow = func(int, int) int { return 1 }
-		var copied string
-		ed.TranscriptCopy = func(s string) error { copied = s; return nil }
-		if err := ed.browseTranscript(-1); err != nil {
-			t.Fatal(err)
-		}
-		if copied != tc.want {
-			t.Errorf("%s copied %q, want %q", tc.key, copied, tc.want)
-		}
-		if !strings.Contains(out.String(), "\x1b[2 q") || !strings.Contains(out.String(), "\x1b[5 q") {
-			t.Errorf("%s did not use block cursor in visual mode and restore bar: %q", tc.key, out.String())
-		}
+		t.Run(tc.key, func(t *testing.T) {
+			ed, out := withKeys(t, tc.key+"jyq")
+			ed.BrowserPolicy = loadBrowserPolicy(t)
+			ed.Transcript = func(int) string { return "alpha\nbeta\ngamma\ndelta" }
+			ed.TranscriptEntryRow = func(int, int) int { return 1 }
+			var copied string
+			ed.TranscriptCopy = func(s string) error { copied = s; return nil }
+			if err := ed.browseTranscript(-1); err != nil {
+				t.Fatal(err)
+			}
+			if copied != tc.want {
+				t.Fatalf("copied %q, want %q", copied, tc.want)
+			}
+			if !strings.Contains(out.String(), "\x1b[2 q") || !strings.Contains(out.String(), "\x1b[5 q") {
+				t.Fatalf("%s did not use block cursor in visual mode and restore bar: %q", tc.key, out.String())
+			}
+		})
+	}
+}
+
+func TestVimYankKeepsVisualSelectionActive(t *testing.T) {
+	ed, out := withKeys(t, "vjyjq")
+	ed.BrowserPolicy = loadBrowserPolicy(t)
+	ed.Transcript = func(int) string { return "alpha\nbeta\ngamma\ndelta" }
+	ed.TranscriptEntryRow = func(int, int) int { return 1 }
+	var copied string
+	ed.TranscriptCopy = func(s string) error { copied = s; return nil }
+	if err := ed.browseTranscript(-1); err != nil {
+		t.Fatal(err)
+	}
+	if copied != "beta\ng" {
+		t.Fatalf("copied %q", copied)
+	}
+	frame := out.String()
+	if !strings.Contains(frame, "\x1b["+theme.Current().VisualFG+";"+theme.Current().VisualBG+"m") {
+		t.Fatalf("visual selection was not painted after yank: %q", frame)
 	}
 }
 
