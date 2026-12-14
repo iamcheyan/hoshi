@@ -11,8 +11,7 @@ import (
 	"golang.org/x/term"
 )
 
-// Confirm asks for approval with ordinary terminal lines at the bottom of the
-// transcript. It does not create a selector, popup, or floating panel.
+// Confirm displays a scrollable permission popup; only an explicit y approves.
 func (e *Editor) Confirm(label, prompt string) (bool, error) {
 	return e.confirm(context.Background(), label, prompt, "")
 }
@@ -53,40 +52,73 @@ func (e *Editor) confirm(ctx context.Context, label, prompt, challenge string) (
 	e.input.alt = false
 	e.input.discardPending()
 
-	clearNotice := func() {}
 	if e.ApprovalNotice != nil {
 		e.ApprovalNotice(label, prompt)
-		clearNotice = func() { e.ApprovalNotice("", "") }
-	} else {
-		rows, showErr := e.showInlineApproval(fd, label, prompt)
-		if showErr != nil {
-			return false, showErr
-		}
-		clearNotice = func() {
-			if rows > 0 {
-				fmt.Fprintf(e.out, "\x1b[%dA\r\x1b[J", rows)
-			}
-		}
+		defer e.ApprovalNotice("", "")
 	}
-	defer clearNotice()
 
+	s := screen{out: e.out, fd: fd, anchor: &e.anchor, color: e.Color, composer: e.ComposerRows, restore: e.RestoreFrame, restoreRegion: e.RestoreRegion, paintOverlay: e.PaintOverlay, popupTitle: " Permission · ↑↓ PgUp/PgDn "}
+	defer func() { _ = s.clearPopup(); e.PaintBottom() }()
+	selected := 0
 	matched := 0
+	escape := ""
 	for {
+		width, height := terminalSize(fd)
+		// The border, padding and selection marker reserve six columns.
+		lines := wrapConfirmLabel(prompt+"\n"+label, max(1, min(72, width-2)-6))
+		s.suggestions = make([]Completion, len(lines))
+		for i, line := range lines {
+			s.suggestions[i] = Completion{Label: line}
+		}
+		s.selected = min(selected, len(lines)-1)
+		if err := s.drawPopup(nil, width, height); err != nil {
+			return false, err
+		}
+		if s.popupHeight == 0 {
+			return false, fmt.Errorf("terminal too small for permission confirmation")
+		}
 		if challenge != "" {
 			if err := ctx.Err(); err != nil {
 				return false, err
 			}
 			if !e.input.ready(100) {
+				if escape != "" {
+					return false, nil
+				}
 				continue
 			}
-			// Read one byte: rune and escape-sequence parsing can block on
-			// incomplete input, preventing cancellation of the approval.
+			// Read one byte at a time so incomplete escape sequences cannot block cancellation.
 			b, readErr := e.input.readByte()
 			if readErr != nil {
 				return false, readErr
 			}
 			if err := ctx.Err(); err != nil {
 				return false, err
+			}
+			if escape != "" {
+				escape += string(b)
+				switch escape {
+				case "\x1b[":
+					continue
+				case "\x1b[5", "\x1b[6":
+					continue
+				case "\x1b[A":
+					selected = max(0, s.selected-1)
+				case "\x1b[B":
+					selected = min(len(lines)-1, s.selected+1)
+				case "\x1b[5~":
+					selected = max(0, s.selected-max(1, s.popupContentHeight-1))
+				case "\x1b[6~":
+					selected = min(len(lines)-1, s.selected+max(1, s.popupContentHeight-1))
+				default:
+					return false, nil
+				}
+				escape = ""
+				continue
+			}
+			if b == 0x1b {
+				escape = "\x1b"
+				continue
 			}
 			if b == '\r' || b == '\n' {
 				return matched == len(challenge), nil
@@ -101,10 +133,18 @@ func (e *Editor) confirm(ctx context.Context, label, prompt, challenge string) (
 		if readErr != nil {
 			return false, readErr
 		}
-		if k == 3 || k == 4 || k == 0x1b || k == 13 || k == 10 {
+		switch k {
+		case 3, 4, 0x1b, 13, 10:
 			return false, nil
-		}
-		if k == keyText {
+		case keyUp, keyWheelUp:
+			selected = max(0, s.selected-1)
+		case keyDown, keyWheelDown:
+			selected = min(len(lines)-1, s.selected+1)
+		case keyPageUp:
+			selected = max(0, s.selected-max(1, s.popupContentHeight-1))
+		case keyPageDown:
+			selected = min(len(lines)-1, s.selected+max(1, s.popupContentHeight-1))
+		case keyText:
 			switch strings.ToLower(text) {
 			case "y":
 				return true, nil
@@ -113,21 +153,6 @@ func (e *Editor) confirm(ctx context.Context, label, prompt, challenge string) (
 			}
 		}
 	}
-}
-
-func (e *Editor) showInlineApproval(fd int, label, prompt string) (int, error) {
-	width, _, err := term.GetSize(fd)
-	if err != nil || width < 12 {
-		width = 80
-	}
-	rows := wrapConfirmLabel(label, width-1)
-	rows = append(rows, wrapConfirmLabel(prompt, width-1)...)
-	for _, row := range rows {
-		if _, err := fmt.Fprintln(e.out, row); err != nil {
-			return 0, err
-		}
-	}
-	return len(rows), nil
 }
 
 func wrapConfirmLabel(label string, width int) []string {

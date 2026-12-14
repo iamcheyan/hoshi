@@ -641,7 +641,7 @@ func parseConfig(raw map[string]any, o Options) (Settings, error) {
 	s.Theme = palette.Name
 	s.WebEnabled = r.boolean(fallback(web, "enabled", false), "web.enabled")
 	s.WebAddr = r.text(fallback(web, "address", "127.0.0.1:8765"), "web.address", true)
-	s.WebPiSessions = r.boolean(fallback(web, "pi_sessions", false), "web.pi_sessions")
+	s.WebPiSessions = r.boolean(fallback(web, "pi_sessions", true), "web.pi_sessions")
 	if !authorityRE.MatchString(s.WebAddr) {
 		r.reject("web.address", "expected host:port")
 	}

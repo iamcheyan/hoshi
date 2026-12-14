@@ -2,17 +2,25 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/signal"
 	"time"
 
 	"github.com/iamcheyan/hoshi/internal/chat"
 	"github.com/iamcheyan/hoshi/internal/store"
+	"github.com/iamcheyan/hoshi/internal/terminal"
+	"golang.org/x/term"
 )
 
 func runAuth(args []string, out, stderr io.Writer) int {
+	return runAuthWithInput(args, os.Stdin, out, stderr)
+}
+
+func runAuthWithInput(args []string, in *os.File, out, stderr io.Writer) int {
 	if len(args) < 2 || (args[0] != "codex" && args[0] != "xai") {
 		fmt.Fprintln(stderr, "Usage: hoshi auth codex|xai login|status|logout")
 		return 2
@@ -23,7 +31,7 @@ func runAuth(args []string, out, stderr io.Writer) int {
 		return 1
 	}
 	if args[0] == "xai" {
-		return runXAIAuth(args[1:], state, out, stderr)
+		return runXAIAuth(args[1:], state, in, out, stderr)
 	}
 	switch args[1] {
 	case "login":
@@ -33,7 +41,7 @@ func runAuth(args []string, out, stderr io.Writer) int {
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 		defer stop()
-		err = chat.CodexLogin(ctx, state, nil, func(url, code string) { fmt.Fprintf(out, "Open %s and enter code: %s\n", url, clean(code)) })
+		err = cliDeviceLogin(ctx, in, out, state, "Codex", chat.CodexLogin)
 		if err != nil {
 			fmt.Fprintln(stderr, clean(err.Error()))
 			return 1
@@ -97,6 +105,79 @@ func (a *app) codexAccountMenu() {
 		a.loginCodex([]string{"codex"})
 	}
 }
+
+type deviceLoginFunc func(context.Context, string, *http.Client, func(string, string)) error
+
+type devicePopupFunc func(context.Context, string, string, <-chan error) (error, bool)
+
+// runDeviceLogin owns the login goroutine and always joins it on cancellation.
+func runDeviceLogin(ctx context.Context, state string, login deviceLoginFunc, popup devicePopupFunc) (error, bool) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	type devicePrompt struct{ url, code string }
+	prompt := make(chan devicePrompt, 1)
+	done := make(chan error, 1)
+	go func() {
+		done <- login(ctx, state, nil, func(url, code string) {
+			select {
+			case prompt <- devicePrompt{url, code}:
+			case <-ctx.Done():
+			}
+		})
+	}()
+	select {
+	case err := <-done:
+		return err, false
+	case p := <-prompt:
+		err, cancelled := popup(ctx, p.url, p.code, done)
+		if cancelled {
+			cancel()
+			<-done
+			if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+				return err, false
+			}
+		}
+		return err, cancelled
+	case <-ctx.Done():
+		<-done
+		return ctx.Err(), true
+	}
+}
+
+func cliDeviceLogin(ctx context.Context, in *os.File, out io.Writer, state, provider string, login deviceLoginFunc) error {
+	file, ok := out.(*os.File)
+	if in == nil || !term.IsTerminal(int(in.Fd())) || !ok || !term.IsTerminal(int(file.Fd())) || os.Getenv("TERM") == "dumb" {
+		return login(ctx, state, nil, func(url, code string) {
+			fmt.Fprintf(out, "Open %s and enter code: %s\n", clean(url), clean(code))
+		})
+	}
+	ui := app{lang: "en", editor: terminal.New(in, out)}
+	err, _ := runDeviceLogin(ctx, state, login, ui.deviceLoginPopup(provider))
+	return err
+}
+
+func (a *app) deviceLoginPopup(provider string) devicePopupFunc {
+	return func(ctx context.Context, url, code string, done <-chan error) (error, bool) {
+		return a.editor.DeviceLoginPopup(ctx,
+			provider+" · "+a.tr("设备登录", "Device sign-in", "デバイスログイン"),
+			a.tr("浏览器打开：", "Open: ", "ブラウザで開く: ")+url,
+			a.tr("一次性验证码：", "One-time code: ", "ワンタイムコード: ")+clean(code),
+			a.tr("等待浏览器授权，请勿分享验证码。", "Waiting for authorization. Do not share the code.", "認証待ちです。コードを共有しないでください。"),
+			a.tr("Y 复制链接 · Esc / Ctrl+C 取消", "Y copy link · Esc / Ctrl+C cancel", "Y リンクをコピー · Esc / Ctrl+C キャンセル"), url,
+			a.tr("已向终端发送复制请求", "Copy request sent to terminal", "端末にコピーを要求しました"),
+			a.tr("复制请求发送失败", "Could not send copy request", "コピー要求に失敗しました"), done)
+	}
+}
+
+func (a *app) deviceLogin(login deviceLoginFunc, state, provider string) (error, bool) {
+	if a.editor == nil {
+		return fmt.Errorf("interactive terminal required"), false
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	return runDeviceLogin(ctx, state, login, a.deviceLoginPopup(provider))
+}
+
 func (a *app) loginCodex(args []string) {
 	if len(args) == 1 && args[0] == "xai" {
 		a.loginXAI()
@@ -106,39 +187,10 @@ func (a *app) loginCodex(args []string) {
 		a.line("Usage: /login [codex|xai]")
 		return
 	}
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer cancel()
-	type devicePrompt struct{ url, code string }
-	prompt := make(chan devicePrompt, 1)
-	done := make(chan error, 1)
-	go func() {
-		done <- chat.CodexLogin(ctx, a.cfg.StateDir, nil, func(url, code string) { prompt <- devicePrompt{url, code} })
-	}()
-	var err error
-	select {
-	case err = <-done:
-	case p := <-prompt:
-		if a.editor == nil {
-			cancel()
-			<-done
-			a.problem(fmt.Errorf("interactive terminal required"))
-			return
-		}
-		var cancelled bool
-		err, cancelled = a.editor.DeviceLoginPopup(ctx,
-			a.tr("Codex 设备登录", "Codex device sign-in", "Codex デバイスログイン"),
-			a.tr("浏览器打开：", "Open: ", "ブラウザで開く: ")+p.url,
-			a.tr("一次性验证码：", "One-time code: ", "ワンタイムコード: ")+clean(p.code),
-			a.tr("等待浏览器授权，请勿分享验证码。", "Waiting for authorization. Do not share the code.", "認証待ちです。コードを共有しないでください。"),
-			a.tr("Y 复制链接 · Esc / Ctrl+C 取消", "Y copy link · Esc / Ctrl+C cancel", "Y リンクをコピー · Esc / Ctrl+C キャンセル"), p.url,
-			a.tr("已向终端发送复制请求", "Copy request sent to terminal", "端末にコピーを要求しました"),
-			a.tr("复制请求发送失败", "Could not send copy request", "コピー要求に失敗しました"), done)
-		if cancelled {
-			cancel()
-			<-done
-			a.line(a.tr("已取消 Codex 登录。", "Codex sign-in cancelled.", "Codex ログインをキャンセルしました。"))
-			return
-		}
+	err, cancelled := a.deviceLogin(chat.CodexLogin, a.cfg.StateDir, "Codex")
+	if cancelled {
+		a.line(a.tr("已取消 Codex 登录。", "Codex sign-in cancelled.", "Codex ログインをキャンセルしました。"))
+		return
 	}
 	if err != nil {
 		a.problem(err)

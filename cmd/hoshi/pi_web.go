@@ -79,6 +79,32 @@ func readPiSessionCWD(path string) string {
 	return header.CWD
 }
 
+// listPiWebSessions returns cached summaries; transcripts are opened only on demand.
+func listPiWebSessions(root string) []store.Session {
+	var sessions []store.Session
+	_ = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry == nil || !entry.Type().IsRegular() || !strings.HasSuffix(entry.Name(), ".jsonl") {
+			return nil
+		}
+		s, ok := store.ResumeSummary(path)
+		if !ok || !s.ExternalPi {
+			return nil
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return nil
+		}
+		if filepath.Dir(rel) != "." || strings.HasPrefix(rel, "nested-") {
+			rel = "nested-" + base64.RawURLEncoding.EncodeToString([]byte(filepath.ToSlash(rel)))
+		}
+		s.ID, s.Turns = "pi-"+rel, nil
+		sessions = append(sessions, s)
+		return nil
+	})
+	sort.SliceStable(sessions, func(i, j int) bool { return sessions[i].Updated > sessions[j].Updated })
+	return sessions
+}
+
 func listPiSessions(root string) []store.Session { return listPiSessionsForCWD(root, "") }
 
 // listPiSessionsForCWD searches Pi's project session store but trusts the
@@ -222,6 +248,9 @@ func loadPiSession(root, id string) (store.Session, error) {
 		return store.Session{}, os.ErrNotExist
 	}
 	session, err := openPiRuntime(resolved)
+	if err == nil && store.IsHoshiPiSession(session.Pi) {
+		return store.Session{}, os.ErrNotExist
+	}
 	if err == nil {
 		session.ID = "pi-" + id
 		session.ExternalPi = true

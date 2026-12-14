@@ -38,7 +38,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		return runInternalWebService(args[1:], out, stderr)
 	}
 	if len(args) > 0 && args[0] == "auth" {
-		return runAuth(args[1:], out, stderr)
+		return runAuthWithInput(args[1:], in, out, stderr)
 	}
 	if len(args) > 0 && args[0] == "mcp" {
 		return runMCP(args[1:], out, stderr)
@@ -209,7 +209,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	firstSetup := !current && !startup.list && !startup.selectsSession() && model == "" && !cfg.ProviderConfigured &&
 		cfg.Region == "" && cfg.Profile == "" && len(cfg.Models) == 0
 	if firstSetup && interactive {
-		ui := app{lang: lang}
+		ui := app{lang: lang, editor: editor}
 		services := []string{
 			ui.tr("本机 Ollama · 选择或下载模型", "Local Ollama · Select or download a model", "ローカル Ollama · モデル選択・ダウンロード"),
 			ui.tr("AWS Bedrock · 使用已有配置", "AWS Bedrock · Use existing configuration", "AWS Bedrock · 既存の設定を使用"),
@@ -220,7 +220,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		for _, provider := range detected {
 			services = append(services, provider.Name)
 		}
-		idx, err := editor.SelectSetting(ui.tr("首次使用 · 选择模型服务", "First use · Choose a model service", "初回設定 · モデルサービスを選択"), services)
+		idx, err := editor.SelectSetup(ui.tr("首次使用 · 选择模型服务", "First use · Choose a model service", "初回設定 · モデルサービスを選択"), services)
 
 		if err != nil || idx < 0 {
 			return 0
@@ -232,9 +232,10 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 				return 1
 			}
 			if !logged {
-				ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-				loginErr := chat.CodexLogin(ctx, cfg.StateDir, nil, func(url, code string) { fmt.Fprintf(out, "Open %s and enter code: %s\n", url, clean(code)) })
-				stop()
+				loginErr, cancelled := ui.deviceLogin(chat.CodexLogin, cfg.StateDir, "Codex")
+				if cancelled {
+					return 0
+				}
 				if loginErr != nil {
 					fmt.Fprintln(stderr, clean(loginErr.Error()))
 					return 1
@@ -254,9 +255,10 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 				return 1
 			}
 			if !logged {
-				ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-				loginErr := chat.XAILogin(ctx, cfg.StateDir, nil, func(url, code string) { fmt.Fprintf(out, "Open %s and enter code: %s\n", url, clean(code)) })
-				stop()
+				loginErr, cancelled := ui.deviceLogin(chat.XAILogin, cfg.StateDir, "xAI")
+				if cancelled {
+					return 0
+				}
 				if loginErr != nil {
 					fmt.Fprintln(stderr, clean(loginErr.Error()))
 					return 1

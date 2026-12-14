@@ -36,6 +36,7 @@ type MenuOptions struct {
 	SortLabels                            [3]string
 	Sortable                              bool
 	Large                                 bool // Centered, spacious picker with a fixed details area.
+	Standalone                            bool // Show a popup before the chat composer is active.
 	ColumnHeaders                         []string
 	SessionColumns                        bool // Prioritize type, title, model and time.
 	ToggleFavorite                        func(index int, favorite bool) error
@@ -66,6 +67,15 @@ func (e *Editor) Select(title string, options []string, initial ...int) (int, er
 		items[i] = Choice{Label: option}
 	}
 	return e.selectItemsInlineMode(title, items, true, false, MenuOptions{}, initial...)
+}
+
+// SelectSetup presents a centered popup before the chat composer is active.
+func (e *Editor) SelectSetup(title string, options []string) (int, error) {
+	items := make([]Choice, len(options))
+	for i, option := range options {
+		items[i] = Choice{Label: option}
+	}
+	return e.selectItemsInlineMode(title, items, true, true, MenuOptions{Large: true, Standalone: true})
 }
 
 // SelectSetting shows a temporary picker; the command prints its final status.
@@ -199,7 +209,7 @@ func (e *Editor) selectItemsInline(title string, items []Choice, options, search
 		}
 	}
 	panel := quiet && height >= 4 && len(titleLines) == 1
-	popup := panel && e.anchor.active && e.MenuCommand != ""
+	popup := panel && (menu.Standalone || e.anchor.active && e.MenuCommand != "")
 	docked := false
 	details := showDetails && panel && height >= 6 && !docked
 	if popup {
@@ -314,7 +324,7 @@ func (e *Editor) selectItemsInline(title string, items []Choice, options, search
 				command += " " + singleLine(ansi.Strip(query))
 			}
 			row := e.anchor.height - e.anchor.lines - max(1, e.anchor.composer) + 1
-			if command != previousCommand || previousCommandPosition != [2]int{row, w} {
+			if !menu.Standalone && (command != previousCommand || previousCommandPosition != [2]int{row, w}) {
 				var frame strings.Builder
 				fmt.Fprintf(&frame, "\x1b7\x1b[%d;1H", row)
 				writeVisibleRow(&frame, ansi.Truncate(command, max(0, w-1), "…"), w, themeBackgroundSeq())

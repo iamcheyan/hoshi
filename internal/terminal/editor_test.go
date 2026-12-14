@@ -522,8 +522,8 @@ func TestCompletionMenuDrawAndCleanup(t *testing.T) {
 	if err := s.redraw(prompt, cellsFor("/s"), 2, func(cell) string { return "" }); err != nil {
 		t.Fatal(err)
 	}
-	if s.menuRows != 2 || s.rows != 1 || s.row != 0 || s.popupHeight == 0 || !strings.Contains(out.String(), "/settings Settings") {
-		t.Fatalf("completion popup state = %+v, output = %q", s, out.String())
+	if s.menuRows != 2 || s.rows != 3 || s.row != 0 || s.popupHeight != 0 || !strings.Contains(out.String(), "/settings Settings") {
+		t.Fatalf("inline completion state = %+v, output = %q", s, out.String())
 	}
 	out.Reset()
 	s.suggestions = nil

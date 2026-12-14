@@ -12,7 +12,7 @@ import (
 	"github.com/iamcheyan/hoshi/internal/store"
 )
 
-func runXAIAuth(args []string, state string, out, stderr io.Writer) int {
+func runXAIAuth(args []string, state string, in *os.File, out, stderr io.Writer) int {
 	if len(args) != 1 {
 		fmt.Fprintln(stderr, "Usage: hoshi auth xai login|status|logout")
 		return 2
@@ -21,7 +21,7 @@ func runXAIAuth(args []string, state string, out, stderr io.Writer) int {
 	case "login":
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 		defer stop()
-		if err := chat.XAILogin(ctx, state, nil, func(u, c string) { fmt.Fprintf(out, "Open %s and enter code: %s\n", u, clean(c)) }); err != nil {
+		if err := cliDeviceLogin(ctx, in, out, state, "xAI", chat.XAILogin); err != nil {
 			fmt.Fprintln(stderr, clean(err.Error()))
 			return 1
 		}
@@ -55,9 +55,11 @@ func runXAIAuth(args []string, state string, out, stderr io.Writer) int {
 	}
 }
 func (a *app) loginXAI() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer stop()
-	err := chat.XAILogin(ctx, a.cfg.StateDir, nil, func(u, c string) { a.line("Open " + u + " and enter code: " + clean(c)) })
+	err, cancelled := a.deviceLogin(chat.XAILogin, a.cfg.StateDir, "xAI")
+	if cancelled {
+		a.line(a.tr("已取消 xAI 登录。", "xAI sign-in cancelled.", "xAI ログインをキャンセルしました。"))
+		return
+	}
 	if err != nil {
 		a.problem(err)
 		return

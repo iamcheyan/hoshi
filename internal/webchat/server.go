@@ -54,6 +54,12 @@ type Server struct {
 	voiceAudio                   sync.Map
 	organizationMu               sync.Mutex
 	organization                 sessionOrganization
+	indexMu                      sync.Mutex
+	indexStarted, indexScanning  bool
+	indexDirty                   bool
+	indexLastScan                time.Time
+	indexFailed                  bool
+	indexHoshi, indexPi          []store.Session
 }
 type sessionView struct {
 	Workspace string     `json:"workspace"`
@@ -82,6 +88,7 @@ type turnView struct {
 }
 
 func (s *Server) Handler() http.Handler {
+	s.startSessionIndex()
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
@@ -134,6 +141,9 @@ func (s *Server) Handler() http.Handler {
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:")
 		mux.ServeHTTP(w, r)
+		if r.Method != http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/") {
+			s.invalidateSessionIndex()
+		}
 	})
 }
 
@@ -158,11 +168,9 @@ func localRequest(r *http.Request) bool {
 }
 
 func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
-	sessions, err := s.allSessions()
-	if err != nil {
-		writeError(w, 500, "Could not list conversations")
-		return
-	}
+	sessions, piSessions, status := s.sessionIndexSnapshot(r.URL.Query().Get("refresh") == "1")
+	w.Header().Set("X-Hoshi-Index-Status", status)
+	w.Header().Set("Cache-Control", "no-store")
 	organization := s.loadOrganization()
 	sort.SliceStable(sessions, func(i, j int) bool {
 		return organization.Pinned[sessions[i].ID] && !organization.Pinned[sessions[j].ID]
@@ -171,8 +179,8 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
 	for _, item := range sessions {
 		out = append(out, sessionView{ID: item.ID, Name: item.Name, Model: item.Model, Workspace: item.Cwd, Pinned: organization.Pinned[item.ID], Folder: organization.Folders[item.ID]})
 	}
-	if s.piEnabled() && s.ListPiSessions != nil {
-		for _, item := range s.ListPiSessions() {
+	if s.piEnabled() {
+		for _, item := range piSessions {
 			out = append(out, sessionView{ID: item.ID, Name: item.Name, Model: item.Model, Workspace: item.Cwd, Source: "pi"})
 		}
 	}

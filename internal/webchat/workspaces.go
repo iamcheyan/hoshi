@@ -2,6 +2,7 @@ package webchat
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -14,17 +15,28 @@ import (
 // Include the configured directory and the standard per-project directories.
 // Never infer a sessions root from the parent of a custom directory.
 func (s *Server) sessionDirs() ([]string, error) {
-	dirs := []string{s.History.PiDir}
-	root := pisession.SessionsRoot("")
-	entries, err := os.ReadDir(root)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	dirs := []string{}
+	seen := map[string]bool{}
+	addTree := func(root string) error {
+		return filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+			if errors.Is(err, os.ErrNotExist) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if entry.IsDir() && !seen[filepath.Clean(path)] {
+				seen[filepath.Clean(path)] = true
+				dirs = append(dirs, path)
+			}
+			return nil
+		})
+	}
+	if err := addTree(s.History.PiDir); err != nil {
 		return nil, err
 	}
-	for _, entry := range entries {
-		dir := filepath.Join(root, entry.Name())
-		if entry.IsDir() && dir != filepath.Clean(s.History.PiDir) {
-			dirs = append(dirs, dir)
-		}
+	if err := addTree(pisession.SessionsRoot("")); err != nil {
+		return nil, err
 	}
 	return dirs, nil
 }

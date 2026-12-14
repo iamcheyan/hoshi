@@ -56,7 +56,7 @@ func TestSelectRendersMultiLineTitle(t *testing.T) {
 	}
 }
 
-func TestConfirmUsesDirectYesNoPrompt(t *testing.T) {
+func TestConfirmUsesPopupYesNoPrompt(t *testing.T) {
 	slave := openPTY(t, "y\n")
 	var out strings.Builder
 	ed := New(slave, &out)
@@ -71,13 +71,26 @@ func TestConfirmUsesDirectYesNoPrompt(t *testing.T) {
 	if strings.Contains(frame, "→ Cancel") || strings.Contains(frame, "autocomplete") {
 		t.Fatalf("confirmation was rendered as a selection menu: %q", frame)
 	}
-	if strings.Contains(frame, "┌") || strings.Contains(frame, "└") || strings.Contains(frame, "╭") || strings.Contains(frame, "╰") {
-		t.Fatalf("confirmation should be ordinary terminal text, not a floating panel: %q", frame)
+	if !strings.Contains(frame, "╭") || !strings.Contains(frame, "╰") {
+		t.Fatalf("confirmation should use a popup: %q", frame)
 	}
 }
 
-func TestConfirmShowsLongCommandInlineWithoutChangingComposer(t *testing.T) {
-	slave := openPTY(t, "\x1b[6~\x1b[6~\x1b[6~y")
+func TestConfirmDeniesWithoutExplicitApproval(t *testing.T) {
+	for _, keys := range []string{"\r", "\x1b", "n"} {
+		t.Run(fmt.Sprintf("%q", keys), func(t *testing.T) {
+			slave := openPTY(t, keys)
+			var out strings.Builder
+			allowed, err := New(slave, &out).Confirm("write outside workspace", "Allow? [y/N]")
+			if err != nil || allowed {
+				t.Fatalf("Confirm = %v, %v", allowed, err)
+			}
+		})
+	}
+}
+
+func TestConfirmScrollsLongCommandWithoutChangingComposer(t *testing.T) {
+	slave := openPTY(t, strings.Repeat("\x1b[6~", 30)+"y")
 	var out strings.Builder
 	ed := New(slave, &out)
 	ed.HeaderRows = 2
@@ -89,19 +102,19 @@ func TestConfirmShowsLongCommandInlineWithoutChangingComposer(t *testing.T) {
 	ed.anchor.topLines = 2
 	ed.anchor.composer = 4
 
-	command := "find . -maxdepth 2 -type f " + strings.Repeat("-name '*.go' ", 200) + "END_OF_COMMAND"
+	command := "find . -maxdepth 2 -type f " + strings.Repeat("-name '*.go' ", 200) + "\nTAIL"
 	allowed, err := ed.Confirm("⚠ Full harness approval\n✓ shell · "+command, "Allow once? [y] allow · [N/Enter/Esc] cancel")
 	if err != nil || !allowed {
 		t.Fatalf("Confirm = %v, %v", allowed, err)
 	}
 	plain := ansi.Strip(out.String())
-	if !strings.Contains(plain, "find . -maxdepth 2 -type f") || !strings.Contains(plain, "END_OF_COMMAND") {
+	if !strings.Contains(plain, "find . -maxdepth 2 -type f") || !strings.Contains(plain, "TAIL") {
 		t.Fatalf("confirmation did not show the entire command: %q", plain)
 	}
 	if ed.ComposerRows != 4 || ed.anchor.composer != 4 {
 		t.Fatalf("inline confirmation changed composer layout: editor=%d anchor=%d", ed.ComposerRows, ed.anchor.composer)
 	}
-	if strings.Contains(plain, "┌") || strings.Contains(plain, "└") || strings.Contains(plain, "╭") || strings.Contains(plain, "╰") {
-		t.Fatalf("confirmation should not draw a frame: %q", plain)
+	if !strings.Contains(plain, "╭") || !strings.Contains(plain, "╰") {
+		t.Fatalf("confirmation should draw a popup: %q", plain)
 	}
 }

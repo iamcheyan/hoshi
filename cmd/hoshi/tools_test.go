@@ -618,7 +618,7 @@ func TestExitAliasesAndSlashCompletionAndGitHeadReader(t *testing.T) {
 		}
 	}
 	for query, want := range map[string][]string{
-		"/to": {"/tokens", "/history", "/editor"}, "/too": nil, "/ssn": {"/session"},
+		"/to": {"/tokens"}, "/too": nil, "/ssn": nil, "/r": {"/resume", "/rename", "/reload"},
 		"/tools o": nil, "/style chat": nil,
 	} {
 		var got []string
@@ -628,6 +628,9 @@ func TestExitAliasesAndSlashCompletionAndGitHeadReader(t *testing.T) {
 		if strings.Join(got, ",") != strings.Join(want, ",") {
 			t.Errorf("suggestions for %q = %v, want %v", query, got, want)
 		}
+	}
+	if got := a.commandSuggestions("/"); len(got) != len(a.slashCommands()) {
+		t.Fatalf("slash suggestions = %d, want all %d commands", len(got), len(a.slashCommands()))
 	}
 
 	root := t.TempDir()
