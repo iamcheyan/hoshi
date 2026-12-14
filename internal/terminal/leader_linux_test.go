@@ -17,6 +17,7 @@ func TestLeaderPTYCommands(t *testing.T) {
 		{"back", " d\x7fn", "/new"},
 		{"arrows", " \r", "/model"},
 		{"login", " a", "/login"},
+		{"web", " w", "/web"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			master, slave := openScrollPTY(t)
@@ -29,7 +30,7 @@ func TestLeaderPTYCommands(t *testing.T) {
 			e.BrowserPolicy = &policy
 			e.Transcript = func(int) string { return "conversation" }
 			e.Suggest = func(string) []Completion {
-				return []Completion{{Value: "/history ", Label: "/history History"}, {Value: "/session ", Label: "/session Info"}, {Value: "/new ", Label: "/new New"}, {Value: "/model ", Label: "/model Model"}, {Value: "/login ", Label: "/login Sign in"}, {Value: "/quit ", Label: "/quit Quit"}}
+				return []Completion{{Value: "/history ", Label: "/history History"}, {Value: "/session ", Label: "/session Info"}, {Value: "/new ", Label: "/new New"}, {Value: "/model ", Label: "/model Model"}, {Value: "/web ", Label: "/web Web chat"}, {Value: "/login ", Label: "/login Sign in"}, {Value: "/quit ", Label: "/quit Quit"}}
 			}
 			done := make(chan string, 1)
 			go func() { p, err := e.Read(nil, nil, nil); done <- fmt.Sprint(p, " ", err) }()

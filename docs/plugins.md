@@ -1,6 +1,6 @@
 # Hoshi 插件
 
-插件是独立的可选 ZIP，不嵌入主程序。网页聊天（`hoshi --web`）和 Vim 浏览模式已集成在 Hoshi 核心中，不再作为插件发布。每次正式 Release 发布六个平台的 Hoshi 主程序、以下插件包和覆盖全部文件的 `SHA256SUMS`。
+插件是独立的可选 ZIP，不嵌入主程序。网页聊天（`/web start`、`/web status`、`/web stop`）和 Vim 浏览模式已集成在 Hoshi 核心中，不再作为插件发布。每次正式 Release 发布六个平台的 Hoshi 主程序、以下插件包和覆盖全部文件的 `SHA256SUMS`。
 
 | 插件 | Release 资产 | 内容 |
 | --- | --- | --- |
@@ -33,7 +33,7 @@ hoshi plugins remove xerj
 
 ## 拆分边界
 
-网页聊天不属于插件：页面资源内嵌在 `internal/webchat/page.html`，`--web` 的 HTTP 服务、回环地址限制、会话存储、模型调用与安全检查都由主程序实现。用 `/web` 或设置菜单开启，无需安装任何插件。
+网页聊天不属于插件：页面资源内嵌在 `internal/webchat/page.html`，`/web start` 启动的 HTTP 服务、回环地址限制、会话存储、模型调用与安全检查都由主程序实现。用 `/web` 或设置菜单开启，无需安装任何插件。
 
 普通 Ollama provider 仍可发现和使用本机已安装的模型，并可在模型菜单下载推荐模型。其他模型可使用 `ollama pull` 下载。
 

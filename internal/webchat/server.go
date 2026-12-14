@@ -56,13 +56,14 @@ type Server struct {
 	organization                 sessionOrganization
 }
 type sessionView struct {
-	ID     string     `json:"id"`
-	Name   string     `json:"name"`
-	Model  string     `json:"model"`
-	Pinned bool       `json:"pinned,omitempty"`
-	Folder string     `json:"folder,omitempty"`
-	Source string     `json:"source,omitempty"`
-	Turns  []turnView `json:"turns,omitempty"`
+	Workspace string     `json:"workspace"`
+	ID        string     `json:"id"`
+	Name      string     `json:"name"`
+	Model     string     `json:"model"`
+	Pinned    bool       `json:"pinned,omitempty"`
+	Folder    string     `json:"folder,omitempty"`
+	Source    string     `json:"source,omitempty"`
+	Turns     []turnView `json:"turns,omitempty"`
 }
 
 type sessionOrganization struct {
@@ -157,7 +158,7 @@ func localRequest(r *http.Request) bool {
 }
 
 func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
-	sessions, err := s.History.List("")
+	sessions, err := s.allSessions()
 	if err != nil {
 		writeError(w, 500, "Could not list conversations")
 		return
@@ -168,11 +169,11 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
 	})
 	out := make([]sessionView, 0, len(sessions))
 	for _, item := range sessions {
-		out = append(out, sessionView{ID: item.ID, Name: item.Name, Model: item.Model, Pinned: organization.Pinned[item.ID], Folder: organization.Folders[item.ID]})
+		out = append(out, sessionView{ID: item.ID, Name: item.Name, Model: item.Model, Workspace: item.Cwd, Pinned: organization.Pinned[item.ID], Folder: organization.Folders[item.ID]})
 	}
 	if s.piEnabled() && s.ListPiSessions != nil {
 		for _, item := range s.ListPiSessions() {
-			out = append(out, sessionView{ID: item.ID, Name: item.Name, Model: item.Model, Source: "pi"})
+			out = append(out, sessionView{ID: item.ID, Name: item.Name, Model: item.Model, Workspace: item.Cwd, Source: "pi"})
 		}
 	}
 	writeJSON(w, out)
@@ -193,7 +194,7 @@ func (s *Server) updateSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "Invalid session update")
 		return
 	}
-	session, err := s.History.Load(id)
+	session, err := s.loadSession(id)
 	if err != nil {
 		writeError(w, 404, "Conversation not found")
 		return
@@ -227,7 +228,7 @@ func (s *Server) updateSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	organization := s.loadOrganization()
-	writeJSON(w, sessionView{ID: session.ID, Name: session.Name, Model: session.Model, Pinned: organization.Pinned[id], Folder: organization.Folders[id]})
+	writeJSON(w, sessionView{ID: session.ID, Name: session.Name, Model: session.Model, Workspace: session.Cwd, Pinned: organization.Pinned[id], Folder: organization.Folders[id]})
 }
 
 func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request) {
@@ -236,7 +237,7 @@ func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "Pi Agent sessions are read-only")
 		return
 	}
-	if err := s.History.Delete(id); err != nil {
+	if err := s.deleteConversation(id); err != nil {
 		writeError(w, 404, "Conversation not found")
 		return
 	}
@@ -258,7 +259,7 @@ func (s *Server) exportSession(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(id, "pi-") && s.LoadPiSession != nil {
 		session, err = s.LoadPiSession(strings.TrimPrefix(id, "pi-"))
 	} else {
-		session, err = s.History.Load(id)
+		session, err = s.loadSession(id)
 	}
 	if err != nil {
 		writeError(w, 404, "Conversation not found")
@@ -351,7 +352,7 @@ func (s *Server) newSession(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	writeJSON(w, sessionView{ID: session.ID, Name: session.Name, Model: session.Model})
+	writeJSON(w, sessionView{ID: session.ID, Name: session.Name, Model: session.Model, Workspace: session.Cwd})
 }
 func (s *Server) forkSession(w http.ResponseWriter, r *http.Request) {
 	id, external := strings.CutPrefix(r.PathValue("id"), "pi-")
@@ -369,7 +370,7 @@ func (s *Server) forkSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "Could not fork Pi session")
 		return
 	}
-	writeJSON(w, sessionView{ID: fork.ID, Name: fork.Name, Model: fork.Model})
+	writeJSON(w, sessionView{ID: fork.ID, Name: fork.Name, Model: fork.Model, Workspace: fork.Cwd})
 }
 
 func (s *Server) piEnabled() bool {
@@ -394,19 +395,19 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "Pi session not found")
 			return
 		}
-		view := sessionView{ID: session.ID, Name: session.Name, Model: session.Model, Source: "pi"}
+		view := sessionView{ID: session.ID, Name: session.Name, Model: session.Model, Workspace: session.Cwd, Source: "pi"}
 		for _, turn := range session.Turns {
 			view.Turns = append(view.Turns, turnView{User: turn.User, Assistant: turn.Assistant, AssistantHTML: renderMarkdown(turn.Assistant), Model: turn.Model, Timestamp: turn.Timestamp})
 		}
 		writeJSON(w, view)
 		return
 	}
-	session, err := s.History.Load(id)
+	session, err := s.loadSession(id)
 	if err != nil {
 		writeError(w, 404, "Conversation not found")
 		return
 	}
-	view := sessionView{ID: session.ID, Name: session.Name, Model: session.Model}
+	view := sessionView{ID: session.ID, Name: session.Name, Model: session.Model, Workspace: session.Cwd}
 	for _, turn := range session.Turns {
 		if turn.Status == "complete" || turn.Status == "interrupted" {
 			view.Turns = append(view.Turns, turnView{User: turn.User, Assistant: turn.Assistant, AssistantHTML: renderMarkdown(turn.Assistant), Model: turn.Model, Usage: turn.Usage, Timestamp: turn.Timestamp, Attachments: turn.Attachments})
@@ -486,7 +487,7 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	s.active.Store(id, cancel)
 	defer s.active.Delete(id)
-	session, err := s.History.Load(id)
+	session, err := s.loadSession(id)
 	if err != nil {
 		writeError(w, 404, "Conversation not found")
 		return
@@ -747,7 +748,7 @@ func (s *Server) changeModel(w http.ResponseWriter, r *http.Request) {
 	lock := value.(*sync.Mutex)
 	lock.Lock()
 	defer lock.Unlock()
-	session, err := s.History.Load(id)
+	session, err := s.loadSession(id)
 	if err != nil {
 		writeError(w, http.StatusNotFound, "Conversation not found")
 		return

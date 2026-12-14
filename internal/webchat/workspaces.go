@@ -1,0 +1,116 @@
+package webchat
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	pisession "github.com/iamcheyan/hoshi/internal/session"
+	"github.com/iamcheyan/hoshi/internal/store"
+)
+
+// Include the configured directory and the standard per-project directories.
+// Never infer a sessions root from the parent of a custom directory.
+func (s *Server) sessionDirs() ([]string, error) {
+	dirs := []string{s.History.PiDir}
+	root := pisession.SessionsRoot("")
+	entries, err := os.ReadDir(root)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	for _, entry := range entries {
+		dir := filepath.Join(root, entry.Name())
+		if entry.IsDir() && dir != filepath.Clean(s.History.PiDir) {
+			dirs = append(dirs, dir)
+		}
+	}
+	return dirs, nil
+}
+
+func (s *Server) allSessions() ([]store.Session, error) {
+	if s.History.PiDir == "" {
+		return s.History.List("")
+	}
+	if !s.History.Enabled {
+		return nil, nil
+	}
+	dirs, err := s.sessionDirs()
+	if err != nil {
+		return nil, err
+	}
+	var rows []store.Session
+	seen := map[string]bool{}
+	for _, dir := range dirs {
+		h := s.History
+		h.PiDir = dir
+		items, err := h.ListResumeSummaries(nil)
+		if err != nil {
+			return nil, err
+		}
+		for _, item := range items {
+			if item.ExternalPi || seen[item.ID] {
+				continue
+			}
+			seen[item.ID] = true
+			item.Turns = nil
+			rows = append(rows, item)
+		}
+	}
+	sort.SliceStable(rows, func(i, j int) bool { return rows[i].Updated > rows[j].Updated })
+	return rows, nil
+}
+
+// Only accept complete IDs from local Hoshi-owned files. External Pi sessions
+// have their own opt-in, read-only API.
+func (s *Server) loadSession(id string) (store.Session, error) {
+	if s.History.PiDir == "" {
+		return s.History.Load(id)
+	}
+	if !s.History.Enabled || id == "" {
+		return store.Session{}, os.ErrNotExist
+	}
+	dirs, err := s.sessionDirs()
+	if err != nil {
+		return store.Session{}, err
+	}
+	for _, dir := range dirs {
+		entries, err := os.ReadDir(dir)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return store.Session{}, err
+		}
+		for _, entry := range entries {
+			if !entry.Type().IsRegular() || !strings.HasSuffix(entry.Name(), ".jsonl") {
+				continue
+			}
+			path := filepath.Join(dir, entry.Name())
+			header, ok := pisession.ReadHeader(path)
+			if !ok || header.ID != id {
+				continue
+			}
+			session, err := store.OpenPiPath(path)
+			if err != nil {
+				return store.Session{}, err
+			}
+			if !session.ExternalPi && session.ID == id {
+				return session, nil
+			}
+		}
+	}
+	return store.Session{}, os.ErrNotExist
+}
+
+func (s *Server) deleteConversation(id string) error {
+	if s.History.PiDir == "" {
+		return s.History.Delete(id)
+	}
+	session, err := s.loadSession(id)
+	if err != nil {
+		return err
+	}
+	return os.Remove(session.Pi.Path())
+}

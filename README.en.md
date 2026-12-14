@@ -72,7 +72,7 @@ Type `/model` at any time to switch models.
 | **Task Queue** | Keep typing while generating; queued messages are injected at tool boundaries (steer / follow-up timing) |
 | **Plugin System** | JSON manifest, ships with `xerj` |
 | **Session Persistence** | Pi v3 JSONL with branching, fork, and `/history` search-and-resume |
-| **Web Chat** | `hoshi --web`, zero extra dependencies |
+| **Web Chat** | Use `Space w` or `/web start` to start a local background service, `/web status` to see its address and `/web stop` to stop it. Browse chats across workspaces and open one to see its directory. No tools are enabled. |
 | **Provider Auto-discovery** | Detects API keys in environment variables, queries model lists in parallel |
 | **Web Search** | Tavily · Brave · SearXNG |
 | **ECO Mode** | `/eco` adds adaptive context compaction for small local models |

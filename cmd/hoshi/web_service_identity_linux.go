@@ -17,7 +17,7 @@ func isOwnedWebService(state webServiceState) bool {
 		return false
 	}
 	args := bytes.Split(bytes.TrimSuffix(data, []byte{0}), []byte{0})
-	if len(args) != 4 || string(args[1]) != "--web" || string(args[2]) != "--web-addr" || string(args[3]) != state.Address {
+	if len(args) != 3 || string(args[1]) != webServiceCommand || string(args[2]) != state.Address {
 		return false
 	}
 	exe, err := os.Stat(filepath.Join(root, "exe"))

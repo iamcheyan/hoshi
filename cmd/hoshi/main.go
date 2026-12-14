@@ -34,6 +34,9 @@ var version = "dev"
 func main() { os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)) }
 
 func run(args []string, in *os.File, out, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == webServiceCommand {
+		return runInternalWebService(args[1:], out, stderr)
+	}
 	if len(args) > 0 && args[0] == "auth" {
 		return runAuth(args[1:], out, stderr)
 	}
@@ -60,8 +63,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	}
 	var opt store.Options
 	var startup startupOptions
-	var showVersion, clipboard, current, webMode bool
-	var webAddr string
+	var showVersion, clipboard, current bool
 	var saveImages, stream, toolsFlag, noFullscreen bool
 	var prompt, stdinFlag string
 	flags := flag.NewFlagSet("hoshi", flag.ContinueOnError)
@@ -95,8 +97,6 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	flags.BoolVar(&saveImages, "save-images", false, "save new image bytes; use --save-images=false to disable")
 	flags.BoolVar(&stream, "stream", true, "OpenAI-compatible streaming; use --stream=false for JSON")
 	flags.BoolVar(&clipboard, "check-clipboard", false, "read Windows clipboard image locally and report its size")
-	flags.BoolVar(&webMode, "web", false, "start the local browser chat service")
-	flags.StringVar(&webAddr, "web-addr", "127.0.0.1:8765", "local browser chat listen address")
 	flags.BoolVar(&current, "current-model", false, "print the effective model and exit")
 	flags.BoolVar(&showVersion, "version", false, "print version and exit")
 	flags.BoolVar(&showVersion, "v", false, "print version and exit (shorthand)")
@@ -109,10 +109,6 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
 		}
-		return 2
-	}
-	if webMode && (manageModels || current || clipboard || prompt != "" || stdinFlag != "" || len(positionals) > 0 || startup.print || startup.list || startup.selectsSession() || startup.export != "" || startup.sessionDir != "" || startup.name != "") {
-		fmt.Fprintln(stderr, "--web cannot be combined with one-shot input, session selection, model management, or export flags")
 		return 2
 	}
 	flags.Visit(func(f *flag.Flag) {
@@ -202,7 +198,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		// A pipe is a convenient one-shot input source.
 		stdinFlag = "-"
 	}
-	if !webMode && !current && !manageModels && !startup.list && !interactive && prompt == "" && stdinFlag == "" && len(positionals) == 0 && !startup.print {
+	if !current && !manageModels && !startup.list && !interactive && prompt == "" && stdinFlag == "" && len(positionals) == 0 && !startup.print {
 		fmt.Fprintln(stderr, "hoshi requires an interactive terminal or a message")
 		return 1
 	}
@@ -315,53 +311,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	if !theme.Set(cfg.Theme) {
 		theme.Set("default")
 	}
-	var backend chat.Backend
-	switch cfg.Provider {
-	case chat.XAIProvider:
-		backend = chat.NewStoredXAI(cfg.StateDir, cfg.ResponseTimeout)
-	case chat.CodexProvider:
-		backend = chat.NewStoredCodex(cfg.StateDir, cfg.ResponseTimeout)
-	case chat.NPUProvider:
-		backend = chat.NewNPU(cfg.NPUModelDir, cfg.NPUPython, cfg.Stream)
-	case "bedrock":
-		backend = chat.NewBedrock(cfg.Region, cfg.Profile)
-	default:
-		backend = chat.NewOpenAIWithReadTimeout(cfg.Endpoint, cfg.Stream, cfg.ResponseTimeout)
-	}
-	if webMode {
-		if !h.Enabled {
-			fmt.Fprintln(stderr, "local web chat requires conversation history to be enabled")
-			return 2
-		}
-		if strings.TrimSpace(model) == "" {
-			fmt.Fprintln(stderr, "choose a model with --model or configure one before starting web chat")
-			return 2
-		}
-		if systemSet {
-			cfg.System = startup.system
-		}
-		for _, extra := range startup.appendSystem {
-			text, err := startupSystemText(extra)
-			if err != nil {
-				fmt.Fprintln(stderr, clean(err.Error()))
-				return 2
-			}
-			cfg.System = appendSystemInstruction(cfg.System, text)
-		}
-		server, listener, err := startWebService(cfg, h, backend, model, lang, webAddr)
-		if err != nil {
-			fmt.Fprintln(stderr, clean(err.Error()))
-			return 1
-		}
-		fmt.Fprintf(out, "Local chat available at %s\n", webServiceDetails(listener.Addr().String()))
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-		defer stop()
-		if err := runWebServiceUntil(ctx, server, listener); err != nil {
-			fmt.Fprintln(stderr, clean(err.Error()))
-			return 1
-		}
-		return 0
-	}
+	backend := webServiceBackend(cfg)
 	if current {
 		if openai, ok := backend.(*chat.OpenAI); ok {
 			model = openai.EffectiveModel(model, cfg.Thinking)
@@ -2826,20 +2776,20 @@ func (a *app) command(msg string) bool {
 		}
 		a.runUpdate()
 	case "/web":
-		if len(args) == 0 {
-			a.line(fmt.Sprintf("Web service: %s · %s", a.onOff(a.cfg.WebEnabled), webServiceDetails(a.cfg.WebAddr)))
+		if len(args) == 0 || len(args) == 1 && args[0] == "status" {
+			a.line(a.webServiceStatus())
 			break
 		}
-		if len(args) != 1 || args[0] != "on" && args[0] != "off" {
-			a.line("Usage: /web [on|off]")
+		if len(args) != 1 || args[0] != "start" && args[0] != "stop" && args[0] != "on" && args[0] != "off" {
+			a.line("Usage: /web [start|stop|status]")
 			break
 		}
-		enabled := args[0] == "on"
+		enabled := args[0] == "start" || args[0] == "on"
 		if err := a.setWebServiceEnabled(enabled); err != nil {
 			a.problem(err)
 			break
 		}
-		a.line(fmt.Sprintf("Web service: %s · %s", a.onOff(enabled), webServiceDetails(a.cfg.WebAddr)))
+		a.line(a.webServiceStatus())
 	case "/config":
 		if len(args) != 0 {
 			bad()

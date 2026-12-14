@@ -33,6 +33,6 @@ func isOwnedWebService(state webServiceState) bool {
 	if err != nil || !os.SameFile(actual, expected) {
 		return false
 	}
-	suffix := " --web --web-addr " + state.Address
+	suffix := " " + webServiceCommand + " " + state.Address
 	return strings.HasSuffix(process.CommandLine, suffix)
 }

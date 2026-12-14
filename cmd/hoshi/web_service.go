@@ -1,10 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -26,12 +28,24 @@ func startWebService(cfg store.Settings, history store.Store, backend chat.Backe
 	}
 	localModel := chat.NewOpenAIWithReadTimeout("http://localhost:11434/v1/chat/completions", cfg.Stream, cfg.ResponseTimeout)
 	voice := webchat.NewLocalVoice()
-	home, _ := os.UserHomeDir()
 	cwd, _ := os.Getwd()
-	piRoot := piProjectRoot(home, cwd)
+	piRoots := piSessionRoots(cwd)
 	prefs := store.Store{Root: cfg.StateDir, Enabled: history.Enabled}
 	provider := piProviderForSettings(cfg)
-	server := &http.Server{Addr: addr, Handler: (&webchat.Server{Provider: provider, API: piProviderAPI(provider), PiRunSettings: cfg.PiRun, ASR: voice, TTS: voice, History: history, Backend: backend, LocalModelBackend: localModel, ListLocalModels: localModel.ListModels, ListPiSessions: func() []store.Session { return listPiSessions(piRoot) }, LoadPiSession: func(id string) (store.Session, error) { return loadPiSession(piRoot, id) }, UpdatePiSessions: func(enabled bool) error {
+	server := &http.Server{Addr: addr, Handler: (&webchat.Server{Provider: provider, API: piProviderAPI(provider), PiRunSettings: cfg.PiRun, ASR: voice, TTS: voice, History: history, Backend: backend, LocalModelBackend: localModel, ListLocalModels: localModel.ListModels, ListPiSessions: func() []store.Session {
+		var sessions []store.Session
+		for _, root := range piRoots {
+			sessions = append(sessions, listPiSessions(root)...)
+		}
+		return sessions
+	}, LoadPiSession: func(id string) (store.Session, error) {
+		for _, root := range piRoots {
+			if s, err := loadPiSession(root, id); err == nil {
+				return s, nil
+			}
+		}
+		return store.Session{}, os.ErrNotExist
+	}, UpdatePiSessions: func(enabled bool) error {
 		return prefs.UpdateRuntimePreferences(func(p *store.RuntimePreferences) error { p.WebPiSessions = &enabled; return nil })
 	}, PiSessionsSetting: func() (bool, error) {
 		p, err := prefs.RuntimePreferences()
@@ -121,14 +135,43 @@ func startDetachedWebService(cfg store.Settings, history store.Store, backend ch
 	if webServiceRunning(cfg) {
 		return nil
 	}
-	cmd := exec.Command(webServiceExecutable(), "--web", "--web-addr", cfg.WebAddr)
-	cmd.Stdin = nil
-	cmd.Stdout = nil
-	cmd.Stderr = nil
+	payload, err := json.Marshal(webServiceLaunch{Settings: cfg, History: history, Model: model, Language: lang})
+	if err != nil {
+		return err
+	}
+	cmd := exec.Command(webServiceExecutable(), webServiceCommand, cfg.WebAddr)
+	detachWebServiceProcess(cmd)
+	cmd.Stdin = bytes.NewReader(payload)
+	ready, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	return saveWebServiceState(cfg, webServiceState{PID: cmd.Process.Pid, Address: cfg.WebAddr})
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	started := make(chan bool, 1)
+	go func() {
+		var marker [1]byte
+		_, err := io.ReadFull(ready, marker[:])
+		started <- err == nil && marker[0] == '1'
+	}()
+	select {
+	case ok := <-started:
+		if !ok {
+			_ = cmd.Process.Kill()
+			return errors.New("web service failed to start (check model, history, and listen address)")
+		}
+	case <-time.After(10 * time.Second):
+		_ = cmd.Process.Kill()
+		return errors.New("web service startup timed out")
+	}
+	if err := saveWebServiceState(cfg, webServiceState{PID: cmd.Process.Pid, Address: cfg.WebAddr}); err != nil {
+		_ = cmd.Process.Kill()
+		return err
+	}
+	return nil
 }
 
 func stopDetachedWebService(cfg store.Settings) error {

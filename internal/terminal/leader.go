@@ -28,7 +28,7 @@ type leaderShortcut struct{ key, name, icon string }
 var leaderShortcuts = []leaderShortcut{
 	{" ", "model", "󰚩"}, {"h", "harness", "󰒓"}, {"l", "lang", "󰗊"},
 	{"n", "new", "󰐕"}, {"r", "resume", "󰁯"}, {"s", "settings", "󰒓"},
-	{"t", "thinking", "󰧑"}, {"k", "queue", "󰃭"}, {"i", "session", "󰋼"}, {"a", "login", "󰌆"},
+	{"t", "thinking", "󰧑"}, {"k", "queue", "󰃭"}, {"i", "session", "󰋼"}, {"a", "login", "󰌆"}, {"w", "web", "󰖟"},
 }
 
 func leaderText(lang, en, zh, ja string) string {

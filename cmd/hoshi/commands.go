@@ -59,7 +59,7 @@ func (a *app) slashCommands() []slashCommand {
 		{"/clean", a.tr("干净模式（收缩工具调用）", "Clean mode (collapse tool calls)", "クリーンモード（ツール呼び出しを折りたたむ）") + " [" + a.onOff(a.chatWindow != nil && a.chatWindow.FocusedTools()) + "]", nil},
 		{"/index", a.tr("工作区检索", "Workspace search", "ワークスペース検索") + " [" + indexState + "]", []string{"enable", "disable", "status", "build", "clear"}},
 		{"/plugins", a.tr("安装、启用或停用插件", "Install, enable or disable plugins", "プラグインの導入・有効化・無効化"), nil},
-		{"/web", a.tr("本地网页聊天服务", "Local web chat service", "ローカルWebチャット") + " [" + a.onOff(a.cfg.WebEnabled) + "]", []string{"on", "off"}},
+		{"/web", a.tr("本地网页聊天服务", "Local web chat service", "ローカルWebチャット"), []string{"start", "stop", "status"}},
 		{"/update", a.tr("检查并安装最新版本", "Check for and install the latest release", "最新版を確認・インストール"), nil},
 		{"/clear", a.tr("清屏，保留会话", "Clear screen, keep session", "画面を消去して会話を保持"), nil},
 		{"/history", a.tr("搜索会话", "Search sessions", "会話を検索"), nil},
@@ -314,15 +314,12 @@ func (a *app) commandOptions(command string, args []string) ([]string, bool) {
 		}
 		return []string{modes[idx]}, true
 	case "/web":
-		modes := []string{"on", "off"}
-		current := 1
-		if a.cfg.WebEnabled {
-			current = 0
-		}
-		idx, err := a.editor.SelectSetting(a.tr("本地网页聊天服务", "Local web chat service", "ローカル Web チャット")+" · "+a.onOff(a.cfg.WebEnabled)+" · "+webServiceDetails(a.cfg.WebAddr), []string{
-			"on · " + a.tr("开启", "Start", "開始"),
-			"off · " + a.tr("关闭", "Stop", "停止"),
-		}, current)
+		modes := []string{"start", "stop", "status"}
+		idx, err := a.editor.SelectSetting(a.webServiceStatus(), []string{
+			"start · " + a.tr("开启", "Start", "開始"),
+			"stop · " + a.tr("关闭", "Stop", "停止"),
+			"status · " + a.tr("查看状态", "Status", "状態を確認"),
+		}, 2)
 		if err != nil || idx < 0 || idx >= len(modes) {
 			return nil, false
 		}
@@ -828,7 +825,7 @@ func (a *app) settingsMenu() {
 			{"/harness", a.tr("工具权限", "Tool permissions", "ツール権限"), a.harnessMode()},
 			{"/style", a.tr("回答风格", "Response style", "回答スタイル"), a.styleLabel(a.cfg.Style)},
 			{"/plugins", a.tr("插件", "Plugins", "プラグイン"), ""},
-			{"/web", a.tr("本地网页聊天", "Local web chat", "ローカル Web チャット"), a.onOff(a.cfg.WebEnabled)},
+			{"/web", a.tr("本地网页聊天", "Local web chat", "ローカル Web チャット"), a.onOff(webServiceRunning(a.cfg))},
 			{"/lang", a.tr("界面语言", "Language", "表示言語"), a.lang},
 			{"/theme", a.tr("配色主题", "Color theme", "カラーテーマ"), a.cfg.Theme},
 			{"/config", a.tr("查看配置", "View configuration", "設定内容を表示"), ""},

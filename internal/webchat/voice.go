@@ -108,7 +108,7 @@ func (s *Server) voiceTurn(w http.ResponseWriter, r *http.Request) {
 	lock := lockValue.(*sync.Mutex)
 	lock.Lock()
 	defer lock.Unlock()
-	session, err := s.History.Load(id)
+	session, err := s.loadSession(id)
 	if err != nil {
 		writeError(w, http.StatusNotFound, "会话不存在")
 		return
