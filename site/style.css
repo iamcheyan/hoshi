@@ -6,4 +6,35 @@
 @media(max-width:390px){header,main,footer{width:calc(100% - 24px)}nav{gap:7px;font-size:10px}.hero{padding-top:40px}.term-body{padding:17px 12px}.term-status{font-size:8px}.compression{grid-template-columns:1fr 62px 1fr}.model-map{grid-template-columns:1fr 38px 1fr}.bento-grid article{padding:13px}}
 body:not(.terminal-site){margin:0;background:var(--bg);color:var(--ink);font:15px/1.7 var(--serif)}
 @media(max-width:720px){.hero{grid-template-columns:minmax(0,1fr)}.terminal-demo,.hero-copy{min-width:0}.term-body{overflow-wrap:anywhere}header{height:auto;min-height:58px;gap:10px;padding:10px 0;align-items:flex-start}nav{justify-content:flex-end;flex-wrap:wrap}.language{flex-wrap:wrap}}
-@media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;transition-duration:.01ms!important}}
+/* Theme-aware controls and scrollbars shared by the landing page and guides. */
+html{scrollbar-color:var(--ridge) var(--well);scrollbar-width:thin}
+*{scrollbar-color:var(--ridge) var(--well)}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-track{background:var(--well)}
+::-webkit-scrollbar-thumb{background:var(--ridge);border:2px solid var(--well);border-radius:8px}
+::-webkit-scrollbar-thumb:hover{background:var(--sub)}
+::-webkit-scrollbar-corner{background:var(--well)}
+.language button,.eco-button{appearance:none;display:inline-flex;align-items:center;justify-content:center;gap:.45em;transition:background-color .2s,color .2s,border-color .2s,transform .2s}
+.language button:hover{border-color:var(--accent);color:var(--accent)}
+.eco-button:hover{background:color-mix(in srgb,var(--eco) 12%,var(--panel))}
+.eco-button.on:hover{background:var(--eco);color:#091412}
+a:focus-visible,button:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.eco-button:focus-visible{outline-color:var(--eco)}
+.button:hover{color:#11150c;filter:brightness(1.08)}
+.button:active,.language button:active,.eco-button:active{transform:translateY(1px)}
+.context-result{transition:color .35s ease}
+.context-result>span{transition:opacity .35s ease,border-color .35s ease,background-color .35s ease,transform .35s ease}
+.context-result.active>span{border-color:color-mix(in srgb,var(--eco) 55%,var(--line));background:color-mix(in srgb,var(--eco) 8%,var(--panel))}
+.context-result.active>span:nth-of-type(2){transform:translateX(4px)}
+@media(max-width:720px){
+  .language button{width:44px;height:44px}
+  nav a,.language a{min-height:44px;display:inline-flex;align-items:center}
+  .eco-button{min-height:44px}
+  .actions{flex-wrap:wrap;gap:14px 24px}
+  .actions a,.install a{min-height:44px;display:inline-flex;align-items:center}
+  .vim-log{min-width:0;overflow-wrap:anywhere}
+  .model-map>div:not(.switch-line){min-width:0;overflow-wrap:anywhere}
+}
+@media(max-width:390px){.compression{grid-template-columns:minmax(0,1fr) minmax(62px,auto) minmax(0,1fr)}.context-stack,.context-result{min-width:0;overflow-wrap:anywhere}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation:none!important;transition:none!important}}
+@media(forced-colors:active){.language button,.eco-button,.button{border:1px solid ButtonText}.eco-button.on{outline:2px solid Highlight;outline-offset:2px}}
