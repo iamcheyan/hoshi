@@ -102,6 +102,10 @@ func TestMCPResourceAndError(t *testing.T) {
 			t.Fatalf("%s: %s %v", tc.name, out.Text, err)
 		}
 	}
+	result, err := m.callMCPResult(context.Background(), chat.ToolCall{Name: "mcp__test__fail", Arguments: `{"value":"x"}`})
+	if err != nil || !result.IsError || len(result.Content) != 1 {
+		t.Fatalf("raw result=%+v err=%v", result, err)
+	}
 	out, err := m.call(context.Background(), chat.ToolCall{Name: "mcp__test__fail", Arguments: `{"value":"x"}`})
 	if err == nil || !out.StructuredError || !strings.Contains(out.Text, "denied") {
 		t.Fatalf("%+v %v", out, err)

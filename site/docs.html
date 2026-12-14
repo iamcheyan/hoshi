@@ -12,12 +12,12 @@
 <p class="eyebrow">hoshi · <span data-i18n="manual">配置手册</span></p><h1 data-i18n="title">hoshi 配置手册</h1><p class="lede" data-i18n="intro">从一个可运行的配置开始，逐项了解模型、会话、图片和命令行参数。</p>
 <nav class="contents" aria-label="Providers"><a href="#cloud"><span data-en="Cloud providers" data-ja="クラウドプロバイダー">云端供应商</span></a><a href="#ollama">Ollama</a><a href="#npu">Intel NPU</a><a href="#bedrock">AWS Bedrock</a></nav>
 <section id="cloud">
-<h2 data-en="Automatic provider discovery" data-ja="クラウドプロバイダーの自動検出">自动识别云端供应商</h2>
+<h2 id="cloud-heading" data-en="Automatic provider discovery" data-ja="クラウドプロバイダーの自動検出">自动识别云端供应商</h2>
 <p data-en="Export your provider key before starting hoshi, then run hoshi model. Use /model during a chat. Load and export keys stored in ~/.env with your shell or direnv first." data-ja="シェルでキーを export して hoshi model を実行します。会話中は /model で切り替えます。~/.env のキーは先にシェルまたは direnv で読み込み、環境変数として渡してください。">在启动 hoshi 的终端导出供应商密钥，再运行 hoshi model 查看模型。会话中可用 /model 切换。如果密钥保存在 ~/.env，请先通过 shell 或 direnv 加载并导出。</p>
 <pre><code>export OPENAI_API_KEY=&quot;&lt;your-api-key&gt;&quot;
 hoshi model</code></pre>
 <p data-en="The key alone enables discovery. For a custom base URL, include its version path, e.g. https://api.openai.com/v1. Use a trusted address because it receives the key." data-ja="通常はキーだけで検出できます。接続先を変更するときは https://api.openai.com/v1 のようにバージョンのパスも含めます。キーが送信されるため、信頼できる URL を指定してください。">通常只需密钥。自定义地址时保留版本路径，例如 https://api.openai.com/v1。请填写可信地址，密钥将随请求发送给该服务。</p>
-<div class="provider-scroll" tabindex="0"><table><thead><tr><th data-en="Provider" data-ja="プロバイダー">供应商</th><th data-en="API key" data-ja="API キー">密钥变量</th><th data-en="Base URL (optional)" data-ja="接続先（任意）">服务地址（可选）</th></tr></thead><tbody>
+<div class="provider-scroll" role="region" aria-labelledby="cloud-heading" tabindex="0"><table><thead><tr><th data-en="Provider" data-ja="プロバイダー">供应商</th><th data-en="API key" data-ja="API キー">密钥变量</th><th data-en="Base URL (optional)" data-ja="接続先（任意）">服务地址（可选）</th></tr></thead><tbody>
 <tr><th scope="row">Anthropic</th><td><code>ANTHROPIC_API_KEY</code></td><td><code>ANTHROPIC_BASE_URL</code></td></tr>
 <tr><th scope="row">OpenAI</th><td><code>OPENAI_API_KEY</code></td><td><code>OPENAI_BASE_URL</code></td></tr>
 <tr><th scope="row">Gemini</th><td><code>GEMINI_API_KEY</code></td><td><code>GEMINI_BASE_URL</code></td></tr>

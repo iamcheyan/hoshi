@@ -16,6 +16,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/iamcheyan/hoshi/internal/chat"
@@ -99,6 +100,7 @@ type mcpTool struct {
 	timeout time.Duration
 }
 type mcpManager struct {
+	deferredMu  sync.Mutex
 	sessions    []*mcp.ClientSession
 	tools       map[string]mcpTool
 	definitions []chat.ToolDefinition
@@ -567,35 +569,9 @@ func (m *mcpManager) call(ctx context.Context, call chat.ToolCall) (chat.ToolOut
 	if strings.HasPrefix(call.Name, "list_mcp_resource") || call.Name == "read_mcp_resource" {
 		return m.callResource(ctx, call)
 	}
-	t, ok := m.tools[call.Name]
-	if !ok {
-		return chat.ToolOutput{}, errors.New("unknown MCP tool")
-	}
-	var args map[string]any
-	if json.Unmarshal([]byte(call.Arguments), &args) != nil || args == nil {
-		return chat.ToolOutput{}, errors.New("invalid MCP arguments")
-	}
-	ctx, cancel := context.WithTimeout(ctx, t.timeout)
-	defer cancel()
-	// A server may withdraw tools after discovery. Never invoke a stale tool
-	// when it advertises list-change notifications, even within the same turn.
-	if caps := t.session.InitializeResult().Capabilities.Tools; caps != nil && caps.ListChanged {
-		found := false
-		for tool, err := range t.session.Tools(ctx, nil) {
-			if err != nil {
-				return chat.ToolOutput{}, fmt.Errorf("MCP tool list refresh failed: %w", err)
-			}
-			if tool.Name == t.name {
-				found = true
-			}
-		}
-		if !found {
-			return chat.ToolOutput{}, errors.New("MCP tool is no longer available")
-		}
-	}
-	result, err := t.session.CallTool(ctx, &mcp.CallToolParams{Name: t.name, Arguments: args})
+	result, err := m.callMCPResult(ctx, call)
 	if err != nil {
-		return chat.ToolOutput{}, fmt.Errorf("MCP tool call failed: %w", err)
+		return chat.ToolOutput{}, err
 	}
 	b, err := json.Marshal(result)
 	if err != nil {
@@ -606,6 +582,42 @@ func (m *mcpManager) call(ctx context.Context, call chat.ToolCall) (chat.ToolOut
 		return out, errors.New("MCP tool returned an error")
 	}
 	return out, nil
+}
+
+// callMCPResult retains the complete protocol result, including isError, for
+// callers that need to handle tool errors as values rather than Go errors.
+func (m *mcpManager) callMCPResult(ctx context.Context, call chat.ToolCall) (*mcp.CallToolResult, error) {
+	t, ok := m.tools[call.Name]
+	if !ok {
+		return nil, errors.New("unknown MCP tool")
+	}
+	var args map[string]any
+	if json.Unmarshal([]byte(call.Arguments), &args) != nil || args == nil {
+		return nil, errors.New("invalid MCP arguments")
+	}
+	ctx, cancel := context.WithTimeout(ctx, t.timeout)
+	defer cancel()
+	// A server may withdraw tools after discovery. Never invoke a stale tool
+	// when it advertises list-change notifications, even within the same turn.
+	if caps := t.session.InitializeResult().Capabilities.Tools; caps != nil && caps.ListChanged {
+		found := false
+		for tool, err := range t.session.Tools(ctx, nil) {
+			if err != nil {
+				return nil, fmt.Errorf("MCP tool list refresh failed: %w", err)
+			}
+			if tool.Name == t.name {
+				found = true
+			}
+		}
+		if !found {
+			return nil, errors.New("MCP tool is no longer available")
+		}
+	}
+	result, err := t.session.CallTool(ctx, &mcp.CallToolParams{Name: t.name, Arguments: args})
+	if err != nil {
+		return nil, fmt.Errorf("MCP tool call failed: %w", err)
+	}
+	return result, nil
 }
 
 // callResource exposes only resources from explicitly enabled, non-hidden servers.

@@ -19,6 +19,8 @@ func (m *mcpManager) search(call chat.ToolCall) (chat.ToolOutput, error) {
 	if json.Unmarshal([]byte(call.Arguments), &args) != nil || strings.TrimSpace(args.Query) == "" {
 		return chat.ToolOutput{}, errors.New("query is required")
 	}
+	m.deferredMu.Lock()
+	defer m.deferredMu.Unlock()
 	terms := strings.Fields(strings.ToLower(args.Query))
 	names := make([]string, 0, len(m.deferred))
 	for name, def := range m.deferred {
@@ -44,6 +46,8 @@ func (m *mcpManager) search(call chat.ToolCall) (chat.ToolOutput, error) {
 }
 
 func (m *mcpManager) restoreTools(messages []pimsg.Message) {
+	m.deferredMu.Lock()
+	defer m.deferredMu.Unlock()
 	if system := pimsg.CurrentSystemMessage(messages); system != nil {
 		for _, tool := range system.ToolsAdded {
 			if _, ok := m.deferred[tool.Name]; ok {
@@ -54,6 +58,8 @@ func (m *mcpManager) restoreTools(messages []pimsg.Message) {
 }
 
 func (m *mcpManager) activeDefinitions() []chat.ToolDefinition {
+	m.deferredMu.Lock()
+	defer m.deferredMu.Unlock()
 	names := make([]string, 0, len(m.active))
 	for name := range m.active {
 		names = append(names, name)

@@ -90,13 +90,25 @@ func saveMCPOAuth(path string, s mcpOAuthSession) error {
 }
 
 type mcpOAuthSource struct {
-	mu     sync.Mutex
-	path   string
-	config oauth2.Config
-	token  *oauth2.Token
-	dirty  bool
-	marker string
-	client *http.Client
+	mu      sync.Mutex
+	path    string
+	config  oauth2.Config
+	token   *oauth2.Token
+	dirty   bool
+	marker  string
+	client  *http.Client
+	syncDir func(string) error
+}
+
+// mcpOAuthTrackingTransport records whether the refresh could have reached a server.
+type mcpOAuthTrackingTransport struct {
+	base   http.RoundTripper
+	called bool
+}
+
+func (t *mcpOAuthTrackingTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	t.called = true
+	return t.base.RoundTrip(r)
 }
 
 func (s *mcpOAuthSource) Token() (*oauth2.Token, error) {
@@ -111,6 +123,10 @@ func (s *mcpOAuthSource) Token() (*oauth2.Token, error) {
 	}
 	defer lock.Unlock()
 	markerPath := s.path + ".refreshing"
+	syncDir := s.syncDir
+	if syncDir == nil {
+		syncDir = syncMCPOAuthDir
+	}
 	marker, markerErr := os.ReadFile(markerPath)
 	if markerErr != nil && !errors.Is(markerErr, os.ErrNotExist) {
 		return nil, markerErr
@@ -118,8 +134,42 @@ func (s *mcpOAuthSource) Token() (*oauth2.Token, error) {
 	if markerErr == nil && (!s.dirty || string(marker) != s.marker) {
 		return nil, errors.New("OAuth refresh interrupted; log in again to recover")
 	}
-	if s.dirty && markerErr != nil {
-		return nil, errors.New("OAuth session changed; reload it")
+	if s.dirty && errors.Is(markerErr, os.ErrNotExist) {
+		// The marker may already have been removed before its directory sync
+		// failed. Only finish that sync if the saved session is still ours.
+		data, err := os.ReadFile(s.path)
+		var saved mcpOAuthSession
+		if err != nil || json.Unmarshal(data, &saved) != nil {
+			return nil, errors.New("OAuth session changed; reload it")
+		}
+		want, wantErr := json.Marshal(mcpOAuthSession{s.config, s.token})
+		got, gotErr := json.Marshal(saved)
+		if wantErr != nil || gotErr != nil || string(want) != string(got) {
+			return nil, errors.New("OAuth session changed; reload it")
+		}
+		if err := syncDir(filepath.Dir(s.path)); err != nil {
+			return nil, err
+		}
+		s.dirty = false
+		s.marker = ""
+	}
+	if s.dirty && markerErr == nil {
+		// Complete the previous rotation before a short-lived token can trigger
+		// another refresh, which would otherwise overwrite the recovery marker.
+		if err := saveMCPOAuth(s.path, mcpOAuthSession{s.config, s.token}); err != nil {
+			return nil, err
+		}
+		if err := syncDir(filepath.Dir(s.path)); err != nil {
+			return nil, err
+		}
+		if err := os.Remove(markerPath); err != nil {
+			return nil, err
+		}
+		if err := syncDir(filepath.Dir(s.path)); err != nil {
+			return nil, err
+		}
+		s.dirty = false
+		s.marker = ""
 	}
 	if !s.dirty {
 		data, err := os.ReadFile(s.path)
@@ -154,15 +204,25 @@ func (s *mcpOAuthSource) Token() (*oauth2.Token, error) {
 			err = closeErr
 		}
 		if err != nil {
-			return nil, err
+			return nil, errors.Join(err, s.removeUnsentMarker(markerPath, syncDir))
 		}
-		if err = syncMCPOAuthDir(filepath.Dir(s.path)); err != nil {
-			return nil, err
+		if err = syncDir(filepath.Dir(s.path)); err != nil {
+			return nil, errors.Join(err, s.removeUnsentMarker(markerPath, syncDir))
 		}
 	}
-	ctx := context.WithValue(context.Background(), oauth2.HTTPClient, client)
+	trackedClient := *client
+	base := trackedClient.Transport
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	tracker := &mcpOAuthTrackingTransport{base: base}
+	trackedClient.Transport = tracker
+	ctx := context.WithValue(context.Background(), oauth2.HTTPClient, &trackedClient)
 	t, err := s.config.TokenSource(ctx, s.token).Token()
 	if err != nil {
+		if s.marker != "" && !s.dirty && !tracker.called {
+			err = errors.Join(err, s.removeUnsentMarker(markerPath, syncDir))
+		}
 		return nil, err
 	}
 	if !reflect.DeepEqual(t, s.token) || s.dirty || s.marker != "" {
@@ -171,13 +231,13 @@ func (s *mcpOAuthSource) Token() (*oauth2.Token, error) {
 		if err := saveMCPOAuth(s.path, mcpOAuthSession{s.config, t}); err != nil {
 			return nil, err
 		}
-		if err := syncMCPOAuthDir(filepath.Dir(s.path)); err != nil {
+		if err := syncDir(filepath.Dir(s.path)); err != nil {
 			return nil, err
 		}
 		if err := os.Remove(markerPath); err != nil {
 			return nil, err
 		}
-		if err := syncMCPOAuthDir(filepath.Dir(s.path)); err != nil {
+		if err := syncDir(filepath.Dir(s.path)); err != nil {
 			return nil, err
 		}
 		s.dirty = false
@@ -185,6 +245,14 @@ func (s *mcpOAuthSource) Token() (*oauth2.Token, error) {
 	}
 	return t, nil
 }
+func (s *mcpOAuthSource) removeUnsentMarker(path string, syncDir func(string) error) error {
+	if err := os.Remove(path); err != nil {
+		return err
+	}
+	s.marker = ""
+	return syncDir(filepath.Dir(s.path))
+}
+
 func mcpOAuthClient(endpoint string, base http.RoundTripper) (*http.Client, error) {
 	path, err := mcpOAuthPath(endpoint)
 	if err != nil {
