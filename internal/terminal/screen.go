@@ -23,47 +23,50 @@ const (
 )
 
 type screen struct {
-	out                                          io.Writer
-	fd                                           int
-	rows                                         int
-	row, col                                     int
-	bottom                                       func(int) []string
-	top                                          func(int) []string
-	anchor                                       *bottomAnchor
-	color                                        bool
-	placeholder                                  string
-	busySuffix                                   string
-	promptOnSubmit                               bool
-	transcriptOutput                             bool
-	composerFocus                                bool
-	passiveCursor, steadyCursor                  bool
-	suggestions                                  []Completion
-	selected                                     int
-	menuRows                                     int
-	popupTop, popupLeft, popupWidth, popupHeight int
-	popupScroll, popupContentHeight              int
-	popupRows                                    []string
-	popupDetail                                  string
-	popupPinFirst                                bool
-	popupLarge                                   bool
-	popupCurrent                                 string
-	popupLargeDrawn                              bool
-	popupRight                                   bool
-	popupHeaders                                 []string
-	popupSessionColumns                          bool
-	popupChoices                                 []Choice
-	popupTitle, popupControls, popupSearchHint   string
-	popupListOffset                              int
-	popupTabs                                    [2]string
-	popupFavoriteTab                             bool
-	popupQuery                                   string
-	composerRows                                 []string
-	frameInvalidation                            uint64
-	lastWidth, lastHeight                        int
-	restore                                      func()
-	restoreRegion                                func(top, left, width, height int)
-	paintOverlay                                 func(top, left int, rows []string)
-	paintBody                                    func()
+	out                                           io.Writer
+	fd                                            int
+	rows                                          int
+	row, col                                      int
+	bottom                                        func(int) []string
+	top                                           func(int) []string
+	anchor                                        *bottomAnchor
+	color                                         bool
+	placeholder                                   string
+	busySuffix                                    string
+	promptOnSubmit                                bool
+	transcriptOutput                              bool
+	composerFocus                                 bool
+	passiveCursor, steadyCursor                   bool
+	suggestions                                   []Completion
+	selected                                      int
+	menuRows                                      int
+	popupTop, popupLeft, popupWidth, popupHeight  int
+	popupScroll, popupContentHeight               int
+	popupRows                                     []string
+	popupDetail                                   string
+	popupPinFirst                                 bool
+	popupLarge                                    bool
+	popupCurrent                                  string
+	popupLargeDrawn                               bool
+	popupRight                                    bool
+	popupHeaders                                  []string
+	popupSessionColumns                           bool
+	popupChoices                                  []Choice
+	popupTitle, popupControls, popupSearchHint    string
+	popupListOffset                               int
+	popupTabs                                     [2]string
+	popupFavoriteTab                              bool
+	popupQuery                                    string
+	composerRows                                  []string
+	selectionStart, selectionEnd                  int
+	expanded, manualScroll                        bool
+	draftTop, draftTotal, draftHeight, draftWidth int
+	frameInvalidation                             uint64
+	lastWidth, lastHeight                         int
+	restore                                       func()
+	restoreRegion                                 func(top, left, width, height int)
+	paintOverlay                                  func(top, left int, rows []string)
+	paintBody                                     func()
 	// header and composer reserve rows outside the scrolling body: the header
 	// sits on top and the composer above the footer. Zero keeps inline mode.
 	header   int
@@ -111,7 +114,8 @@ func (s *screen) redraw(lead string, cells []cell, cursor int, label func(cell) 
 		composerBG = pal.ComposerFocusBG
 	}
 	width, height := terminalSize(s.fd)
-	if s.lastWidth != 0 && (s.lastWidth != width || s.lastHeight != height) {
+	resized := s.lastWidth != 0 && (s.lastWidth != width || s.lastHeight != height)
+	if resized {
 		s.composerRows = nil
 		s.popupRows = nil
 		s.popupHeight = 0
@@ -127,7 +131,11 @@ func (s *screen) redraw(lead string, cells []cell, cursor int, label func(cell) 
 	if fullscreen {
 		menuHeight := min(5, len(s.suggestions))
 		available := max(1, height-s.header-s.anchorFooterRows()-1)
-		s.composer = min(available, max(1, min(6, len(draftRows)))+menuHeight)
+		if s.expanded {
+			s.composer = available
+		} else {
+			s.composer = min(available, max(1, min(6, len(draftRows)))+menuHeight)
+		}
 	}
 	if s.anchor != nil && !s.anchor.active && s.fd < 0 {
 		height = 30
@@ -138,7 +146,7 @@ func (s *screen) redraw(lead string, cells []cell, cursor int, label func(cell) 
 		oldComposer = s.anchor.composer
 	}
 	height = s.reserve(width, height)
-	if fullscreen && s.anchor != nil && oldComposer != s.anchor.composer {
+	if fullscreen && s.anchor != nil && (resized || oldComposer != s.anchor.composer) {
 		// Cached rows are indexed relative to composerTop, which moves when
 		// the draft grows or shrinks. Identical text at a different absolute
 		// row must still be repainted.
@@ -147,11 +155,52 @@ func (s *screen) redraw(lead string, cells []cell, cursor int, label func(cell) 
 			s.paintBody()
 		}
 	}
-	rows, row, col := layout(lead, cells, cursor, width, label)
-	// Keep the editing cursor visible when the draft exceeds a pane's height.
-	editorHeight := max(1, height)
-	start := max(0, row-editorHeight+1)
+	menuCount := 0
+	if fullscreen {
+		menuCount = min(5, len(s.suggestions), max(0, s.composer-1))
+	}
+	editorHeight := max(1, height-menuCount)
+	layoutWidth := width
+	if fullscreen && width > 3 && len(draftRows) > editorHeight {
+		layoutWidth--
+	}
+	s.draftWidth = layoutWidth
+	rows, row, col := layout(lead, cells, cursor, layoutWidth, label)
+	if s.selectionEnd > s.selectionStart && s.selectionEnd <= len(cells) {
+		_, startRow, startCol := layout(lead, cells, s.selectionStart, layoutWidth, label)
+		_, endRow, endCol := layout(lead, cells, s.selectionEnd, layoutWidth, label)
+		for i := startRow; i <= endRow && i < len(rows); i++ {
+			from, to := 0, ansi.StringWidth(rows[i])
+			if i == startRow {
+				from = startCol
+			}
+			if i == endRow {
+				to = endCol
+			}
+			if to > from {
+				rows[i] = highlightSelection(rows[i], i, i, from, i, to-1)
+			}
+		}
+	}
+	// Wheel scrolling keeps its viewport until the next editing action.
+	if !s.manualScroll {
+		s.draftTop = max(0, row-editorHeight+1)
+	}
+	s.draftTotal, s.draftHeight = len(rows), editorHeight
+	s.draftTop = min(max(0, s.draftTop), max(0, len(rows)-editorHeight))
+	start := s.draftTop
 	rows, row = rows[start:min(start+editorHeight, len(rows))], row-start
+	row = min(max(0, row), editorHeight-1)
+	if fullscreen && layoutWidth < width {
+		thumb, size := scrollbarThumb(start, editorHeight, s.draftTotal)
+		for i := range rows {
+			marker := "│"
+			if i >= thumb && i < thumb+size {
+				marker = "█"
+			}
+			rows[i] += strings.Repeat(" ", max(0, width-1-ansi.StringWidth(rows[i]))) + marker
+		}
+	}
 	if start > 0 && lead == prompt && len(rows) > 0 && strings.HasPrefix(rows[0], ChatIndent) {
 		rows[0] = lead + strings.TrimPrefix(rows[0], ChatIndent)
 	}
@@ -159,7 +208,7 @@ func (s *screen) redraw(lead string, cells []cell, cursor int, label func(cell) 
 	menuStart := 0
 	menuEnd := min(len(s.suggestions), 5)
 	if fullscreen {
-		menuEnd = min(menuEnd, max(0, s.composer-min(6, len(draftRows))))
+		menuEnd = min(menuEnd, menuCount)
 	}
 	menuStart = max(0, min(s.selected-menuEnd+1, len(s.suggestions)-menuEnd))
 	menuEnd += menuStart

@@ -166,6 +166,7 @@ type Editor struct {
 	PaintBody                    func()
 	FrameInvalidation            uint64
 	activeScreen                 *screen
+	composerExpanded             bool
 	topOverlay                   []string
 	anchor                       bottomAnchor
 	mouseStartRow, mouseStartCol int
@@ -174,6 +175,25 @@ type Editor struct {
 	lastWheelEvent               time.Time
 	wheelSuppressedUntil         time.Time
 	readerMouse                  bool
+}
+
+// scrollComposer routes wheel events by position, including at narrow widths.
+func (s *screen) scrollComposer(k key, text string) bool {
+	if (k != keyWheelUp && k != keyWheelDown) || s.anchor == nil || !s.anchor.active {
+		return false
+	}
+	_, y, ok := mousePosition(text)
+	top := s.anchor.height - s.anchor.lines - s.anchor.composer
+	if !ok || y < top || y >= top+s.draftHeight || s.draftTotal <= s.draftHeight {
+		return false
+	}
+	delta := 3
+	if k == keyWheelUp {
+		delta = -delta
+	}
+	s.draftTop = min(max(0, s.draftTop+delta), max(0, s.draftTotal-s.draftHeight))
+	s.manualScroll = true
+	return true
 }
 
 func mousePosition(text string) (int, int, bool) {
@@ -258,6 +278,58 @@ func highlightSelection(row string, line, r1, c1, r2, c2 int) string {
 		selection, state = selection[n:], next
 	}
 	return ansi.Cut(row, 0, start) + selectionStyle + highlighted.String() + "\x1b[0m" + ansi.Cut(row, end, width)
+}
+
+const draftCopyLimit = 1024 * 1024
+
+// copyDraftSelection bounds expansion before constructing the clipboard payload.
+func (e *Editor) copyDraftSelection(cells []cell) {
+	var copied strings.Builder
+	images := false
+	for _, c := range cells {
+		var text string
+		switch {
+		case c.Paste != nil:
+			text = *c.Paste
+		case c.File != nil:
+			text = c.File.Text
+		case c.Image != nil:
+			images = true
+		default:
+			text = c.Text
+		}
+		if len(text) > draftCopyLimit-copied.Len() {
+			e.copyNotice("Copy limit: selection exceeds 1 MiB; nothing copied")
+			return
+		}
+		copied.WriteString(text)
+	}
+	if copied.Len() == 0 {
+		e.copyNotice("Nothing copied: selection contains no text")
+		return
+	}
+	localOK := e.TranscriptCopy != nil && e.TranscriptCopy(copied.String()) == nil
+	_, err := fmt.Fprintf(e.out, "\x1b]52;c;%s\a", base64.StdEncoding.EncodeToString([]byte(copied.String())))
+	message := "Copied locally; OSC52 sent (unconfirmed)"
+	if !localOK && err == nil {
+		message = "Local copy failed; OSC52 sent (unconfirmed)"
+	} else if !localOK {
+		message = "Copy failed: local clipboard and OSC52 write failed"
+	} else if err != nil {
+		message = "Copied locally; OSC52 write failed"
+	}
+	if images {
+		message += "; images excluded"
+	}
+	e.copyNotice(message)
+}
+
+func (e *Editor) copyNotice(message string) {
+	width := 80
+	if e.in != nil {
+		width, _ = terminalSize(int(e.in.Fd()))
+	}
+	fmt.Fprintf(e.out, "\x1b7\x1b[1;1H\x1b[2K%s\x1b8", safeTopLine(message, width))
 }
 
 func (e *Editor) copySelection(text string) {
@@ -690,6 +762,9 @@ func (e *Editor) read(initial []Part, paste func() (chat.Image, error), onError 
 	var suggestions []Completion
 	selected := 0
 	preferredColumn := -1
+	s.expanded = e.composerExpanded
+	defer func() { e.composerExpanded = s.expanded }()
+	selectionAnchor := -1
 	previous, dismissed := "", ""
 	report := func(err error) error {
 		if onError == nil {
@@ -762,6 +837,10 @@ func (e *Editor) read(initial []Part, paste func() (chat.Image, error), onError 
 		selected = min(selected, max(0, len(suggestions)-1))
 		s.suggestions, s.selected = suggestions, selected
 		if interactive {
+			s.selectionStart, s.selectionEnd = 0, 0
+			if selectionAnchor >= 0 && search == nil {
+				s.selectionStart, s.selectionEnd = min(selectionAnchor, d.pos), max(selectionAnchor, d.pos)
+			}
 			lead, view, pos := prompt, d.cells, d.pos
 			if search != nil {
 				lead = prompt + "(reverse search: " + singleLine(search.query) + ") "
@@ -775,19 +854,30 @@ func (e *Editor) read(initial []Part, paste func() (chat.Image, error), onError 
 			}
 			e.PaintTop()
 		}
-		if interactive && e.OnIdle != nil && !e.input.ready(100) {
-			if notice := e.OnIdle(); notice != "" {
-				if err := s.clear(); err != nil {
-					return nil, err
-				}
-				if _, err := fmt.Fprintln(e.out, notice); err != nil {
-					return nil, err
-				}
+		resized := false
+		for interactive && !e.input.hasPending() && !e.input.ready(100) {
+			w, h := terminalSize(fd)
+			if w != s.lastWidth || h != s.lastHeight {
+				resized = true
+				break
 			}
-			// Polling can change notification state even when no chat text is returned.
-			if e.top != nil {
-				e.PaintTop()
+			if e.OnIdle != nil {
+				if notice := e.OnIdle(); notice != "" {
+					if err := s.clear(); err != nil {
+						return nil, err
+					}
+					if _, err := fmt.Fprintln(e.out, notice); err != nil {
+						return nil, err
+					}
+				}
+				if e.top != nil {
+					e.PaintTop()
+				}
+				resized = true // refresh idle-driven UI
+				break
 			}
+		}
+		if resized {
 			continue
 		}
 		k, text, err := e.input.next()
@@ -819,6 +909,17 @@ func (e *Editor) read(initial []Part, paste func() (chat.Image, error), onError 
 		}
 		if k != keyWheelUp && k != keyWheelDown && k != 0x1b {
 			e.wheelSuppressedUntil = time.Time{}
+		}
+		if interactive && !textOnly && k == keyExpandComposer && s.composer > 0 {
+			s.expanded = !s.expanded
+			s.manualScroll = false
+			continue
+		}
+		if s.scrollComposer(k, text) {
+			continue
+		}
+		if k != keyWheelUp && k != keyWheelDown && k != keyIgnore && k != keyFocusIn && k != keyFocusOut {
+			s.manualScroll = false
 		}
 		if e.handleTranscriptMouse(k, text) {
 			continue
@@ -853,6 +954,7 @@ func (e *Editor) read(initial []Part, paste func() (chat.Image, error), onError 
 			continue
 		}
 		if k == 3 { // Ctrl+C
+			selectionAnchor = -1
 			if interactive && !textOnly {
 				d = draft{}
 				s.composerRows = nil
@@ -929,6 +1031,71 @@ func (e *Editor) read(initial []Part, paste func() (chat.Image, error), onError 
 					continue
 				}
 			}
+		}
+		shift := k == keyShiftLeft || k == keyShiftRight || k == keyShiftUp || k == keyShiftDown || k == keyShiftHome || k == keyShiftEnd
+		if shift {
+			if selectionAnchor < 0 {
+				selectionAnchor = d.pos
+			}
+			switch k {
+			case keyShiftLeft:
+				d.pos = max(0, d.pos-1)
+			case keyShiftRight:
+				d.pos = min(len(d.cells), d.pos+1)
+			case keyShiftHome:
+				d.lineStart()
+			case keyShiftEnd:
+				d.lineEnd()
+			case keyShiftUp, keyShiftDown:
+				width, _ := terminalSize(fd)
+				if s.draftWidth > 0 {
+					width = s.draftWidth
+				}
+				direction := -1
+				if k == keyShiftDown {
+					direction = 1
+				}
+				moveDraftVertical(&d, prompt, width, label, direction, &preferredColumn)
+			}
+			if k != keyShiftUp && k != keyShiftDown {
+				preferredColumn = -1
+			}
+			continue
+		}
+		if k == keySelectAll {
+			selectionAnchor, d.pos = 0, len(d.cells)
+			continue
+		}
+		if k == keyCopySelection {
+			if selectionAnchor >= 0 {
+				e.copyDraftSelection(d.cells[min(selectionAnchor, d.pos):max(selectionAnchor, d.pos)])
+			}
+			continue
+		}
+		if selectionAnchor >= 0 {
+			start, end := min(selectionAnchor, d.pos), max(selectionAnchor, d.pos)
+			switch k {
+			case keyText, keyPaste, keyNewline, keyFollowUp, '\t', 8, 127, 4, keyDelete:
+				if start != end {
+					d.deleteRange(start, end)
+					d.pos = start
+					if k == 8 || k == 127 || k == 4 || k == keyDelete {
+						selectionAnchor = -1
+						continue
+					}
+				}
+			case keyLeft, keyRight:
+				if start != end {
+					if k == keyLeft {
+						d.pos = start
+					} else {
+						d.pos = end
+					}
+					selectionAnchor = -1
+					continue
+				}
+			}
+			selectionAnchor = -1
 		}
 		if chord {
 			chord = false
@@ -1091,6 +1258,9 @@ func (e *Editor) read(initial []Part, paste func() (chat.Image, error), onError 
 		case keyUp:
 			previous := h - 1
 			width, _ := terminalSize(fd)
+			if s.draftWidth > 0 {
+				width = s.draftWidth
+			}
 			if moveDraftVertical(&d, prompt, width, label, -1, &preferredColumn) {
 				break
 			}
@@ -1107,6 +1277,9 @@ func (e *Editor) read(initial []Part, paste func() (chat.Image, error), onError 
 			}
 		case keyDown:
 			width, _ := terminalSize(fd)
+			if s.draftWidth > 0 {
+				width = s.draftWidth
+			}
 			if moveDraftVertical(&d, prompt, width, label, 1, &preferredColumn) {
 				break
 			}

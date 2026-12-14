@@ -27,7 +27,7 @@ Linux · macOS · Windows
 
 ### 阅读模式
 
-交互式聊天默认进入 NORMAL，可用 Vim 风格按键浏览对话；按 Enter、`i` 或点击输入区进入 INSERT。按 Esc 回到 NORMAL，保留草稿。滚到末尾只恢复跟随最新内容，不切换模式。NORMAL 中按 `/` 搜索，按 Space 打开命令菜单；生成期间 `Ctrl+C` 中断。更多按键见 [模式说明](docs/modal-interaction.md)和 [Vim 会话浏览手册](https://hoshi.iamcheyan.com/vim.html)。
+交互式聊天默认进入 NORMAL，可用 Vim 风格按键浏览对话；按 Enter、`i` 或点击输入区进入 INSERT。按 Esc 回到 NORMAL，保留草稿。INSERT 中按 `Alt+Z` 展开或收起输入框；长草稿可在输入区用鼠标滚轮滚动，右侧显示滚动条。生成期间也可使用这些操作。`Ctrl+A/E` 仍分别移到行首/行尾，`Ctrl+C` 保持原有清空草稿或中断行为。滚到末尾只恢复跟随最新内容，不切换模式。NORMAL 中按 `/` 搜索，按 Space 打开命令菜单；生成期间 `Ctrl+C` 中断。更多按键见 [模式说明](docs/modal-interaction.md)和 [Vim 会话浏览手册](https://hoshi.iamcheyan.com/vim.html)。
 
 ## HX90 实测 · Qwen4
 

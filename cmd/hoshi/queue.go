@@ -18,6 +18,8 @@ func (a *app) enqueueMessage(parts []terminal.Part, followUp bool) {
 			message.Images = append(message.Images, *part.Image)
 		case part.Paste != nil:
 			text.WriteString(*part.Paste)
+		case part.File != nil:
+			fmt.Fprintf(&text, "\n<file path=%q>\n%s\n</file>\n", part.File.Name, part.File.Text)
 		default:
 			text.WriteString(part.Text)
 		}
@@ -44,20 +46,15 @@ func (a *app) refreshQueueDisplay() {
 func (a *app) restoreQueuedParts() []terminal.Part {
 	a.queueMu.Lock()
 	var parts []terminal.Part
-	for _, followUp := range []bool{false, true} {
-		for _, message := range a.queued {
-			if message.FollowUp != followUp {
-				continue
-			}
-			if len(parts) > 0 {
-				parts = append(parts, terminal.Part{Text: "\n\n"})
-			}
-			if message.Text != "" {
-				parts = append(parts, terminal.Part{Text: message.Text})
-			}
-			for _, image := range message.Images {
-				parts = append(parts, terminal.Part{Image: &image})
-			}
+	for _, message := range a.queued {
+		if len(parts) > 0 {
+			parts = append(parts, terminal.Part{Text: "\n\n"})
+		}
+		if message.Text != "" {
+			parts = append(parts, terminal.Part{Text: message.Text})
+		}
+		for _, image := range message.Images {
+			parts = append(parts, terminal.Part{Image: &image})
 		}
 	}
 	a.queued = nil

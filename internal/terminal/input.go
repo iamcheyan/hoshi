@@ -39,6 +39,15 @@ const (
 	keyWordLeft
 	keyWordRight
 	keyDeleteWordRight
+	keySelectAll
+	keyCopySelection
+	keyExpandComposer
+	keyShiftLeft
+	keyShiftRight
+	keyShiftUp
+	keyShiftDown
+	keyShiftHome
+	keyShiftEnd
 	keyPasteTooLarge
 	keyPaste
 	keyFocusIn
@@ -64,6 +73,12 @@ func (in *input) enqueue(k key, text string) {
 	in.mu.Lock()
 	in.pending = append(in.pending, inputEvent{key: k, text: text})
 	in.mu.Unlock()
+}
+
+func (in *input) hasPending() bool {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	return len(in.pending) > 0
 }
 
 func (in *input) discardPending() {
@@ -119,6 +134,12 @@ func (in *input) escape() (key, string, error) {
 	switch c {
 	case '\r', '\n':
 		return keyFollowUp, "", nil
+	case 'a':
+		return keySelectAll, "", nil
+	case 'c':
+		return keyCopySelection, "", nil
+	case 'z':
+		return keyExpandComposer, "", nil
 	case 'v':
 		return keyBrowse, "", nil
 	case 'b':
@@ -145,6 +166,22 @@ func (in *input) escape() (key, string, error) {
 		if b < 0x40 {
 			params.WriteByte(b)
 			continue
+		}
+		if params.String() == "1;2" {
+			switch b {
+			case 'A':
+				return keyShiftUp, "", nil
+			case 'B':
+				return keyShiftDown, "", nil
+			case 'C':
+				return keyShiftRight, "", nil
+			case 'D':
+				return keyShiftLeft, "", nil
+			case 'H':
+				return keyShiftHome, "", nil
+			case 'F':
+				return keyShiftEnd, "", nil
+			}
 		}
 		var k key
 		switch b {
@@ -191,9 +228,9 @@ func (in *input) escape() (key, string, error) {
 				if e1 == nil && e2 == nil && e3 == nil && x > 0 && y > 0 {
 					switch {
 					case b == 'M' && button&64 != 0 && button&1 == 0:
-						return keyWheelUp, "", nil
+						return keyWheelUp, fields[1] + ";" + fields[2], nil
 					case b == 'M' && button&64 != 0 && button&1 != 0:
-						return keyWheelDown, "", nil
+						return keyWheelDown, fields[1] + ";" + fields[2], nil
 					case button&3 == 0 && b == 'm':
 						return keyMouseRelease, fields[1] + ";" + fields[2], nil
 					case button&3 == 0 && button&32 != 0:

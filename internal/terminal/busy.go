@@ -58,6 +58,9 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 	defer func() { e.closeContextPopup(); e.activeScreen = nil }()
 	paused := false
 	d := newDraft(*saved)
+	s.expanded = e.composerExpanded
+	defer func() { e.composerExpanded = s.expanded }()
+	selectionAnchor := -1
 	defer func() { *saved = d.parts() }()
 	selected, dismissed := 0, ""
 	var menuWait <-chan BusyMenuResult
@@ -143,6 +146,10 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 				s.busySuffix = e.BusyLabel + s.busySuffix
 			}
 		}
+		s.selectionStart, s.selectionEnd = 0, 0
+		if selectionAnchor >= 0 {
+			s.selectionStart, s.selectionEnd = min(selectionAnchor, d.pos), max(selectionAnchor, d.pos)
+		}
 		s.passiveCursor = e.ModalEditing && !s.composerFocus
 		s.steadyCursor = true
 		return s.redraw(lead, d.cells, d.pos, e.draftLabel)
@@ -152,6 +159,7 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 		return err
 	}
 	interruptOrClear := func() {
+		selectionAnchor = -1
 		if len(d.cells) > 0 {
 			d = draft{}
 			s.composerRows = nil
@@ -283,7 +291,8 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 				return waitErr
 			}
 			if !ready {
-				if s.busySuffix != "" {
+				w, h := terminalSize(fd)
+				if s.busySuffix != "" || w != s.lastWidth || h != s.lastHeight {
 					if err := repaint(); err != nil {
 						return err
 					}
@@ -426,6 +435,23 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 		if k != keyWheelUp && k != keyWheelDown && k != 0x1b {
 			e.wheelSuppressedUntil = time.Time{}
 		}
+		if k == keyExpandComposer && s.composer > 0 {
+			s.expanded = !s.expanded
+			s.manualScroll = false
+			if err := repaint(); err != nil {
+				return err
+			}
+			continue
+		}
+		if s.scrollComposer(k, text) {
+			if err := repaint(); err != nil {
+				return err
+			}
+			continue
+		}
+		if k != keyWheelUp && k != keyWheelDown && k != keyIgnore {
+			s.manualScroll = false
+		}
 		if k == 15 && e.BusyHotkey != nil && e.BusyHotkey(byte(k)) {
 			continue
 		}
@@ -496,8 +522,85 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 			continue
 		}
 		if e.BusyQueue != nil && k != 3 && k != 0x1b {
+			shift := k == keyShiftLeft || k == keyShiftRight || k == keyShiftUp || k == keyShiftDown || k == keyShiftHome || k == keyShiftEnd
+			if shift {
+				if selectionAnchor < 0 {
+					selectionAnchor = d.pos
+				}
+				switch k {
+				case keyShiftLeft:
+					d.pos = max(0, d.pos-1)
+				case keyShiftRight:
+					d.pos = min(len(d.cells), d.pos+1)
+				case keyShiftHome:
+					d.lineStart()
+				case keyShiftEnd:
+					d.lineEnd()
+				case keyShiftUp, keyShiftDown:
+					width, _ := terminalSize(fd)
+					if s.draftWidth > 0 {
+						width = s.draftWidth
+					}
+					direction := -1
+					if k == keyShiftDown {
+						direction = 1
+					}
+					moveDraftVertical(&d, prompt, width, e.draftLabel, direction, &preferredColumn)
+				}
+				if err := repaint(); err != nil {
+					return err
+				}
+				continue
+			}
+			if k == keySelectAll {
+				selectionAnchor, d.pos = 0, len(d.cells)
+				if err := repaint(); err != nil {
+					return err
+				}
+				continue
+			}
+			if k == keyCopySelection {
+				if selectionAnchor >= 0 {
+					e.copyDraftSelection(d.cells[min(selectionAnchor, d.pos):max(selectionAnchor, d.pos)])
+				}
+				continue
+			}
+			if selectionAnchor >= 0 {
+				start, end := min(selectionAnchor, d.pos), max(selectionAnchor, d.pos)
+				switch k {
+				case keyText, keyPaste, keyNewline, keyFollowUp, '\t', 8, 127, 4, keyDelete:
+					if start != end {
+						d.deleteRange(start, end)
+						d.pos = start
+						if k == 8 || k == 127 || k == 4 || k == keyDelete {
+							selectionAnchor = -1
+							if err := repaint(); err != nil {
+								return err
+							}
+							continue
+						}
+					}
+				case keyLeft, keyRight:
+					if start != end {
+						if k == keyLeft {
+							d.pos = start
+						} else {
+							d.pos = end
+						}
+						selectionAnchor = -1
+						if err := repaint(); err != nil {
+							return err
+						}
+						continue
+					}
+				}
+				selectionAnchor = -1
+			}
 			if k == keyUp || k == keyDown {
 				width, _ := terminalSize(fd)
+				if s.draftWidth > 0 {
+					width = s.draftWidth
+				}
 				direction := -1
 				if k == keyDown {
 					direction = 1

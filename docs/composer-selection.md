@@ -1,0 +1,5 @@
+# Composer selection
+
+In the idle CLI composer (and auxiliary text prompts), use **Alt+A** to select the whole draft, **Shift+Left/Right/Up/Down** or **Shift+Home/End** to extend a selection, and **Alt+C** to copy it. Backspace or Delete removes the selection; typing or pasting replaces it. An unmodified Left/Right collapses the selection. In Vim modal editing, enter insert mode first; these shortcuts do not replace normal-mode bindings. Ctrl+A/E still move to line start/end and Ctrl+C retains its existing cancel/interrupt behavior.
+
+Selection follows grapheme clusters. Folded pastes and file attachments select atomically and copy their underlying text; images select/delete atomically but have no textual clipboard representation. Copy uses the existing clipboard callback and OSC 52; terminals or multiplexers may block OSC 52 or intercept Alt/Shift key combinations. Configure them to pass these keys through. Shift+Up/Down follows visual wrapped lines. The generation-time queued draft supports the same selection, copy, replace, delete, expand, and scroll actions.

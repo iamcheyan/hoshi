@@ -3,6 +3,10 @@ package main
 import (
 	"bytes"
 	"io"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -34,6 +38,33 @@ func TestDeliveredQueueMessagesColorOnlyPromptMarker(t *testing.T) {
 		if got := out.String(); got != want {
 			t.Errorf("color=%t: got %q, want %q", color, got, want)
 		}
+	}
+}
+
+func TestQueueFileAttachmentAndRestoreOrder(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "attachment.txt")
+	if err := os.WriteFile(path, []byte("file contents\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	a := app{}
+	file, err := a.readFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantFile := "<file path=" + strconv.Quote(path) + ">\nfile contents\n\n</file>"
+	a.enqueueMessage([]terminal.Part{file}, true)
+	a.enqueueMessage([]terminal.Part{{Text: "steer"}}, false)
+	a.enqueueMessage([]terminal.Part{{Text: "last"}}, true)
+	if got := a.queuedMessages(); len(got) != 3 || got[0].Text != wantFile {
+		t.Fatalf("queued file: %#v", got)
+	}
+	want := []terminal.Part{{Text: wantFile}, {Text: "\n\n"}, {Text: "steer"}, {Text: "\n\n"}, {Text: "last"}}
+	if got := a.restoreQueuedParts(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("restore = %#v, want %#v", got, want)
+	}
+	a.enqueueMessage([]terminal.Part{{Text: "before"}, file, {Text: "after"}}, false)
+	if got := a.takeQueuedPrompts(false); len(got) != 1 || got[0].Text != "before\n"+wantFile+"\nafter" {
+		t.Fatalf("delivered file: %#v", got)
 	}
 }
 
