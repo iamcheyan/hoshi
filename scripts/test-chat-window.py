@@ -456,7 +456,8 @@ class Regression:
                        and server.requests[0]["model"] == "terminal-fixture")
             self.submit("/model")
             self.check("interactive model menu opens before stream completion", lambda:
-                       self.wait(lambda s: "Switch model" in s and "terminal-next" in s)
+                       self.wait(lambda s: "→ terminal-fixture" in s and "terminal-next" in s
+                                 and "Use model ID or alias from search" in s)
                        and not server.queue_release.is_set() and len(server.requests) == 1)
             server.queue_update.set()
             self.check("stream sends an update while menu is open", lambda: server.queue_updated.wait(self.timeout))
@@ -469,7 +470,7 @@ class Regression:
         self.check("stream update survives the selector", lambda:
                    self.wait(lambda s: "QUEUE-STARTED-DURING-MENU-COMPLETE" in s))
         self.check("deferred model is applied after completion", lambda:
-                   self.wait(lambda s: "Switch model" not in s
+                   self.wait(lambda s: "Use model ID or alias from search" not in s
                              and "terminal-next" in s.splitlines()[-1] and HINT in s))
         self.keys("i")
         self.submit("next prompt")
@@ -492,9 +493,13 @@ class Regression:
         self.keys("i")
         self.wait(lambda s: not self.in_reader())
         self.text("/re")
+        self.wait(lambda s: re.search(PROMPT + r"\s*/re\s*$", s, re.M))
+        # Allow the editor's next redraw before checking for inline suggestions.
+        time.sleep(0.35)
         self.check("INSERT slash draft has no completion popup", lambda:
-                   self.wait(lambda s: re.search(PROMPT + r"\s*/re\s*$", s, re.M)
-                             and "╭" not in s and self.no_menu()))
+                   re.search(PROMPT + r"\s*/re\s*$", self.screen(), re.M)
+                   and not re.search(r"^\s*[→ ]\s*/(?:resume|rename|reload)\b", self.screen(), re.M)
+                   and "╭" not in self.screen() and self.no_menu())
         self.keys("Escape")
         self.check("Escape preserves slash draft in NORMAL", lambda:
                    self.wait(lambda s: self.in_reader() and re.search(PROMPT + r"\s*/re\s*$", s, re.M)))
