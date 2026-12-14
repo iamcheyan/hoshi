@@ -20,7 +20,7 @@ func TestMCPWithdrawnToolCannotBeCalled(t *testing.T) {
 	var problems []error
 	manager := loadMCPConfig(context.Background(), mcpConfig{Servers: map[string]json.RawMessage{"test": raw}}, t.TempDir(), func(err error) { problems = append(problems, err) })
 	defer manager.Close()
-	if len(problems) != 0 || len(manager.definitions) != 1 {
+	if len(problems) != 0 || len(manager.definitions) != 3 {
 		t.Fatalf("problems=%v definitions=%v", problems, manager.definitions)
 	}
 	call := chat.ToolCall{Name: "mcp__test__echo", Arguments: `{"value":"before"}`}

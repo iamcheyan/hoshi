@@ -1435,7 +1435,7 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 				req.AdditionalTools = manager.activeDefinitions
 				req.RestoreTools = manager.restoreTools
 				req.ToolRichHandlerWithUpdates = func(ctx context.Context, call chat.ToolCall, update func(chat.ToolOutput)) (chat.ToolOutput, error) {
-					if call.Name == "tool_search" || strings.HasPrefix(call.Name, "mcp__") || strings.HasPrefix(call.Name, "list_mcp_resource") || call.Name == "read_mcp_resource" {
+					if call.Name == "tool_search" || call.Name == "mcp_discover" || call.Name == "mcp_orchestrate" || strings.HasPrefix(call.Name, "mcp__") || strings.HasPrefix(call.Name, "list_mcp_resource") || call.Name == "read_mcp_resource" {
 						if a.cfg.Harness != store.HarnessFull {
 							return chat.ToolOutput{}, errors.New("MCP tools require the full harness")
 						}

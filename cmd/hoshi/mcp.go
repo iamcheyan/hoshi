@@ -307,6 +307,9 @@ func loadMCPConfig(ctx context.Context, cfg mcpConfig, cwd string, report func(e
 			m.definitions = append(m.definitions, entry.def)
 		}
 	}
+	if len(m.tools) > 0 {
+		m.definitions = append(m.definitions, mcpDiscoverDefinition, mcpOrchestrateDefinition)
+	}
 	if len(m.deferred) > 0 {
 		m.definitions = append(m.definitions, mcpSearchDefinition)
 	}
@@ -563,6 +566,12 @@ func (m *mcpManager) Close() {
 	}
 }
 func (m *mcpManager) call(ctx context.Context, call chat.ToolCall) (chat.ToolOutput, error) {
+	if call.Name == "mcp_discover" {
+		return m.discover(call)
+	}
+	if call.Name == "mcp_orchestrate" {
+		return m.orchestrate(ctx, call)
+	}
 	if call.Name == "tool_search" {
 		return m.search(call)
 	}
@@ -592,7 +601,9 @@ func (m *mcpManager) callMCPResult(ctx context.Context, call chat.ToolCall) (*mc
 		return nil, errors.New("unknown MCP tool")
 	}
 	var args map[string]any
-	if json.Unmarshal([]byte(call.Arguments), &args) != nil || args == nil {
+	decoder := json.NewDecoder(strings.NewReader(call.Arguments))
+	decoder.UseNumber()
+	if decoder.Decode(&args) != nil || args == nil {
 		return nil, errors.New("invalid MCP arguments")
 	}
 	ctx, cancel := context.WithTimeout(ctx, t.timeout)

@@ -18,7 +18,7 @@ func TestDeferredMCPDiscovery(t *testing.T) {
 	var problems []error
 	m := loadMCPConfig(context.Background(), mcpConfig{Servers: map[string]json.RawMessage{"test": raw}}, t.TempDir(), func(err error) { problems = append(problems, err) })
 	defer m.Close()
-	if len(problems) != 0 || len(m.definitions) != 1 || m.definitions[0].Name != "tool_search" {
+	if len(problems) != 0 || len(m.definitions) != 3 || m.definitions[2].Name != "tool_search" {
 		t.Fatalf("problems=%v definitions=%v", problems, m.definitions)
 	}
 	if _, err := m.call(context.Background(), chat.ToolCall{Name: "tool_search", Arguments: `{"query":"missing"}`}); err != nil || len(m.activeDefinitions()) != 0 {

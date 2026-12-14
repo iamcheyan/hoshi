@@ -51,7 +51,7 @@ func TestMCPTransports(t *testing.T) {
 			var problems []error
 			m := loadMCP(context.Background(), path, t.TempDir(), func(e error) { problems = append(problems, e) })
 			defer m.Close()
-			if len(problems) > 0 || len(m.definitions) != 1 {
+			if len(problems) > 0 || len(m.definitions) != 3 {
 				t.Fatalf("problems=%v definitions=%v", problems, m.definitions)
 			}
 			out, err := m.call(context.Background(), chat.ToolCall{Name: "mcp__test__echo", Arguments: `{"value":"hello"}`})
@@ -227,7 +227,8 @@ func TestMCPProjectTrustAndExposure(t *testing.T) {
 	}
 	var problems []error
 	m := loadMCP(context.Background(), user, project, func(e error) { problems = append(problems, e) })
-	if len(problems) != 0 || len(m.definitions) != 1 {
+	if len(problems) != 0 || len(m.definitions) != 3 {
+		m.Close()
 		t.Fatalf("%v %+v", problems, m.definitions)
 	}
 	if _, err := m.call(context.Background(), chat.ToolCall{Name: "mcp__test_server__echo", Arguments: `{"value":"ok"}`}); err != nil {

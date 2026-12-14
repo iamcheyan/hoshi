@@ -1,5 +1,7 @@
 # MCP 支持
 
+Go 原生结构化工具发现和批次编排的格式、权限与限制见 [MCP structured orchestration](mcp-orchestration.md)。原有 direct / deferred 配置继续生效。
+
 Hoshi 在 `full` harness 且后端支持工具调用时读取 Pi 用户配置 `~/.pi/agent/mcp.json`（可用 `PI_CODING_AGENT_DIR` 指定目录），再读取 Hoshi 用户配置 `~/.config/hoshi/mcp.json`（实际位置由系统用户配置目录决定）。Hoshi 中同名服务器完整替换 Pi 的条目；因此已有 Pi 配置中的服务器也可能启动。MCP 服务器是可信代码：stdio 以当前用户权限执行，HTTP 服务器可能访问网络或修改数据；MCP 操作不经过工作区写入确认。默认不读取项目配置；启动 Hoshi 时由用户显式设置 `HOSHI_TRUST_PROJECT_MCP=1` 才读取会话工作目录中的 `.pi/mcp.json`。这个开关信任当前运行期间打开的项目，项目文件本身无法授予信任；仅在信任项目时使用。
 
 ```json
