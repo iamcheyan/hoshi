@@ -2,6 +2,7 @@ package tabs
 
 import (
 	"bytes"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -96,15 +97,46 @@ func TestBarNarrowWidthsAndActiveVisibility(t *testing.T) {
 		if ansi.StringWidth(bar) != w {
 			t.Fatalf("width %d: %q (%d)", w, bar, ansi.StringWidth(bar))
 		}
-		if !strings.HasSuffix(ansi.Strip(bar), "+") {
-			t.Fatalf("missing new control: %q", bar)
+		stripped := ansi.Strip(bar)
+		wantControl := "+"
+		if w >= 3 {
+			wantControl = " + "
+		}
+		if !strings.HasSuffix(stripped, wantControl) {
+			t.Fatalf("missing new control at width %d: %q", w, bar)
 		}
 	}
 	h.width = 18
-	if !strings.Contains(ansi.Strip(h.bar()), "second") {
-		t.Fatal("active tab hidden")
+	if !strings.Contains(ansi.Strip(h.bar()), "s...") {
+		t.Fatal("active tab name not visible at narrow width")
 	}
 }
+func TestMouseTabBoundaryAndPlusControl(t *testing.T) {
+	h, c := testHost()
+	h.width = 100
+	h.bar()
+	feed(h, "\x1b[<0;3;1M")
+	if !h.list || len(c.actions) != 0 {
+		t.Fatalf("left control boundary: list=%t actions=%v", h.list, c.actions)
+	}
+	feed(h, "\x1b")
+	h.consume(true)
+	h.bar()
+	feed(h, "\x1b[<0;4;1M")
+	if h.list || len(c.actions) != 1 || c.actions[0] != [2]string{"select", "one"} {
+		t.Fatalf("first tab boundary: list=%t actions=%v", h.list, c.actions)
+	}
+	for _, x := range []int{98, 99, 100} {
+		h, c = testHost()
+		h.width = 100
+		h.bar()
+		feed(h, fmt.Sprintf("\x1b[<0;%d;1M", x))
+		if len(c.actions) != 1 || c.actions[0] != [2]string{"new", "one"} {
+			t.Fatalf("plus cell %d actions=%v", x, c.actions)
+		}
+	}
+}
+
 func TestMouseChromeAndMalformedInput(t *testing.T) {
 	h, c := testHost()
 	h.bar()

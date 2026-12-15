@@ -16,6 +16,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/iamcheyan/hoshi/internal/theme"
 	"github.com/muesli/cancelreader"
+	"github.com/rivo/uniseg"
 	"golang.org/x/term"
 )
 
@@ -59,6 +60,8 @@ type host struct {
 	rows                          []string
 	cursor                        string
 	hits                          []tabHit
+	closeHits                     []tabHit
+	hovered                       string
 }
 type tabHit struct {
 	start, end int
@@ -110,11 +113,11 @@ func Run(ctx context.Context, in, out *os.File, controller Controller) (err erro
 	defer func() { close(done); reader.Cancel(); <-readDone }()
 	// Save cursor on the primary screen. Disable wrapping during absolute-position
 	// painting so a full-width bottom row never scrolls the physical terminal.
-	if _, err = io.WriteString(out, "\x1b7\x1b[?1049h\x1b[?7l\x1b[?25l\x1b[?1000h\x1b[?1002h\x1b[?1006h\x1b[?2004h"); err != nil {
+	if _, err = io.WriteString(out, "\x1b7\x1b[?1049h\x1b[?7l\x1b[?25l\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1006h\x1b[?2004h"); err != nil {
 		return err
 	}
 	defer func() {
-		_, e := io.WriteString(out, "\x1b[0m\x1b[?2004l\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[?7h\x1b[0 q\x1b[?25h\x1b[?1049l\x1b8")
+		_, e := io.WriteString(out, "\x1b[0m\x1b[?2004l\x1b[?1006l\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b[?7h\x1b[0 q\x1b[?25h\x1b[?1049l\x1b8")
 		if err == nil {
 			err = e
 		}
@@ -353,14 +356,38 @@ func (h *host) handle(b []byte) {
 			x, e2 := strconv.Atoi(parts[1])
 			y, e3 := strconv.Atoi(parts[2])
 			if e1 == nil && e2 == nil && e3 == nil && x >= 1 && x <= h.width && y >= 1 && y <= h.height {
+				if button&32 != 0 {
+					if y == 1 {
+						h.hovered = ""
+						for _, hit := range h.hits {
+							if x > hit.start && x <= hit.end {
+								h.hovered = hit.id
+								break
+							}
+						}
+					} else {
+						h.hovered = ""
+					}
+					// Pure hover is a host-only event. Button-held motion continues
+					// through the existing child forwarding path below the bar.
+					if button&3 == 3 {
+						return
+					}
+				}
 				if y == 1 {
 					if s[len(s)-1] == 'M' && button == 0 {
 						switch {
-						case x == h.width:
+						case x > h.width-min(3, h.width):
 							h.action("new", h.active)
-						case x <= min(3, max(0, h.width-1)):
+						case x <= min(3, max(0, h.width-3)):
 							h.list = !h.list
 						default:
+							for _, hit := range h.closeHits {
+								if x > hit.start && x <= hit.end {
+									h.action("close", hit.id)
+									return
+								}
+							}
 							for _, hit := range h.hits {
 								if x > hit.start && x <= hit.end {
 									h.action("select", hit.id)
@@ -481,16 +508,69 @@ func statusRole(status string, t theme.Theme) string {
 	}
 	return t.Muted
 }
+
+// Alternate graphemes from each end, matching Neovim's 21-cell name budget
+// without splitting combining sequences or double-width characters.
+func middleTabName(name string, limit int) string {
+	if ansi.StringWidth(name) <= limit {
+		return name
+	}
+	if limit < 3 {
+		return ansi.Truncate(name, limit, "")
+	}
+	var clusters []string
+	g := uniseg.NewGraphemes(name)
+	for g.Next() {
+		clusters = append(clusters, g.Str())
+	}
+	left, right, used := 0, len(clusters)-1, 0
+	leftTurn := true
+	for left <= right {
+		i := right
+		if leftTurn {
+			i = left
+		}
+		w := ansi.StringWidth(clusters[i])
+		if used+w > limit-3 {
+			break
+		}
+		used += w
+		if leftTurn {
+			left++
+		} else {
+			right--
+		}
+		leftTurn = !leftTurn
+	}
+	return strings.Join(clusters[:left], "") + "..." + strings.Join(clusters[right+1:], "")
+}
+
 func (h *host) bar() string {
 	t := theme.Current()
 	width := h.width
-	h.hits = nil
-	if width == 1 {
-		return paint(t.Accent, "+")
+	h.hits, h.closeHits = nil, nil
+	// Transparent surfaces inherit the document, not the terminal's reset black.
+	surface := func(fg, bg string) string {
+		if fg == "" {
+			fg = "39"
+		}
+		if bg == "" {
+			bg = t.Background
+		}
+		if bg == "" {
+			bg = "49"
+		}
+		return "0;" + fg + ";" + bg
 	}
-	prefix := ansi.Truncate(" ≡ ", width-1, "")
+	control := surface(t.TabControlFG, t.TabControlBG)
+	fill := surface(t.TabFillFG, t.TabFillBG)
+	right := " + "
+	if width < 3 {
+		right = strings.Repeat(" ", max(0, width-1)) + "+"
+	}
+	prefix := ansi.Truncate(" 󰍜 ", max(0, width-ansi.StringWidth(right)), "")
 	used := ansi.StringWidth(prefix)
-	available := width - used - 1
+	available := width - used - ansi.StringWidth(right)
 	var open []View
 	active := 0
 	for _, v := range h.views {
@@ -506,38 +586,62 @@ func (h *host) bar() string {
 	label := func(v View) string {
 		text := plain(v.Name)
 		if text == "" {
-			text = v.ID
+			text = plain(v.ID)
 		}
-		if v.Status != "" {
-			text += " · " + plain(v.Status)
+		return middleTabName(text, 21)
+	}
+	hoverClose := false
+	closeVisible := func(v View) bool {
+		return v.ID == h.active || (hoverClose && v.ID == h.hovered)
+	}
+	tabFixed := func(v View) int {
+		if closeVisible(v) {
+			return 8
 		}
-		return " " + text + " "
+		return 6
 	}
 	total := 0
 	if len(open) > 0 {
-		total = ansi.StringWidth(label(open[active]))
+		total = ansi.StringWidth(label(open[active])) + tabFixed(open[active])
 	}
-	for start > 0 && total+ansi.StringWidth(label(open[start-1])) <= available {
+	for start > 0 && total+ansi.StringWidth(label(open[start-1]))+tabFixed(open[start-1]) <= available {
 		start--
-		total += ansi.StringWidth(label(open[start]))
+		total += ansi.StringWidth(label(open[start])) + tabFixed(open[start])
 	}
+	// Choose the visible set without hover. Reveal the extra close only from
+	// spare fill cells, never by evicting a tab or moving its close under the mouse.
+	total = 0
+	for _, v := range open[start:] {
+		total += ansi.StringWidth(label(v)) + tabFixed(v)
+	}
+	hoverClose = available-total >= 2
 	var b strings.Builder
-	b.WriteString(paint(t.Accent, prefix))
+	b.WriteString(paint(control, prefix))
 	for i := start; i < len(open) && available > 0; i++ {
 		v := open[i]
-		text := ansi.Truncate(label(v), available, "…")
+		fixed := tabFixed(v)
+		name := middleTabName(label(v), min(21, max(0, available-fixed)))
+		text := " 󰈙 " + name + "  "
+		if closeVisible(v) {
+			text += " "
+		}
+		text += " "
+		text = ansi.Truncate(text, available, "")
 		w := ansi.StringWidth(text)
-		role := statusRole(v.Status, t)
+		role := surface(t.TabInactiveFG, t.TabInactiveBG)
 		if v.ID == h.active {
-			role = t.MenuSelectedFG + ";" + t.MenuSelectedBG
+			role = surface(t.TabActiveFG, t.TabActiveBG)
 		}
 		b.WriteString(paint(role, text))
+		if closeVisible(v) && w >= 8 && strings.HasSuffix(text, "  ") {
+			h.closeHits = append(h.closeHits, tabHit{used + w - 3, used + w - 2, v.ID})
+		}
 		h.hits = append(h.hits, tabHit{used, used + w, v.ID})
 		used += w
 		available -= w
 	}
-	b.WriteString(strings.Repeat(" ", max(0, width-used-1)))
-	b.WriteString(paint(t.Accent, "+"))
+	b.WriteString(paint(fill, strings.Repeat(" ", max(0, width-used-ansi.StringWidth(right)))))
+	b.WriteString(paint(control, right))
 	return b.String()
 }
 

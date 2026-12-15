@@ -115,7 +115,7 @@ class Test:
             if predicate(value):
                 return value
             time.sleep(0.08)
-        raise AssertionError("timed out waiting for terminal state\n" + self.screen().rstrip())
+        raise AssertionError("timed out waiting for terminal state (predicate line %s)\n%s" % (getattr(getattr(predicate, "__code__", None), "co_firstlineno", "?"), self.screen().rstrip()))
 
     def ready(self, *markers, tab="", absent=()):
         def matches(screen):
@@ -124,6 +124,17 @@ class Test:
                     and all(m in body for m in markers)
                     and not any(m in screen for m in (*absent, "Welcome", "Recent sessions", "HOSHI-EXIT")))
         return self.wait(matches)
+
+    def list_status(self, status, tab=None):
+        self.keys("M-t")
+        marker = (tab + " [open] " + status) if tab else status
+        try:
+            screen = self.wait(lambda s: marker in s.partition("\n")[2])
+            assert status not in screen.partition("\n")[0], "status leaked into bar"
+            return screen
+        finally:
+            self.keys("Escape")
+            self.wait(lambda s: marker not in s.partition("\n")[2])
 
     def history(self, query, key):
         self.keys("Space", "d", "h")
@@ -172,14 +183,16 @@ def retry_fork(test, fixture, restart, sessions):
     test.submit("RETRY-SOURCE HANDOFF-MARKER")
     test.ready("FIXTURE-ANSWER-1")
     test.keys("M-f")
-    test.wait(lambda s: "failed" in s.partition("\n")[0] and "HTTP 400" in s)
+    test.wait(lambda s: "HTTP 400" in s)
+    test.list_status("failed", "Fork")
     test.keys("M-Left")
     test.ready("FIXTURE-ANSWER-1")
     test.submit("LATER-PARENT")
     test.ready("FIXTURE-ANSWER-3")
     test.keys("M-Right")
     # Returning to the failed tab may replace its original error message.
-    test.wait(lambda s: "failed" in s.partition("\n")[0] and "LATER-PARENT" not in s)
+    test.wait(lambda s: "Fork" in s.partition("\n")[0] and "LATER-PARENT" not in s)
+    test.list_status("failed", "Fork")
     test.keys("M-r")
     test.ready(tab="Fork", absent=("LATER-PARENT",))
     first, retry = fixture.handoffs
@@ -221,14 +234,14 @@ def start_blocked_fork(test, fixture):
     test.ready("FIXTURE-ANSWER-1")
     test.submit("/tabfork explore-task")
     assert fixture.handoff_started.wait(test.timeout), "handoff never started"
-    test.wait(lambda s: "initializing" in s.partition("\n")[0])
+    test.list_status("initializing", "Fork")
     assert len(fixture.prompts) == 2, "unexpected request before initialization finished"
 
 
 def stop_retry_initializing(test, fixture, restart, sessions):
     start_blocked_fork(test, fixture)
     test.keys("M-s")
-    test.wait(lambda s: "interrupted" in s.partition("\n")[0])
+    test.list_status("interrupted", "Fork")
     assert len(fixture.prompts) == 2, "stopped fork replayed without retry"
     test.keys("M-r")
     test.ready("EXPLORE-ANSWER", tab="Fork")

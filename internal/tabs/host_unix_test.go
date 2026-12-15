@@ -96,7 +96,7 @@ func TestRunRealPTYRawPasteMouseResizeAndRestore(t *testing.T) {
 			// Split the paste terminator and extended key across terminal reads.
 			_, _ = master.Write([]byte(raw[:7]))
 			_, _ = master.Write([]byte(raw[7 : len(raw)-2]))
-			_, _ = master.Write([]byte(raw[len(raw)-2:] + "\x1b[<0;5;3M\x1b[<32;7;4M\x1b[<0;7;4m"))
+			_, _ = master.Write([]byte(raw[len(raw)-2:] + "\x1b[<35;5;1M\x1b[<35;5;2M" + "\x1b[<0;5;3M\x1b[<32;7;4M\x1b[<0;7;4m"))
 			_ = pty.Setsize(master, &pty.Winsize{Cols: 120, Rows: 15})
 		}
 		// The hex capture can wrap when the child resizes while writing it.
@@ -138,6 +138,9 @@ func TestRunRealPTYRawPasteMouseResizeAndRestore(t *testing.T) {
 	}
 	if strings.Count(output.String(), "\x1b]52;c;SGVsbG8=\a") != 1 {
 		t.Fatal("startup OSC 52 copy was not forwarded exactly once")
+	}
+	if !strings.Contains(output.String(), "\x1b[?1003h") || !strings.Contains(output.String(), "\x1b[?1003l") {
+		t.Fatal("any-event mouse mode was not enabled and restored")
 	}
 	if !strings.Contains(output.String(), "\x1b[?1049l\x1b8") {
 		t.Fatal("terminal cursor/screen restoration missing")

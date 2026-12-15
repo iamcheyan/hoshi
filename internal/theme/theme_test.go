@@ -83,6 +83,12 @@ func TestThemesFillEveryRole(t *testing.T) {
 		}
 		check("NoticeFG", pal.NoticeFG)
 		check("NoticeBG", pal.NoticeBG)
+		check("TabInactiveFG", pal.TabInactiveFG)
+		check("TabInactiveBG", pal.TabInactiveBG)
+		check("TabActiveFG", pal.TabActiveFG)
+		check("TabActiveBG", pal.TabActiveBG)
+		check("TabFillFG", pal.TabFillFG)
+		check("TabControlFG", pal.TabControlFG)
 	}
 }
 
@@ -110,6 +116,15 @@ func TestSearchUsesThemeSpecificColors(t *testing.T) {
 			t.Errorf("%s reuses another theme's search palette", name)
 		}
 		seen[pal.SearchHighlight] = true
+	}
+}
+
+func TestBlueTabRolesMatchNeovim(t *testing.T) {
+	blue := Blue()
+	if blue.TabInactiveFG != "38;2;170;170;170" || blue.TabInactiveBG != "48;2;0;0;170" ||
+		blue.TabActiveFG != "38;2;95;255;255" || blue.TabActiveBG != "48;2;0;0;135" ||
+		blue.TabControlFG != "38;2;255;255;85" || blue.TabFillBG != "48;2;0;0;170" || blue.TabControlBG != "48;2;0;0;170" {
+		t.Fatalf("blue tab roles = %+v", blue)
 	}
 }
 

@@ -42,6 +42,9 @@ An unrecognized theme name selects `default`. This applies to the startup flag, 
 | `MarkdownMuted` / `MarkdownMarker` / `MarkdownHeading` / `MarkdownLink` / `MarkdownCode` / `MarkdownString` | Markdown blocks, lists, headings, links, and code |
 | `DiffAdded` / `DiffRemoved` / `DiffContext` | File changes in `write` and `edit` previews |
 | `MenuFG` / `MenuBG` / `MenuSelectedFG` / `MenuSelectedBG` | Menu text, background, and selected rows |
+| `TabInactiveFG` / `TabInactiveBG` / `TabActiveFG` / `TabActiveBG` | Inactive and active tabs, independent of menu selection |
+| `TabControlFG` / `TabControlBG` | Tab list and new-tab button |
+| `TabFillFG` / `TabFillBG` | Unused space on the tab bar |
 | `FocusBG` | Current row in reading mode |
 | `ComposerBG` / `ComposerFocusBG` | Composer background and focused background |
 | `ScrollbarTrackBG` / `ScrollbarThumbBG` | Reading viewport scrollbar track and thumb |
@@ -49,6 +52,12 @@ An unrecognized theme name selects `default`. This applies to the startup flag, 
 | `FooterFG` / `FooterBG` | Pinned status bar |
 
 To add a theme, define its roles in `internal/theme` and register its name. Colors are stored as SGR parameters such as `38;5;110`. The renderer adds escape sequences and resets.
+
+## Top tabs
+
+The tab bar follows a compact Neovim bufferline layout: a list button at the left, an icon and title for each open tab, a close button on the active or hovered tab, and a padded `+` button at the right. Hover reveal needs two spare columns; in a crowded bar, select the tab to close it rather than shifting other hit targets under the pointer. Closing hides a tab; its session remains available from the list. Titles longer than 21 display cells use middle `...` truncation, preserving both ends of Unicode names. No bold text or separators are added.
+
+The bar shows titles without lifecycle suffixes. The tab list shows full status and messages, including running, initializing, and failed sessions. Selected-tab colors have their own roles, so changing menu selection colors does not change the tab bar. In `blue`, the selected tab uses cyan text on deep blue; inactive tabs, unused space, and the two controls use Neovim's blue tabline background.
 
 ## Reading-mode selection
 

@@ -76,6 +76,15 @@ type Theme struct {
 	NoticeBG         string
 	FooterFG         string
 	FooterBG         string
+	// Tab chrome is independent of menu selection. Empty backgrounds inherit the document.
+	TabInactiveFG string
+	TabInactiveBG string
+	TabActiveFG   string
+	TabActiveBG   string
+	TabFillFG     string
+	TabFillBG     string
+	TabControlFG  string
+	TabControlBG  string
 }
 
 // Default reproduces Hoshi's original palette.
@@ -94,6 +103,10 @@ func Default() Theme {
 		MenuFG: "37", MenuBG: "48;2;24;24;24", MenuSelectedFG: "30", MenuSelectedBG: "47",
 		FocusBG: "48;2;48;48;48", ComposerBG: "48;2;32;32;32", ComposerFocusBG: "48;2;60;60;60", NoticeFG: "38;2;230;236;230", NoticeBG: "48;2;48;64;52",
 		ScrollbarTrackBG: "48;2;18;18;18", ScrollbarThumbBG: "48;2;255;255;0",
+		TabInactiveFG: "38;2;196;198;205", TabInactiveBG: "48;2;44;46;51",
+		TabActiveFG: "38;2;224;226;234", TabActiveBG: "48;2;84;86;91",
+		TabFillFG: "38;2;196;198;205", TabFillBG: "",
+		TabControlFG: "38;2;224;226;234", TabControlBG: "",
 	}
 }
 
@@ -116,6 +129,10 @@ func Blue() Theme {
 		FocusBG: "48;2;0;95;175", ComposerBG: "48;2;0;35;125", ComposerFocusBG: "48;2;0;95;175", NoticeFG: "38;2;255;255;255", NoticeBG: "48;2;0;135;135",
 		ScrollbarTrackBG: "48;2;0;0;170", ScrollbarThumbBG: "48;2;95;255;255",
 		FooterFG: "38;2;255;215;0", FooterBG: "48;2;0;0;135",
+		TabInactiveFG: "38;2;170;170;170", TabInactiveBG: "48;2;0;0;170",
+		TabActiveFG: "38;2;95;255;255", TabActiveBG: "48;2;0;0;135",
+		TabFillFG: "38;2;170;170;170", TabFillBG: "48;2;0;0;170",
+		TabControlFG: "38;2;255;255;85", TabControlBG: "48;2;0;0;170",
 	}
 }
 
@@ -186,6 +203,10 @@ func Kanagawa() Theme {
 		NoticeBG:         "48;2;" + sumiInk0,
 		FooterFG:         "38;2;" + oldWhite,
 		FooterBG:         "48;2;" + sumiInk0,
+		TabInactiveFG:    "38;2;200;192;147", TabInactiveBG: "48;2;31;31;40",
+		TabActiveFG: "38;2;220;215;186", TabActiveBG: "48;2;45;79;103",
+		TabFillFG: "38;2;200;192;147", TabFillBG: "",
+		TabControlFG: "38;2;230;195;132", TabControlBG: "",
 	}
 }
 
