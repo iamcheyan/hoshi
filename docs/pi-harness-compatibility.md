@@ -1,6 +1,6 @@
 # Hoshi 与 Pi harness 兼容性
 
-行为基准为本机 pi-mono 提交 `902cd68`。会话格式和原文件保护见 [Session 兼容标准](session-compatibility.md)。
+行为基准包括历史 pi-mono 提交 `902cd68` 和本机 Pi 1.10.0 的 MCP、Skills 及扩展示例。会话格式和原文件保护见 [Session 兼容标准](session-compatibility.md)。本文保留格式/供应商边缘差异，不将特性可用等同于逐字节或 JavaScript 扩展兼容。
 
 | 范围 | 当前实现 | 剩余差异与验收 |
 | --- | --- | --- |
@@ -11,7 +11,7 @@
 | 工具和调度 | Hoshi 提供 chat、readonly、full 模式。截断的工具参数会生成错误结果。任一工具声明必须顺序执行时，整个批次按调用顺序执行并逐条写入工具结果。并行批次按完成顺序发出完成回调，工具结果仍按调用顺序写入。 | Pi 的工具名和参数、参数校验、进度事件、终止批次规则及扩展钩子仍有差异。full 模式的 shell 命令现在和 Pi 一样直接执行；Hoshi 仍额外确认工作区外写入。详见 [Harness 授权](harness.md)。 |
 | 文件操作 harness | 文件工具参数名、默认数量限制、上下文搜索、常见图片格式、旧式 edit 参数、BOM 与原换行保留已按 Pi 语义调整。 | **仍存在行为差异。** Hoshi 默认保留 readonly，只向模型提供只读工具；Pi 默认提供 `read/bash/edit/write`。Pi 的 `defaultTools` 可配置工具选择，但不能把 Hoshi 自动升级到 full。即使用户显式启用 full，工作区外的 write/edit 仍经过 Hoshi 授权；shell 命令与 Pi 一样直接执行。`find` 缺少 fd 时的枚举与 ignore 边界、`grep` 的 Go 回退正则方言和错误文本、Photon 的像素编码差异、Hoshi 硬上限，以及复杂 edit diff/error 格式仍不完全等同 Pi。Hoshi 的只读工具按 `hoshi.chat.readOutside` 限制路径，Pi 默认路径工具允许绝对路径。逐项差异见下表。 |
 | 示例扩展 | Hoshi CLI 提供 Go 原生 `subagent` 工具，用独立内存上下文完成一次只读委派。子工具受父请求选中的只读工具、路径策略、时间、轮次、调用次数和输出预算限制。 | Pi 默认没有 `subagent` 或 OS 沙箱。`examples/extensions/subagent` 用 Pi 子进程执行委派，支持角色配置、并行和链式任务。`examples/extensions/gondolin` 将工具操作路由到本地 microVM，可把 `/workspace` 的变更写回宿主。Hoshi 的 full shell 仍以当前用户权限直接执行。 |
-| 项目资源、扩展与协议 | 已加载全局及祖先目录项目指令，支持 Hoshi 自有插件。 | Pi Skills、模板、资源信任、扩展事件和 SDK/RPC/JSON 协议待逐项对齐。对照 `core/resource-loader.ts`、`core/extensions` 和 `modes`。 |
+| 项目资源、扩展与协议 | 已加载全局及祖先目录项目指令、Skills 和 Hoshi 自有插件；MCP 支持 stdio、streamable HTTP、OAuth、资源、direct/deferred/hidden 工具暴露及 Go 批次编排。 | 项目信任、模板、动态扩展事件与 SDK/RPC/JSON 协议仍非完全兼容；Go 编排不执行 Pi 的 JavaScript codemode。Pi subagent 的角色、parallel/chain 配置不作为 Hoshi 已支持功能宣称。 |
 
 Pi CLI 1.4.0 与 Hoshi 经本地模拟 provider 实测双向文本续接及 PNG 回放、工具历史续接，Hoshi 继续后的 fork 可由 Pi 重开。另已核对 fork 的 cwd、来源路径及 Pi 源文件哈希。此前全量测试、race、vet、Windows/macOS 交叉构建和 chat-window PTY 检查已运行。下一轮准备期间到达的 steering 有单元回归。共享默认目录下的双向文本续接已用此前构建重测，Pi 源文件通过 SHA-256 校验，Pi 能继续打开 Hoshi 的 fork。**本轮文件 harness 对齐没有重新运行 Pi CLI 互操作**；仍需真实 Pi CLI 做 overflow/compaction、跨供应商 thinking、完整树、授权拒绝和文件工具结果的逐项双向验证。
 
@@ -45,6 +45,6 @@ Hoshi 默认 readonly、路径约束和授权是明确的安全设计。Pi 配�
 
 ## 本轮验收
 
-- 最终构建通过 54 项终端 PTY 回归，覆盖忙碌时 Enter 和 Alt+Enter 的实际送达顺序、阅读模式和退出后的终端恢复。
+- 2026-12-15 的最终整合构建通过 63 项聊天窗口 PTY 及 20 项 tabs 端到端检查，覆盖忙碌时 Enter/Alt+Enter、即时斜杠补全、保留选区、tab 并行、恢复与退出后的终端恢复。此前 54 项结果属于历史基线。
 - 模拟 provider 验证 Web 首次及二次超限、Anthropic 签名回放与模型切换、结束压缩时到达的 steering、工具批次顺序，以及全局与项目设置的逐模型字段继承。
 - 本轮文件 harness 验收：`go test ./... -count=1`、`go test -race ./cmd/hoshi ./internal/images ./internal/store`、`go vet ./...`、Windows amd64/macOS arm64 交叉构建及 `git diff --check` 均通过。单测覆盖 Pi 模型图片 resize profile、BMP 转换、缩放失败、关闭自动缩放时的硬上限、无 `fd` glob、grep context 尾窗与 Unicode 简写、write/edit 成功结果及多 hunk patch。**本轮未重新执行 Pi CLI 互操作**；Photon 编码、复杂 edit 输出以及 grep/find 边缘行为仍需隔离 Pi CLI 对照。
