@@ -740,27 +740,11 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	a.editor.PaintBottom()
 	for {
 		if a.session.ExternalPi {
-			a.editor.LiveTranscript = true
-			a.editor.ReaderCommand = ""
-			err := a.editor.BrowseTranscript(func(width int) string {
-				a.refreshExternalPi()
-				return a.tr("Pi 会话只读 · Space 打开菜单并选择 fork · Esc 返回/退出\n\n", "Pi session read-only · Space menu to fork · Esc to leave\n\n", "Pi セッションは読み取り専用 · Space メニューから fork\n\n") + a.browseTranscript(width)
-			})
-			a.editor.LiveTranscript = false
-			command := a.editor.ReaderCommand
-			a.editor.ReaderCommand = ""
-			if err != nil && !errors.Is(err, io.EOF) {
-				a.problem(err)
+			if !a.browseExternalPi() {
+				showResumeHint = true
+				return 0
 			}
-			if command == "/fork" || command == "/clone" {
-				a.problem(a.piTreeCommand(command, nil))
-				continue
-			}
-			if command != "" {
-				continue
-			}
-			showResumeHint = true
-			return 0
+			continue
 		}
 		if a.bodyOut != nil {
 			a.bodyOut.Resync()
@@ -1134,7 +1118,7 @@ func (a *app) showWelcome() {
 	fmt.Fprintln(a.out, a.simpleHeaderBar(width, a.headerContent()))
 }
 
-func (a *app) headerContent() string { return "✦ hoshi" }
+func (a *app) headerContent() string { return "" }
 
 func (a *app) handleHotkey(k byte) (string, bool) {
 	switch k {
@@ -2291,17 +2275,34 @@ func (a *app) browsePiSession(session store.Session) {
 	}
 	previous := a.session
 	a.session = session
-	defer func() { a.session = previous }()
-	previousLive := a.editor.LiveTranscript
-	a.editor.LiveTranscript = true
-	defer func() { a.editor.LiveTranscript = previousLive }()
-	if err := a.editor.BrowseTranscript(func(width int) string {
-		a.refreshExternalPi()
-		return a.browseTranscript(width)
-	}); !errors.Is(err, io.EOF) {
-		a.problem(err)
+	for a.session.ExternalPi {
+		if !a.browseExternalPi() {
+			break
+		}
+	}
+	if a.session.ExternalPi {
+		a.session = previous
 	}
 	a.repaintFrame()
+}
+
+// browseExternalPi runs one live-reader interaction and dispatches its menu command.
+func (a *app) browseExternalPi() bool {
+	a.editor.LiveTranscript = true
+	a.editor.ReadOnlyComposer = a.tr("只读，无法修改 Pi 会话 · Space 菜单选择 fork", "Read-only: cannot modify Pi session · Space menu to fork", "読み取り専用：Pi セッションは変更できません · Space メニューから fork")
+	a.editor.ReaderCommand = ""
+	err := a.editor.BrowseTranscript(func(width int) string {
+		a.refreshExternalPi()
+		return a.tr("Pi 会话只读 · Space 菜单 fork · q 或 Ctrl+D 退出\n\n", "Pi session read-only · Space menu to fork · q or Ctrl+D to quit\n\n", "Pi セッションは読み取り専用 · Space メニューから fork · q または Ctrl+D で終了\n\n") + a.browseTranscript(width)
+	})
+	a.editor.LiveTranscript = false
+	a.editor.ReadOnlyComposer = ""
+	command := a.editor.ReaderCommand
+	a.editor.ReaderCommand = ""
+	if err != nil && !errors.Is(err, io.EOF) {
+		a.problem(err)
+	}
+	return command != "" && a.command(command)
 }
 
 func piSessionMatches(s store.Session, query string) bool {
@@ -2661,6 +2662,21 @@ func (a *app) busyReadOnlyCommand(words []string) bool {
 	return true
 }
 
+// External sessions must never be mutated, including through nested settings menus.
+// Only commands known not to change the current Pi session are dispatched.
+func externalPiCommandAllowed(command string) bool {
+	switch command {
+	case "/exit", "/quit", "/q", "/fork", "/clone", "/new", "/resume", "/switch",
+		"/clean", "/fullscreen", "/session", "/settings", "/history", "/search",
+		"/clear", "/changes", "/show", "/tokens", "/export", "/eco", "/lang",
+		"/think", "/theme", "/harness", "/style", "/config", "/", "/help",
+		"/rename", "/delete", "/index", "/xerj", "/plugins", "/web", "/reload",
+		"/mcp", "/login", "/update", "/queue":
+		return true
+	}
+	return false
+}
+
 func (a *app) command(msg string) bool {
 	words, err := splitWords(msg)
 	if err != nil {
@@ -2678,6 +2694,10 @@ func (a *app) command(msg string) bool {
 	command := strings.ToLower(words[0])
 	if command == "/thinking" {
 		command = "/think"
+	}
+	if a.session.ExternalPi && !externalPiCommandAllowed(command) {
+		a.problem(errors.New(a.tr("Pi 会话只读；请先 fork 后再修改。", "Pi session is read-only; fork before modifying it.", "Pi セッションは読み取り専用です。変更するには fork してください。")))
+		return true
 	}
 	if a.editor != nil {
 		previous := a.editor.MenuCommand

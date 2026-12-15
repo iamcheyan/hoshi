@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -145,6 +146,151 @@ func TestFullscreenReaderKeepsImageDraft(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("editor did not submit draft")
+	}
+}
+
+func TestReadOnlyFullscreenOriginalComposerClickStaysInReader(t *testing.T) {
+	master, slave := openScrollPTY(t)
+	if err := unix.IoctlSetWinsize(master, unix.TIOCSWINSZ, &unix.Winsize{Row: 24, Col: 100}); err != nil {
+		t.Fatal(err)
+	}
+	editor := New(slave, slave)
+	editor.InAltScreen, editor.ModalEditing, editor.ComposerRows = true, true, 3
+	policy := DefaultBrowserPolicy()
+	editor.BrowserPolicy = &policy
+	editor.LiveTranscript = true
+	editor.ReadOnlyComposer = "Read-only; fork to continue"
+	done := make(chan error, 1)
+	go func() { done <- editor.BrowseTranscript(func(int) string { return "external Pi transcript" }) }()
+	waitForPTYSequence(t, master, "Read-only; fork to continue")
+	// Click the original full-screen composer below the reader's body.
+	if _, err := unix.Write(master, []byte("\x1b[<0;5;23M\x1b[<0;5;23m")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("composer click left read-only reader: %v", err)
+	case <-time.After(150 * time.Millisecond):
+	}
+	if _, err := unix.Write(master, []byte("\x04")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if !errors.Is(err, io.EOF) {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("read-only reader did not quit")
+	}
+}
+
+func TestReadOnlyComposerEnterIsInertAndForkMenuStillWorks(t *testing.T) {
+	master, slave := openScrollPTY(t)
+	editor := New(slave, slave)
+	policy := DefaultBrowserPolicy()
+	editor.BrowserPolicy = &policy
+	editor.LiveTranscript = true
+	editor.ReadOnlyComposer = "Read-only: cannot modify Pi session · Space menu to fork"
+	editor.Suggest = func(string) []Completion {
+		return []Completion{
+			{Value: "/tree", Label: "/tree Tree"},
+			{Value: "/fork", Label: "/fork Fork"},
+			{Value: "/quit", Label: "/quit Quit"},
+		}
+	}
+	done := make(chan error, 1)
+	go func() { done <- editor.BrowseTranscript(func(int) string { return "external Pi transcript" }) }()
+	waitForPTYSequence(t, master, "Read-only: cannot modify Pi session")
+	if _, err := unix.Write(master, []byte("\rdo not send\r")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("Enter/text unexpectedly left read-only composer: %v", err)
+	case <-time.After(150 * time.Millisecond):
+	}
+	if _, err := unix.Write(master, []byte("\x1b bf")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("fork menu did not leave reader")
+	}
+	if editor.ReaderCommand != "/fork" {
+		t.Fatalf("reader command = %q, want /fork", editor.ReaderCommand)
+	}
+}
+
+func TestReadOnlyComposerAfterSearch(t *testing.T) {
+	master, slave := openScrollPTY(t)
+	editor := New(slave, slave)
+	policy := DefaultBrowserPolicy()
+	editor.BrowserPolicy = &policy
+	editor.LiveTranscript = true
+	editor.ReadOnlyComposer = "Read-only; fork to continue"
+	done := make(chan error, 1)
+	go func() { done <- editor.BrowseTranscript(func(int) string { return "searchable transcript" }) }()
+	waitForPTYSequence(t, master, "searchable transcript")
+	if _, err := unix.Write(master, []byte("/searchable\r")); err != nil {
+		t.Fatal(err)
+	}
+	waitForPTYSequence(t, master, "searchable")
+	if _, err := unix.Write(master, []byte("\r")); err != nil {
+		t.Fatal(err)
+	}
+	waitForPTYSequence(t, master, "> Read-only")
+	if _, err := unix.Write(master, []byte("not sent\r\x04")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if !errors.Is(err, io.EOF) {
+			t.Fatalf("Ctrl+D = %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Ctrl+D did not quit after search")
+	}
+}
+
+func TestReadOnlyComposerLiveRefreshAndQuit(t *testing.T) {
+	master, slave := openScrollPTY(t)
+	editor := New(slave, slave)
+	policy := DefaultBrowserPolicy()
+	editor.BrowserPolicy = &policy
+	editor.LiveTranscript = true
+	editor.ReadOnlyComposer = "Read-only; fork to continue"
+	var updated atomic.Bool
+	done := make(chan error, 1)
+	go func() {
+		done <- editor.BrowseTranscript(func(int) string {
+			if updated.Load() {
+				return "live update arrived"
+			}
+			return "initial transcript"
+		})
+	}()
+	waitForPTYSequence(t, master, "initial transcript")
+	if _, err := unix.Write(master, []byte("\r")); err != nil {
+		t.Fatal(err)
+	}
+	waitForPTYSequence(t, master, "> Read-only")
+	updated.Store(true)
+	waitForPTYSequence(t, master, "live update arrived")
+	if _, err := unix.Write(master, []byte("\x04")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if !errors.Is(err, io.EOF) {
+			t.Fatalf("Ctrl+D = %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Ctrl+D did not quit")
 	}
 }
 

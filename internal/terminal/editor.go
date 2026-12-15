@@ -55,6 +55,10 @@ type Completion struct {
 type Editor struct {
 	// LiveTranscript refreshes standalone read-only browsers while idle.
 	LiveTranscript bool
+	// ReadOnlyToolsExpanded controls tool detail in a standalone live reader.
+	ReadOnlyToolsExpanded bool
+	// ReadOnlyComposer displays an inert composer in a standalone live reader.
+	ReadOnlyComposer string
 	// VimMode is retained for source compatibility; it does not enable browsing.
 	VimMode bool
 	// BrowserPolicy enables browsing with plugin-supplied navigation bindings.

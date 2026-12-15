@@ -4,6 +4,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/iamcheyan/hoshi/internal/terminal"
@@ -42,6 +43,70 @@ func TestExternalPiRejectsPromptAndCanFork(t *testing.T) {
 		t.Fatal("source changed")
 	}
 }
+func TestExternalPiCommandPolicyAllowsUIAndBlocksSessionMutation(t *testing.T) {
+	withTheme(t, "default")
+	root := t.TempDir()
+	path := filepath.Join(root, "external.jsonl")
+	source := []byte("{\"type\":\"session\",\"version\":3,\"id\":\"external\"}\n{\"type\":\"message\",\"id\":\"u\",\"message\":{\"role\":\"user\",\"content\":\"first\"}}\n")
+	if err := os.WriteFile(path, source, 0600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := store.OpenPiPath(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	prefs := store.Store{Root: filepath.Join(root, "prefs"), Enabled: true}
+	a := &app{
+		cfg:         store.Settings{Theme: "default", Provider: "openai"},
+		prefs:       prefs,
+		history:     store.Store{Enabled: true, PiDir: filepath.Join(root, "owned")},
+		session:     s,
+		out:         &out,
+		printErrors: &out,
+		lang:        "en",
+	}
+	if !a.command("/theme blue") {
+		t.Fatal("theme command exited")
+	}
+	if a.cfg.Theme != "blue" {
+		t.Fatalf("theme = %q", a.cfg.Theme)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !a.command("/model replacement-model") {
+		t.Fatal("blocked model command exited")
+	}
+	if a.session.Model == "replacement-model" {
+		t.Fatal("external Pi model was modified")
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != string(before) {
+		t.Fatal("blocked command modified external Pi source")
+	}
+	if !strings.Contains(out.String(), "read-only") {
+		t.Fatalf("missing read-only guidance: %q", out.String())
+	}
+}
+
+func TestExternalPiCommandPolicyClassification(t *testing.T) {
+	for _, command := range []string{"/theme", "/clean", "/resume", "/history", "/settings", "/fork", "/quit"} {
+		if !externalPiCommandAllowed(command) {
+			t.Errorf("%s should be allowed", command)
+		}
+	}
+	for _, command := range []string{"/model", "/name", "/compact", "/editor", "/image"} {
+		if externalPiCommandAllowed(command) {
+			t.Errorf("%s should be blocked", command)
+		}
+	}
+}
+
 func TestExternalPiRefreshReadsAppendedMessages(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "session.jsonl")
 	initial := "{\"type\":\"session\",\"version\":3,\"id\":\"external\"}\n{\"type\":\"message\",\"id\":\"u\",\"message\":{\"role\":\"user\",\"content\":\"first\"}}\n"

@@ -805,8 +805,8 @@ func TestDiscoverProjectContextHotkeysAndWelcomeBanner(t *testing.T) {
 	}
 	a.showWelcome()
 	banner := out.String()
-	if !strings.HasPrefix(banner, "✦ hoshi") || strings.Count(banner, "\n") != 1 {
-		t.Fatalf("expected single-line header with title and workspace, got %q", banner)
+	if strings.TrimSpace(banner) != "" || strings.Count(banner, "\n") != 1 {
+		t.Fatalf("expected a blank startup header, got %q", banner)
 	}
 	if _, ok := a.handleHotkey(15); ok || !a.cfg.Tools {
 		t.Fatalf("Ctrl+O should leave tools unchanged, tools=%t", a.cfg.Tools)

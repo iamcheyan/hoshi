@@ -22,8 +22,8 @@ func TestFullscreenHeaderIsMinimalAndAligned(t *testing.T) {
 	a := &app{session: store.Session{Name: "Session title"}}
 	line := a.headerBar(96)
 	plain := strings.TrimRight(line, " ")
-	if !strings.HasPrefix(plain, "✦ hoshi") || plain != "✦ hoshi" {
-		t.Fatalf("header should contain only the aligned hoshi mark: %q", line)
+	if plain != "" {
+		t.Fatalf("header should remain blank after startup: %q", line)
 	}
 	if strings.Contains(line, "Session title") || strings.Contains(line, "Ctrl+C") || strings.Contains(line, "/") {
 		t.Fatalf("header should not repeat startup details: %q", line)

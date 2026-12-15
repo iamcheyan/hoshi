@@ -149,7 +149,7 @@ func (g *phaseGroup) paint(a *app) {
 	case "env":
 		x.Marker = "󰒓 "
 	}
-	if len(g.items) == 1 && g.items[0].Command {
+	if len(g.items) == 1 && g.items[0].Command && len(g.started) == 0 {
 		x.Marker = "✓ "
 	}
 	if g.key != "" && g.delta == nil && !strings.HasPrefix(g.key, "file:") {
@@ -348,6 +348,9 @@ func (a *app) replayActivities(t store.Turn) {
 		for i, v := range r.Calls {
 			c := chat.ToolCall{ID: v.ID, Name: v.Name, Arguments: v.Arguments}
 			b.start(a, c, i == 0 && r.Text != "")
+			if v.Pending {
+				continue
+			}
 			var e error
 			if v.Failed || strings.HasPrefix(v.Result, "Tool error:") {
 				e = fmt.Errorf("%s", v.Result)

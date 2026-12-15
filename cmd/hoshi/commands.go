@@ -646,7 +646,7 @@ func (a *app) showTurns(start int) {
 	a.writeTurns(a.out, start, a.replySize != nil, a.line, a.formatReply)
 }
 
-func (a *app) writeTurns(out io.Writer, start int, showPrompt bool, status func(string), formatReply func(string) string) {
+func (a *app) writeTurns(out io.Writer, start int, showPrompt bool, status func(string), formatReply func(string) string, renderTools ...func(store.Turn)) {
 	for i, turn := range a.session.Turns[start:] {
 		if i > 0 {
 			fmt.Fprintln(out)
@@ -675,6 +675,8 @@ func (a *app) writeTurns(out io.Writer, start int, showPrompt bool, status func(
 		}
 		if a.chatWindow != nil && out == a.chatWindow {
 			a.replayActivities(turn)
+		} else if len(renderTools) > 0 && renderTools[0] != nil {
+			renderTools[0](turn)
 		}
 		fmt.Fprint(out, formatReply(turn.Assistant))
 	}
@@ -726,6 +728,20 @@ func (a *app) browseTranscript(width int) string {
 			return formatAssistantPlainText(clean(reply), a.assistantMarker())
 		}
 		return safeMarkdownOutput(a.markdown.renderWithMarker(clean(reply), width, a.color, true, a.assistantMarker()))
+	}, func(turn store.Turn) {
+		if !a.session.ExternalPi || len(turn.ToolRounds) == 0 {
+			return
+		}
+		window := terminal.NewChatWindow(io.Discard, func() (int, int, int) { return width, 1, 0 })
+		if a.chatWindow != nil && a.chatWindow.FocusedTools() {
+			window.ToggleFocusedTools()
+		}
+		if a.editor != nil && a.editor.ReadOnlyToolsExpanded {
+			window.SetToolsExpanded(true)
+		}
+		viewer := &app{lang: a.lang, chatWindow: window}
+		viewer.replayActivities(turn)
+		fmt.Fprint(&transcript, window.Transcript(width))
 	})
 	return transcript.String()
 }

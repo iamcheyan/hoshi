@@ -409,6 +409,8 @@ func (e *Editor) browseTranscriptUntil(fd int, pause <-chan BusyPause, stop <-ch
 	readerSelected := 0
 	readerPopup := screen{out: e.out, fd: fd, color: e.Color, popupRight: true, popupTitle: " SPC · Commands "}
 	var pendingMotion string
+	readOnlyComposer := stop == nil && resizeComposer == nil && e.ReadOnlyComposer != ""
+	composerFocused := false
 	if e.InAltScreen && e.activeScreen != nil {
 		if err := e.activeScreen.clearPopup(); err != nil {
 			return err
@@ -452,6 +454,9 @@ redraw:
 			notice = e.TranscriptLiveHint(v.newRowsBelow)
 		}
 		visible := bodyRows
+		if readOnlyComposer && visible > 1 {
+			visible--
+		}
 		searchShown := v.searchEditing || v.searchQuery != ""
 		if searchShown && fullscreenReading && bodyRows > 1 {
 			visible--
@@ -579,6 +584,13 @@ redraw:
 				line = "\x1b[" + theme.Current().Info + "m" + line + "\x1b[0m"
 			}
 			lines[visible] = line
+		}
+		if readOnlyComposer && bodyRows > 1 {
+			prefix := "  "
+			if composerFocused {
+				prefix = "> "
+			}
+			lines[bodyRows-1] = truncatePlain(prefix+singleLine(e.ReadOnlyComposer), max(0, w-1))
 		}
 		lines = append(lines, footer...)
 		if readerMenu && e.Suggest != nil {
@@ -751,6 +763,27 @@ redraw:
 			interrupt()
 			continue
 		}
+		if e.LiveTranscript && k == 15 && !readerMenu && !v.searchEditing {
+			e.ReadOnlyToolsExpanded = !e.ReadOnlyToolsExpanded
+			v.remapRows(e.transcriptRows(width))
+			previous = nil
+			continue
+		}
+		if readOnlyComposer && !readerMenu && !v.searchEditing {
+			if k == 4 {
+				return io.EOF
+			}
+			if composerFocused {
+				if k == 0x1b {
+					composerFocused = false
+				}
+				continue
+			}
+			if k == '\r' || k == '\n' || k == keyNewline || k == keyText && (text == "i" || text == "a") {
+				composerFocused = true
+				continue
+			}
+		}
 		if v.searchEditing {
 			switch k {
 			case 0x1b, 13, 10:
@@ -909,6 +942,10 @@ redraw:
 			if !ok {
 				continue
 			}
+			if readOnlyComposer && k == keyMousePress && row == topRows+bodyRows-1 {
+				composerFocused = true
+				continue
+			}
 			if scrollbarDragging || (k == keyMousePress && scrollbarActive && col == w-1 && row >= topRows && row < topRows+visible) {
 				if k == keyMousePress {
 					start, size := scrollbarThumb(v.top, visible, len(v.rows))
@@ -932,6 +969,10 @@ redraw:
 				continue
 			}
 			if e.ModalEditing && k == keyMousePress && !fullscreenReading && e.InAltScreen && row >= topRows+bodyRows && row < height-e.anchor.lines {
+				if readOnlyComposer {
+					composerFocused = true
+					continue
+				}
 				return nil
 			}
 			if !fullscreenReading && k == keyMousePress {

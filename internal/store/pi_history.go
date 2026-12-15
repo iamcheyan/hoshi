@@ -100,7 +100,7 @@ func PiSessionView(manager *pisession.Manager) Session {
 			if len(calls) > 0 {
 				batch := ToolRound{Text: message.Text()}
 				for _, call := range calls {
-					batch.Calls = append(batch.Calls, ToolCallTrace{ID: call.ID, Name: call.Name, Arguments: string(call.Arguments)})
+					batch.Calls = append(batch.Calls, ToolCallTrace{ID: call.ID, Name: call.Name, Arguments: string(call.Arguments), Pending: true})
 				}
 				turn.ToolRounds = append(turn.ToolRounds, batch)
 			}
@@ -112,6 +112,7 @@ func PiSessionView(manager *pisession.Manager) Session {
 				call := &turn.ToolRounds[len(turn.ToolRounds)-1].Calls[i]
 				if call.ID == message.ToolCallID {
 					call.Result = message.Text()
+					call.Pending = false
 					call.Failed = message.IsError
 					var details struct{ Diff string }
 					if json.Unmarshal(message.Details, &details) == nil {

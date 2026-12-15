@@ -65,6 +65,8 @@ type ToolRound struct {
 }
 
 type ToolCallTrace struct {
+	// Pending is projection-only: legacy traces without it remain completed.
+	Pending   bool   `json:"-"`
 	Failed    bool   `json:"-"`
 	Preview   string `json:"-"`
 	ID        string `json:"id"`
