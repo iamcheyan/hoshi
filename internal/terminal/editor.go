@@ -53,6 +53,8 @@ type Completion struct {
 // Editor owns input buffering and in-memory text history between reads. Use it
 // serially, and do not read from its input elsewhere while editing.
 type Editor struct {
+	// LiveTranscript refreshes standalone read-only browsers while idle.
+	LiveTranscript bool
 	// VimMode is retained for source compatibility; it does not enable browsing.
 	VimMode bool
 	// BrowserPolicy enables browsing with plugin-supplied navigation bindings.

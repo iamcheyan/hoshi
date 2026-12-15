@@ -739,6 +739,29 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	a.editor.BrowserPolicy = &policy
 	a.editor.PaintBottom()
 	for {
+		if a.session.ExternalPi {
+			a.editor.LiveTranscript = true
+			a.editor.ReaderCommand = ""
+			err := a.editor.BrowseTranscript(func(width int) string {
+				a.refreshExternalPi()
+				return a.tr("Pi 会话只读 · Space 打开菜单并选择 fork · Esc 返回/退出\n\n", "Pi session read-only · Space menu to fork · Esc to leave\n\n", "Pi セッションは読み取り専用 · Space メニューから fork\n\n") + a.browseTranscript(width)
+			})
+			a.editor.LiveTranscript = false
+			command := a.editor.ReaderCommand
+			a.editor.ReaderCommand = ""
+			if err != nil && !errors.Is(err, io.EOF) {
+				a.problem(err)
+			}
+			if command == "/fork" || command == "/clone" {
+				a.problem(a.piTreeCommand(command, nil))
+				continue
+			}
+			if command != "" {
+				continue
+			}
+			showResumeHint = true
+			return 0
+		}
 		if a.bodyOut != nil {
 			a.bodyOut.Resync()
 		}
@@ -1281,6 +1304,11 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	}
 	if strings.TrimSpace(msg) == "" && len(imgs) == 0 {
 		a.draft = nil
+		return true
+	}
+	if a.session.ExternalPi {
+		a.problem(errors.New("external Pi sessions are read-only; fork to continue"))
+		a.requestFailed = true
 		return true
 	}
 	a.draft = parts
@@ -2264,7 +2292,13 @@ func (a *app) browsePiSession(session store.Session) {
 	previous := a.session
 	a.session = session
 	defer func() { a.session = previous }()
-	if err := a.editor.BrowseTranscript(a.browseTranscript); !errors.Is(err, io.EOF) {
+	previousLive := a.editor.LiveTranscript
+	a.editor.LiveTranscript = true
+	defer func() { a.editor.LiveTranscript = previousLive }()
+	if err := a.editor.BrowseTranscript(func(width int) string {
+		a.refreshExternalPi()
+		return a.browseTranscript(width)
+	}); !errors.Is(err, io.EOF) {
 		a.problem(err)
 	}
 	a.repaintFrame()

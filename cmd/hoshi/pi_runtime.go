@@ -50,16 +50,25 @@ func piProviderForSettings(cfg store.Settings) string {
 	return cfg.Provider
 }
 
+func (a *app) refreshExternalPi() {
+	if !a.session.ExternalPi || a.session.Pi == nil {
+		return
+	}
+	manager, err := pisession.OpenReadOnly(a.session.Pi.Path())
+	if err != nil {
+		return
+	}
+	view := store.PiSessionView(manager)
+	view.ID, view.ExternalPi = a.session.ID, true
+	a.session = view
+}
+
 func (a *app) preparePiSession() error {
 	if a.session.InitError != nil {
 		return a.session.InitError
 	}
 	if a.session.ExternalPi {
-		fork, err := a.history.Fork(a.session, a.session.Name+" (fork from Pi)", a.session.Model)
-		if err != nil {
-			return err
-		}
-		a.session = fork
+		return errors.New("external Pi sessions are read-only; fork to continue")
 	}
 	if a.session.Pi == nil {
 		return os.ErrInvalid

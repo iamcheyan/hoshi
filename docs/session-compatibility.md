@@ -10,7 +10,7 @@ Hoshi 的原生会话内核采用 Pi Coding Agent 的 session v3 JSONL 格式及
 
 以本机 Pi 源码为行为规范：
 
-- `/home/tetsuya/development/pi-mono/packages/coding-agent/src/core/session-manager.ts`
+- Pi 源码 `packages/coding-agent/src/core/session-manager.ts`
 - Pi session 格式文档：Pi 安装包 `docs/session-format.md`
 - Pi 消息类型：Pi 安装包 `docs/message-types.md`
 
@@ -60,6 +60,6 @@ Pi 标准 entry 是互操作基线。Hoshi 可用合法 `custom`/`custom_message
 
 ## 当前实现与验收
 
-终端、非交互和 Web 已接入同一 Pi v3 SessionManager。旧 Turn 类型仍用于界面投影及旧测试。Hoshi 新会话默认保存在 Pi 的 ~/.pi/agent/sessions/--<cwd>--/ 项目目录，目录覆盖顺序与 Pi 一致。继续外部 Pi 会话会新建带 parentSession 的 fork。
+终端、非交互和 Web 已接入同一 Pi v3 SessionManager。旧 Turn 类型仍用于界面投影及旧测试。Hoshi 新会话默认保存在 Pi 的 ~/.pi/agent/sessions/--<cwd>--/ 项目目录，目录覆盖顺序与 Pi 一致。终端打开外部 Pi 会话时进入只读阅读器，定期刷新文件；输入提示被禁用，可通过 Space 命令菜单选择 fork 创建独立会话。退出阅读器会结束当前 CLI 会话。
 
 Pi CLI 1.4.0 与 Hoshi 经本地模拟 provider 实测双向文本续接、Pi 的 PNG 及工具历史由 Hoshi 续接、Pi 重开 Hoshi 的 fork、Pi 回放 Hoshi 保存的 PNG。已核对 fork 的 cwd、来源路径及 Pi 源文件哈希。目录优先级、完整树复制、并发写入及 provider 回放的剩余差异见 [Harness 对齐清单](pi-harness-compatibility.md)。
