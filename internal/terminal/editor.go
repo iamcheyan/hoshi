@@ -827,7 +827,7 @@ func (e *Editor) read(initial []Part, paste func() (chat.Image, error), onError 
 
 	for {
 		current := ""
-		canSuggest := !textOnly && !modal && e.Suggest != nil && search == nil && d.pos == len(d.cells) && d.plainSingleLine()
+		canSuggest := !textOnly && e.Suggest != nil && search == nil && selectionAnchor < 0 && d.pos == len(d.cells) && d.plainSingleLine() && (!modal || strings.HasPrefix(strings.TrimSpace(d.plainText()), "/"))
 		if canSuggest {
 			current = d.plainText()
 		}
@@ -916,9 +916,10 @@ func (e *Editor) read(initial []Part, paste func() (chat.Image, error), onError 
 		if k != keyWheelUp && k != keyWheelDown && k != 0x1b {
 			e.wheelSuppressedUntil = time.Time{}
 		}
-		if interactive && !textOnly && k == keyExpandComposer && s.composer > 0 {
-			s.expanded = !s.expanded
-			s.manualScroll = false
+		if interactive && !textOnly && s.toggleComposer(k, text) {
+			continue
+		}
+		if k == keyIgnore {
 			continue
 		}
 		if s.scrollComposer(k, text) {

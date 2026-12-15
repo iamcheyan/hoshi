@@ -107,7 +107,7 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 			return nil
 		}
 		s.suggestions = nil
-		if complete && !e.ModalEditing && e.Suggest != nil && d.plainSingleLine() && d.pos == len(d.cells) {
+		if complete && e.Suggest != nil && selectionAnchor < 0 && d.plainSingleLine() && d.pos == len(d.cells) && (!e.ModalEditing || strings.HasPrefix(strings.TrimSpace(d.plainText()), "/")) {
 			current := d.plainText()
 			if current != dismissed {
 				s.suggestions = e.Suggest(current)
@@ -435,12 +435,13 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 		if k != keyWheelUp && k != keyWheelDown && k != 0x1b {
 			e.wheelSuppressedUntil = time.Time{}
 		}
-		if k == keyExpandComposer && s.composer > 0 {
-			s.expanded = !s.expanded
-			s.manualScroll = false
+		if s.toggleComposer(k, text) {
 			if err := repaint(); err != nil {
 				return err
 			}
+			continue
+		}
+		if k == keyIgnore {
 			continue
 		}
 		if s.scrollComposer(k, text) {

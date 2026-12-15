@@ -1,5 +1,6 @@
 /* Palette roles follow internal/theme/theme.go; default terminal background is approximated. */
 .hoshi-sim { --bg:#121212; --fg:#e8e8e8; --muted:#a6a6a6; --accent:#e379e3; --tool:#5fe5e5; --composer:#202020; --focus:#3c3c3c; --panel:#181818; --heading:#ffd75f; --code:#87d787; --bar:#121212; position:relative; height:clamp(480px, 65vh, 720px); min-width:0; background:#090b0f; font:14px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace; color:var(--fg); }
+html:has(.hoshi-sim.hs-expanded) { overflow:hidden; }
 .hoshi-sim.hs-expanded { position:fixed; inset:0; height:auto; z-index:10000; background:#090b0fdd; padding:clamp(0px, 2vw, 24px); }
 .hoshi-sim[hidden], .hoshi-sim [hidden] { display:none !important; }
 .hoshi-sim[data-theme="blue"] { --bg:#000087; --fg:#ffd700; --muted:#afd7d7; --accent:#00afff; --tool:#00d7ff; --composer:#00237d; --focus:#005faf; --panel:#000087; --heading:#ffff00; --code:#5fffff; --bar:#000087; }

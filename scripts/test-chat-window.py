@@ -6,6 +6,7 @@ local SSE fixture and temporary HOME/XDG directories. Does not build or install.
 """
 
 import argparse
+import base64
 import http.server
 import json
 import os
@@ -398,8 +399,7 @@ class Regression:
                              for x,(a,b) in enumerate(zip(old,new)) if a != b]
                     raise AssertionError("changed cells: " + repr(diffs[:5]) + "; row widths: " + repr([(len(a),len(b)) for a,b in zip(before[1:-2],after[1:-2]) if len(a)!=len(b)]))
                 return True
-            # Modal editing intentionally disables slash completion in INSERT.
-            # Exercise the actual completion-based leader overlay instead.
+            # Exercise the leader overlay separately from INSERT slash suggestions.
             self.keys("Escape", "Space")
             self.wait(lambda s: "Commands" in s and "╭" in s)
             if theme == "blue":
@@ -493,23 +493,30 @@ class Regression:
         self.keys("i")
         self.wait(lambda s: not self.in_reader())
         self.text("/re")
-        self.wait(lambda s: re.search(PROMPT + r"\s*/re\s*$", s, re.M))
-        # Allow the editor's next redraw before checking for inline suggestions.
-        time.sleep(0.35)
-        self.check("INSERT slash draft has no completion popup", lambda:
-                   re.search(PROMPT + r"\s*/re\s*$", self.screen(), re.M)
-                   and not re.search(r"^\s*[→ ]\s*/(?:resume|rename|reload)\b", self.screen(), re.M)
-                   and "╭" not in self.screen() and self.no_menu())
+        # Composer controls follow the draft on the same row. Match that row
+        # without accepting completion labels or consuming adjacent newlines.
+        slash_draft = lambda s: re.search(
+            r"^" + PROMPT + r"[ \t]*/re[ \t]*(?:\[(?:Expand|Restore)\])?[ \t]*$", s, re.M)
+        slash_suggestions = lambda s: all(re.search(
+            r"^[ \t]*[→ ]?[ \t]*/" + command + r"\b", s, re.M)
+            for command in ("resume", "rename", "reload"))
+        self.check("INSERT slash suggestions appear immediately", lambda:
+                   self.wait(lambda s: slash_draft(s) and slash_suggestions(s)
+                             and not self.in_reader() and "╭" not in s and self.no_menu()))
+        self.keys("Escape")
+        self.check("Escape dismisses suggestions and preserves INSERT draft", lambda:
+                   self.wait(lambda s: slash_draft(s) and not slash_suggestions(s)
+                             and not self.in_reader()))
         self.keys("Escape")
         self.check("Escape preserves slash draft in NORMAL", lambda:
-                   self.wait(lambda s: self.in_reader() and re.search(PROMPT + r"\s*/re\s*$", s, re.M)))
+                   self.wait(lambda s: self.in_reader() and slash_draft(s)))
         self.keys("Space")
         self.check("NORMAL Space opens command menu", lambda:
                    self.wait(lambda s: "SPC" in s and "Open settings menu" in s))
         self.keys("Escape")
         self.check("closing command menu preserves draft", lambda:
                    self.wait(lambda s: self.in_reader() and "SPC" not in s
-                             and re.search(PROMPT + r"\s*/re\s*$", s, re.M)))
+                             and slash_draft(s)))
         self.keys("i", "C-u")
         self.submit("/settings")
         self.check("settings opens a single bordered second-level page", lambda: self.wait(
@@ -651,19 +658,39 @@ class Regression:
         self.mouse_wheel(down=True)
         self.check("mouse wheel down moves reader back", lambda: self.wait(
                    lambda _s: self.screen(styled=True) != reader_scrolled))
+        # Inspect selected cells and the actual OSC 52 clipboard payload. A
+        # surviving document caret alone does not prove selection retention.
+        clipboard_path = Path(self.socket).with_suffix(".clipboard")
+        self.tmux("pipe-pane", "-t", "chat:0.0", "cat > " + shlex.quote(str(clipboard_path)))
+
+        def selected_cells():
+            return [(y, x, char) for y, row in enumerate(self.styled_cells()[:-2])
+                    for x, (char, bg) in enumerate(row)
+                    if bg == (47,) and char.strip()]
+
+        def clipboard_since(offset):
+            payloads = re.findall(rb"\x1b\]52;c;([^\x07]*)\x07", clipboard_path.read_bytes()[offset:])
+            return [base64.b64decode(payload).decode() for payload in payloads]
+
         self.keys("v", "j")
         self.check("Vim visual selection highlights session lines", lambda: self.wait(
-            lambda s: self.tmux("capture-pane", "-p", "-e", "-t", "chat:0.0").count("48;") > 0))
+            lambda s: len(selected_cells()) > 1))
+        visual_cells = selected_cells()
+        clipboard_offset = clipboard_path.stat().st_size
         self.keys("y")
-        self.check("y copies selected session text and leaves visual mode", lambda:
-                   self.wait(lambda s: self.in_reader() and bool(self.document_caret())))
+        self.check("y copies selected session text and retains visual selection", lambda:
+                   self.wait(lambda s: self.in_reader() and selected_cells() == visual_cells
+                             and len(visual_cells) > 1 and bool(clipboard_since(clipboard_offset))))
         self.keys("V", "j")
         self.check("V selects whole lines with block cursor", lambda:
-                   self.wait(lambda s: bool(self.document_caret())
-                             and "48;" in self.tmux("capture-pane", "-p", "-e", "-t", "chat:0.0")))
+                   self.wait(lambda s: bool(self.document_caret()) and len(selected_cells()) > 1))
+        linewise_cells = selected_cells()
+        clipboard_offset = clipboard_path.stat().st_size
         self.keys("y")
-        self.check("V y exits linewise visual mode", lambda:
-                   self.wait(lambda s: self.in_reader() and bool(self.document_caret())))
+        self.check("V y copies whole lines and retains linewise selection", lambda:
+                   self.wait(lambda s: self.in_reader() and selected_cells() == linewise_cells
+                             and any(text.endswith("\n") for text in clipboard_since(clipboard_offset))))
+        self.tmux("pipe-pane", "-t", "chat:0.0")
         self.keys("j")
         time.sleep(0.15)
         moved_reader = self.document_caret()
@@ -754,7 +781,7 @@ def main():
                             "XDG_STATE_HOME": tmp + "/state", "XDG_DATA_HOME": tmp + "/data",
                             "XDG_CACHE_HOME": tmp + "/cache", "TERM": "xterm-256color",
                             "COLORTERM": "truecolor"})
-                command = [str(binary), "--provider", "openai", "--model", "terminal-fixture",
+                command = [str(binary), "--no-tabs", "--provider", "openai", "--model", "terminal-fixture",
                            "--endpoint", "http://127.0.0.1:%d/v1/chat/completions" % server.server_port,
                            "--no-tools", "--lang", "en", "--theme", "default", "--thinking", "off"]
                 launch = shlex.join(["env", "-i", *[k + "=" + v for k, v in env.items()], *command])

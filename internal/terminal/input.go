@@ -34,6 +34,7 @@ const (
 	keyMouseRelease
 	keyNewline
 	keyFollowUp
+	keyCtrlEnter
 	keyDequeue
 	keyBrowse
 	keyWordLeft
@@ -245,6 +246,8 @@ func (in *input) escape() (key, string, error) {
 				k = keyNewline
 			} else if params.String() == "13;3" {
 				k = keyFollowUp
+			} else if params.String() == "13;5" {
+				k = keyCtrlEnter
 			}
 		case '~':
 			switch params.String() {
@@ -260,6 +263,8 @@ func (in *input) escape() (key, string, error) {
 				k = keyPageDown
 			case "27;2;13": // xterm modifyOtherKeys Shift+Enter
 				k = keyNewline
+			case "27;5;13": // xterm modifyOtherKeys Ctrl+Enter
+				k = keyCtrlEnter
 			case "200":
 				return in.bracketedPaste()
 			}

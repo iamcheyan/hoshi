@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"image/gif"
 	"image/png"
 	"io"
 	"mime/multipart"
@@ -57,7 +58,7 @@ func TestWebChatStoresNoToolsAndSendsUploadedTextAndImage(t *testing.T) {
 	body := new(bytes.Buffer)
 	writer := multipart.NewWriter(body)
 	_ = writer.WriteField("message", "Review these attachments")
-	file, err := writer.CreateFormFile("files", "notes.txt")
+	file, err := writer.CreateFormFile("files", "Makefile")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,6 +94,28 @@ func TestWebChatStoresNoToolsAndSendsUploadedTextAndImage(t *testing.T) {
 	}
 	if loaded.Name != "Review these attachments" {
 		t.Fatalf("conversation title = %q", loaded.Name)
+	}
+}
+
+func TestWebChatRejectsRenamedUnsupportedImage(t *testing.T) {
+	body := new(bytes.Buffer)
+	writer := multipart.NewWriter(body)
+	imageFile, err := writer.CreateFormFile("files", "image.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := gif.Encode(imageFile, image.NewRGBA(image.Rect(0, 0, 2, 2)), nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodPost, "http://localhost/api/sessions/local/messages", body)
+	request.Header.Set("Content-Type", writer.FormDataContentType())
+	response := httptest.NewRecorder()
+	(&Server{}).sendMessage(response, request)
+	if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), "PNG/JPEG") {
+		t.Fatalf("unsupported format response: %d %s", response.Code, response.Body.String())
 	}
 }
 
@@ -244,6 +267,43 @@ func TestPiSessionsReadOnlyAndDisabled(t *testing.T) {
 		if w.Code != tc.want {
 			t.Errorf("%s %s: got %d want %d", tc.method, tc.path, w.Code, tc.want)
 		}
+	}
+}
+
+func TestPiTranscriptReadsLatestContentsWithoutIndexRefresh(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "external.jsonl")
+	var scans atomic.Int32
+	server := &Server{
+		PiSessionsEnabled: true,
+		ListPiSessions: func() []store.Session {
+			scans.Add(1)
+			return []store.Session{{ID: "pi-external"}}
+		},
+		LoadPiSession: func(id string) (store.Session, error) {
+			text, err := os.ReadFile(path)
+			return store.Session{ID: "pi-" + id, Turns: []store.Turn{{Assistant: string(text)}}}, err
+		},
+	}
+	handler := server.Handler()
+	for _, text := range []string{"first reply", "second reply"} {
+		if err := os.WriteFile(path, []byte(text), 0600); err != nil {
+			t.Fatal(err)
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://localhost/api/sessions/pi-external", nil))
+		if w.Code != http.StatusOK || w.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("live read HTTP %d with Cache-Control %q", w.Code, w.Header().Get("Cache-Control"))
+		}
+		var view sessionView
+		if err := json.Unmarshal(w.Body.Bytes(), &view); err != nil {
+			t.Fatal(err)
+		}
+		if view.Source != "pi" || len(view.Turns) != 1 || view.Turns[0].Assistant != text {
+			t.Fatalf("incorrect live Pi view: %+v", view)
+		}
+	}
+	if scans.Load() > 1 {
+		t.Fatal("transcript read triggered an index scan")
 	}
 }
 

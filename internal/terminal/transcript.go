@@ -529,7 +529,8 @@ redraw:
 			if e.mouseSelecting || v.selectionActive {
 				row = highlightSelection(row, absolute, e.mouseStartRow, e.mouseStartCol, v.mouseRow, v.mouseColumn)
 			} else if v.visual {
-				row = highlightSelection(row, absolute, v.visualStart, v.visualColumn, v.row, v.column)
+				start, startColumn, end, endColumn := v.visualBounds()
+				row = highlightSelection(row, absolute, start, startColumn, end, endColumn)
 			}
 
 			if v.messageActive && v.messageIndex >= 0 && v.messageIndex < len(v.messageSpans) {
@@ -765,7 +766,11 @@ redraw:
 		}
 		if e.LiveTranscript && k == 15 && !readerMenu && !v.searchEditing {
 			e.ReadOnlyToolsExpanded = !e.ReadOnlyToolsExpanded
-			v.remapRows(e.transcriptRows(width))
+			rows := e.transcriptRows(width)
+			if !slices.Equal(rows, v.rows) {
+				e.mouseSelecting = false
+			}
+			v.remapRows(rows)
 			previous = nil
 			continue
 		}
@@ -1085,7 +1090,8 @@ redraw:
 			continue
 		}
 		if k == keyText && text == "y" && v.visual {
-			selected := selectedText(v.rows, v.visualStart, v.visualColumn, v.row, v.column)
+			start, startColumn, end, endColumn := v.visualBounds()
+			selected := selectedText(v.rows, start, startColumn, end, endColumn)
 			if v.visualLine {
 				start, end := min(v.visualStart, v.row), max(v.visualStart, v.row)
 				var lines strings.Builder
@@ -1336,7 +1342,7 @@ func searchTextColumn(matches []transcriptMatch, row, column, width int) int {
 // selection coordinates untouched. Replay the row's SGR state after each hit.
 func highlightSearch(row string, matches []transcriptMatch, first, total, width int, color bool) string {
 	var out, active strings.Builder
-	style := "\x1b[0;" + theme.SearchHighlight + "m"
+	style := "\x1b[0;" + theme.Current().SearchHighlight + "m"
 	index, plainPos, start, inserted := 0, 0, 0, 0
 	writeText := func(segment string) {
 		end := plainPos + len(segment)
@@ -1437,10 +1443,28 @@ func widthForTranscript(fd int) int {
 	return width
 }
 
+// visualBounds uses the same inclusive cell range for rendering and copying.
+func (v *transcriptView) visualBounds() (int, int, int, int) {
+	if v.visualLine {
+		start, end := min(v.visualStart, v.row), max(v.visualStart, v.row)
+		return start, 0, end, max(0, ansi.StringWidth(v.rows[end])-1)
+	}
+	return v.visualStart, v.visualColumn, v.row, v.column
+}
+
 // Preserve matching document rows when switching between projections. A tool
 // row with no counterpart falls back to the nearest surrounding visible row.
 func (v *transcriptView) remapRows(next []string) {
 	old := v.rows
+	if slices.Equal(old, next) {
+		return
+	}
+	// Projection rows have no stable identity for selection endpoints. Clear
+	// every selection rather than letting old coordinates copy unrelated text.
+	v.visual, v.visualLine, v.selectionActive, v.messageActive = false, false, false, false
+	v.visualStart, v.visualColumn, v.mouseRow, v.mouseColumn = 0, 0, 0, 0
+	v.messageSpans = transcriptMessageSpans(next)
+	v.messageIndex = 0
 	mapRow := func(row int) int {
 		if len(old) == 0 || len(next) == 0 {
 			return 0

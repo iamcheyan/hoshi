@@ -13,6 +13,7 @@ type leaderGroup struct {
 }
 
 var leaderGroups = []leaderGroup{
+	{"p", "Tabs", "󰓩", []string{"tabfork", "tabnew", "tabs", "tabclose", "tabdiff"}},
 	{"d", "History", "󰍜", []string{"history", "name", "rename", "delete", "export"}},
 	{"b", "Branches", "󰘬", []string{"tree", "fork", "clone", "compact"}},
 	{"f", "Tools", "󰒓", []string{"index", "plugins", "web", "xerj"}},
@@ -76,6 +77,7 @@ func leaderMenu(all []Completion, group, lang string) []Completion {
 		}
 	}
 	groups := []struct{ key, icon, en, zh, ja string }{
+		{"p", "󰓩", "Tabs", "标签页", "タブ"},
 		{"d", "󰍜", "History & sessions", "历史与会话", "履歴と会話"},
 		{"b", "󰘬", "Branches & context", "分支与上下文", "分岐とコンテキスト"},
 		{"f", "󰒓", "Tools & services", "工具与服务", "ツールとサービス"},
@@ -127,7 +129,9 @@ func leaderItems(all []Completion, group string) []Completion {
 	var out []Completion
 	for _, name := range names {
 		var key rune
-		if name == "clean" {
+		if group == "p" {
+			key = map[string]rune{"tabfork": 'f', "tabnew": 'n', "tabs": 'l', "tabclose": 'c', "tabdiff": 'd'}[name]
+		} else if name == "clean" {
 			key = 'f' // Preserve the existing Space v f shortcut.
 		} else if name == "quit" {
 			key = 'q'

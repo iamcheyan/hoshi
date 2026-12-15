@@ -96,6 +96,38 @@ func (s *screen) BodyBottomRow() int {
 	return s.anchor.height - s.anchor.lines - s.anchor.composer
 }
 
+// composerControl reserves room for a text button without covering draft cells.
+func (s *screen) composerControl(width int) string {
+	if s.composer <= 0 || width < 24 {
+		return ""
+	}
+	if s.expanded {
+		return "[Restore]"
+	}
+	return "[Expand] "
+}
+
+// toggleComposer shares hit testing between the idle and busy editors.
+func (s *screen) toggleComposer(k key, text string) bool {
+	if s.composer <= 0 {
+		return false
+	}
+	if k != keyExpandComposer {
+		if k != keyMousePress || s.anchor == nil || !s.anchor.active {
+			return false
+		}
+		col, row, ok := mousePosition(text)
+		control := s.composerControl(s.anchor.width)
+		top := s.anchor.height - s.anchor.lines - s.anchor.composer
+		if !ok || control == "" || row != top || col < s.anchor.width-len(control) || col >= s.anchor.width {
+			return false
+		}
+	}
+	s.expanded = !s.expanded
+	s.manualScroll = false
+	return true
+}
+
 func (s *screen) reserveSize() {
 	width, height := terminalSize(s.fd)
 	s.reserve(width, height)
@@ -127,7 +159,12 @@ func (s *screen) redraw(lead string, cells []cell, cursor int, label func(cell) 
 			return err
 		}
 	}
-	draftRows, _, _ := layout(lead, cells, cursor, width, label)
+	control := s.composerControl(width)
+	textWidth := width
+	if control != "" {
+		textWidth -= len(control) + 1
+	}
+	draftRows, _, _ := layout(lead, cells, cursor, textWidth, label)
 	if fullscreen {
 		menuHeight := min(5, len(s.suggestions))
 		available := max(1, height-s.header-s.anchorFooterRows()-1)
@@ -160,8 +197,8 @@ func (s *screen) redraw(lead string, cells []cell, cursor int, label func(cell) 
 		menuCount = min(5, len(s.suggestions), max(0, s.composer-1))
 	}
 	editorHeight := max(1, height-menuCount)
-	layoutWidth := width
-	if fullscreen && width > 3 && len(draftRows) > editorHeight {
+	layoutWidth := textWidth
+	if fullscreen && textWidth > 3 && len(draftRows) > editorHeight {
 		layoutWidth--
 	}
 	s.draftWidth = layoutWidth
@@ -191,14 +228,14 @@ func (s *screen) redraw(lead string, cells []cell, cursor int, label func(cell) 
 	start := s.draftTop
 	rows, row = rows[start:min(start+editorHeight, len(rows))], row-start
 	row = min(max(0, row), editorHeight-1)
-	if fullscreen && layoutWidth < width {
+	if fullscreen && layoutWidth < textWidth {
 		thumb, size := scrollbarThumb(start, editorHeight, s.draftTotal)
 		for i := range rows {
 			marker := "│"
 			if i >= thumb && i < thumb+size {
 				marker = "█"
 			}
-			rows[i] += strings.Repeat(" ", max(0, width-1-ansi.StringWidth(rows[i]))) + marker
+			rows[i] += strings.Repeat(" ", max(0, textWidth-1-ansi.StringWidth(rows[i]))) + marker
 		}
 	}
 	if start > 0 && lead == prompt && len(rows) > 0 && strings.HasPrefix(rows[0], ChatIndent) {
@@ -239,7 +276,7 @@ func (s *screen) redraw(lead string, cells []cell, cursor int, label func(cell) 
 	if fullscreen && composerTop > 0 {
 		if s.busySuffix != "" && len(rows) > 0 {
 			i := len(rows) - 1
-			if budget := width - 1 - visibleWidth(rows[i]); budget > 0 {
+			if budget := textWidth - 1 - ansi.StringWidth(rows[i]); budget > 0 {
 				suffix := truncatePlain(s.busySuffix, budget)
 				if s.color {
 					suffix = "\x1b[" + pal.Muted + "m" + suffix + "\x1b[39m"
@@ -253,12 +290,15 @@ func (s *screen) redraw(lead string, cells []cell, cursor int, label func(cell) 
 				line = rows[i]
 			}
 			if !s.composerFocus && i == 0 && start == 0 && len(cells) == 0 && lead == prompt && s.placeholder != "" && width > 4 {
-				ph := truncatePlain(s.placeholder, width-3)
+				ph := truncatePlain(s.placeholder, textWidth-3)
 				if s.color {
 					line += "\x1b[" + theme.Current().Muted + "m" + ph + "\x1b[39m"
 				} else {
 					line += ph
 				}
+			}
+			if i == 0 && control != "" {
+				line += strings.Repeat(" ", max(0, width-len(control)-ansi.StringWidth(line))) + control
 			}
 			newComposerRows[i] = line
 			if i < len(s.composerRows) && s.composerRows[i] == line {
@@ -268,21 +308,11 @@ func (s *screen) redraw(lead string, cells []cell, cursor int, label func(cell) 
 			if s.color && composerBG != "" {
 				fmt.Fprintf(&b, "\x1b[%sm%s\x1b[%d;1H", composerBG, strings.Repeat(" ", max(0, width)), composerTop+i)
 			}
-			if i < len(rows) {
-				rendered := rows[i]
-				if i == 0 && s.color && (lead == prompt || s.busySuffix != "") && strings.HasPrefix(rendered, lead) {
-					rendered = "\x1b[" + pal.Prompt + "m" + lead + "\x1b[39m" + rendered[len(lead):]
-				}
-				b.WriteString(rendered)
-				if !s.composerFocus && i == 0 && start == 0 && len(cells) == 0 && lead == prompt && s.placeholder != "" && width > 4 {
-					ph := truncatePlain(s.placeholder, width-3)
-					if s.color {
-						b.WriteString("\x1b[" + theme.Current().Muted + "m" + ph + "\x1b[39m")
-					} else {
-						b.WriteString(ph)
-					}
-				}
+			rendered := line
+			if i == 0 && s.color && (lead == prompt || s.busySuffix != "") && strings.HasPrefix(rendered, lead) {
+				rendered = "\x1b[" + pal.Prompt + "m" + lead + "\x1b[39m" + rendered[len(lead):]
 			}
+			b.WriteString(rendered)
 			if s.color && composerBG != "" {
 				b.WriteString("\x1b[0m")
 			}

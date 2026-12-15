@@ -38,7 +38,8 @@ type MenuOptions struct {
 	Large                                 bool // Centered, spacious picker with a fixed details area.
 	Standalone                            bool // Show a popup before the chat composer is active.
 	ColumnHeaders                         []string
-	SessionColumns                        bool // Prioritize type, title, model and time.
+	SessionColumns                        bool            // Prioritize type, title, model and time.
+	Fork                                  func(index int) // Ctrl+Enter or Ctrl+T accepts the row for a fork.
 	ToggleFavorite                        func(index int, favorite bool) error
 	FavoriteTabs                          [2]string
 	Refresh                               func() bool // Refreshes live row values on the terminal input thread.
@@ -559,6 +560,13 @@ func (e *Editor) selectItemsInline(title string, items []Choice, options, search
 				step = -step
 			}
 			selected = min(max(0, selected+step), max(0, len(filtered)-1))
+		case keyCtrlEnter, 20: // Ctrl+T is the fallback for terminals without extended keys.
+			if menu.Fork == nil || selected >= len(filtered) {
+				continue
+			}
+			choice := filtered[selected]
+			menu.Fork(choice)
+			return choice, nil
 		case '\r', '\n':
 			if len(filtered) == 0 {
 				continue

@@ -18,7 +18,7 @@
     <a href="docs.html" data-en="Configuration" data-ja="設定マニュアル">配置手册</a>
     <div class="language">
       <a href="?lang=zh" data-lang="zh">中</a><a href="?lang=en" data-lang="en">EN</a><a href="?lang=ja" data-lang="ja">日</a>
-      <button id="theme" type="button" aria-label="切换深色模式">◐</button>
+      <button id="theme" type="button" aria-label="切换颜色主题">◐</button>
     </div>
   </nav>
 </header>
@@ -75,7 +75,6 @@ hoshi</code></pre>
   if (lang !== 'zh') {
     document.documentElement.lang = lang;
     document.querySelectorAll('[data-en]').forEach(el => { el.textContent = el.dataset[lang]; });
-    document.querySelector('#theme').setAttribute('aria-label', lang === 'en' ? 'Dark mode' : 'ダークモード');
   }
   document.title = 'hoshi · ' + document.querySelector('h1').textContent;
   document.querySelectorAll('a[href*=".html"]').forEach(link => { link.search = '?lang=' + lang; });

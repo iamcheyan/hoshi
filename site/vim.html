@@ -34,8 +34,16 @@ NORMAL ←──── Esc ───── INSERT</code></pre>
   </section>
 </main>
 <script>
-const lang = new URLSearchParams(location.search).get('lang') || 'zh';
-document.querySelectorAll('[data-lang]').forEach(link => link.toggleAttribute('aria-current', link.dataset.lang === lang));
+const requested = new URLSearchParams(location.search).get('lang');
+const lang = ['en', 'ja'].includes(requested) ? requested : 'zh';
+function updateLanguageLinks() {
+  document.querySelectorAll('[data-lang]').forEach(link => {
+    link.hash = location.hash;
+    if (link.dataset.lang === lang) link.setAttribute('aria-current', 'page');
+  });
+}
+updateLanguageLinks();
+window.addEventListener('hashchange', updateLanguageLinks);
 if (lang === 'en' || lang === 'ja') {
   document.documentElement.lang = lang;
   document.querySelectorAll('[data-' + lang + ']').forEach(el => { el.textContent = el.dataset[lang]; });

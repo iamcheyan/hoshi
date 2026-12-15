@@ -76,6 +76,42 @@ func TestBusyThemeAppliesAndRequestSettingsWait(t *testing.T) {
 	}
 }
 
+func TestBusyModelAppliesOnlyAfterActiveRequest(t *testing.T) {
+	var out bytes.Buffer
+	h := store.Store{}
+	a := app{
+		cfg:     store.Settings{Provider: "openai", Endpoint: "https://models.example", Model: "first-model", MaxInput: 1024},
+		history: h,
+		session: h.New("fixture", "first-model"),
+		out:     &out,
+		lang:    "en",
+		editor:  &terminal.Editor{},
+	}
+	var models []string
+	a.backend = replyBackend(func(ctx context.Context, req chat.Request, _ func(string)) chat.Result {
+		models = append(models, req.Model)
+		if req.Text == "first" {
+			a.editor.BusyCommand("/model second-model")
+			if a.session.Model != "first-model" {
+				t.Fatalf("active request model changed early: %q", a.session.Model)
+			}
+		}
+		return chat.Result{Text: "done"}
+	})
+	if !a.dispatch([]terminal.Part{{Text: "first"}}) {
+		t.Fatal("first dispatch unexpectedly exited")
+	}
+	if a.session.Model != "second-model" {
+		t.Fatalf("deferred model not applied: %q", a.session.Model)
+	}
+	if !a.dispatch([]terminal.Part{{Text: "next"}}) {
+		t.Fatal("second dispatch unexpectedly exited")
+	}
+	if len(models) != 2 || models[0] != "first-model" || models[1] != "second-model" {
+		t.Fatalf("request models = %v, want [first-model second-model]", models)
+	}
+}
+
 func TestBusyQuitCancelsAndSkipsDeferredCommands(t *testing.T) {
 	for _, quit := range []string{"/quit", "/exit", "/q"} {
 		t.Run(quit, func(t *testing.T) {

@@ -7,6 +7,7 @@
 | 模式 | `chat`（无工具）、`readonly`（默认）、`full`（显式启用） | `full` 按启动 Hoshi 的用户权限运行；逐次确认不是沙箱。 |
 | 只读工具 | `ls`、`find`、`grep`、`read`，按配置提供语义搜索及联网搜索 | `readonly` 默认可读工作区外文件；`--no-read-outside` / `chat.read_outside=false` 可收紧范围。 |
 | 修改与执行 | `write`、`edit`、`shell` 只在 `full` 宣告/调度；修改串行化；shell 有超时、中断及输出上限 | shell 按 Pi 的内置工具方式直接执行，不逐条弹授权；工作区内写入直接执行，工作区外写入逐次确认。
+| 子代理 | 终端和 CLI 的模型可调用 `subagent` 委派一次只读调查 | 子代理使用独立的内存上下文，由 Go 调度器强制执行工具白名单、父请求权限和预算。 |
 | 差异展示 | `write/edit` 用修改前后内容生成有界 diff，Git 仓库外也能用；新增行绿、删除行红、上下文灰，遵循 Pi 的工具 diff 配色 | 仅在工作树实现；改动成功后展示，不是事前审批。 |
 | 终端交互 | 工具调用/结果摘要、后台进度、会话编辑器、插件入口；`/resume` 默认合并当前项目的 Hoshi 会话和只读 Pi 会话 | Pi 会话不可由 Hoshi 写回；网页端 Pi 列表开关不影响终端 `/resume`。 |
 
@@ -26,9 +27,17 @@
 
 这是交互保护，不是安全边界。用户可能被提示注入诱导按下“允许”；确认过的 shell 仍有完整当前用户权限。只对可信任务使用 `full`。处理不可信仓库时应从容器/虚拟机中启动整个 Hoshi，且不要暴露宿主凭据。
 
+## 模型委派
+
+启用工具的 `readonly` 和 `full` 请求默认提供 `subagent`。显式设置 Pi `defaultTools` 时，列表须包含 `subagent` 及至少一个可用的只读文件工具。参数为 `{"task":"调查任务及必要背景"}`。
+
+子代理使用当前模型和工作目录。子请求从委派任务开始，使用独立的内存上下文，父会话只接收摘要或错误。可用工具是父请求已启用的工具与 `ls`、`find`、`grep`、文本 `read` 的交集，沿用父请求的 `readOutside` 设置。调度器直接检查交集，子代理没有写入、Shell、Web 搜索、MCP 或递归委派入口。路径检查仍受上述文件系统 TOCTOU 限制。
+
+每次委派最多运行 60 秒、4 个模型轮次和 12 个子工具调用。每轮请求至多 1024 个输出 token，并沿用父请求更小的上限。委派任务和返回摘要各限 8 KiB，子请求累计消息内容限 48 KiB。取消父请求会取消子请求及其工具调用。
+
 ## 与 Pi Agent 的兼容范围
 
-Hoshi 会话使用 Pi v3 树状 JSONL，消息队列支持 steering 和 follow-up，外部 Pi 会话可通过 fork 继续。逐项差异和验收状态见 [Pi harness 兼容性](pi-harness-compatibility.md)。Pi 本身也不默认沙箱化；其安全建议是使用容器、VM 或 OS 沙箱，或确保所有相关工具都委托给隔离环境。
+Hoshi 会话使用 Pi v3 树状 JSONL，消息队列支持 steering 和 follow-up，外部 Pi 会话可通过 fork 继续。逐项差异和验收状态见 [Pi harness 兼容性](pi-harness-compatibility.md)。Pi 默认没有 OS 沙箱或 `subagent` 工具。Gondolin 是将工具操作路由到 microVM 的扩展示例，`subagent` 是在独立 Pi 进程中委派任务的扩展示例。Hoshi 的子代理在 Go 进程中执行，隔离模型上下文与工具权限。
 
 Hoshi 目前没有经过验证的内置跨平台沙箱。真正沙箱必须保证文件工具、shell 和能执行代码的插件不能绕过同一个隔离边界；只隔离 shell 不够。必须限制凭据、HOME、网络和文件挂载，且在 Linux/macOS/Windows 上分别做实际执行验收。确认、工作区路径检查、diff 展示都不能替代 OS 隔离。
 

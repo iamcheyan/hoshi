@@ -140,7 +140,7 @@ func (s *Server) Handler() http.Handler {
 		}
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data: blob:")
 		mux.ServeHTTP(w, r)
 		if r.Method != http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/") {
 			s.invalidateSessionIndex()
@@ -169,7 +169,7 @@ func localRequest(r *http.Request) bool {
 }
 
 func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
-	sessions, piSessions, status := s.sessionIndexSnapshot(r.URL.Query().Get("refresh") == "1")
+	sessions, piSessions, status := s.sessionIndexSnapshot(r.URL.Query().Get("refresh"))
 	w.Header().Set("X-Hoshi-Index-Status", status)
 	w.Header().Set("Cache-Control", "no-store")
 	organization := s.loadOrganization()
@@ -411,6 +411,7 @@ func (s *Server) piEnabled() bool {
 }
 
 func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	id := r.PathValue("id")
 	if strings.HasPrefix(id, "pi-") && !s.piEnabled() {
 		http.NotFound(w, r)
@@ -484,6 +485,11 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if isImage(name) {
+			mediaType := http.DetectContentType(data)
+			if mediaType != "image/png" && mediaType != "image/jpeg" {
+				writeError(w, 400, "Files must be UTF-8 text or PNG/JPEG images")
+				return
+			}
 			img, err := decodeImage(name, data, s.MaxEdge, s.MaxBytes)
 			if err != nil {
 				writeError(w, 400, "Could not decode uploaded image")

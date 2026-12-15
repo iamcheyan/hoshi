@@ -125,7 +125,7 @@ func TestSkillDispatchPreservesReadonly(t *testing.T) {
 		t.Fatalf("unexpected prompt: %+v", backend.requests)
 	}
 	a.dispatch([]terminal.Part{{Text: "/skill:demo input file"}})
-	if len(backend.requests) != 2 || !strings.Contains(backend.requests[1].Text, "Do the work.") || !strings.Contains(backend.requests[1].Text, "input file") || len(backend.requests[1].Tools) != 4 {
+	if len(backend.requests) != 2 || !strings.Contains(backend.requests[1].Text, "Do the work.") || !strings.Contains(backend.requests[1].Text, "input file") || len(backend.requests[1].Tools) != 5 {
 		t.Fatalf("unexpected skill request: %+v", backend.requests)
 	}
 	a.dispatch([]terminal.Part{{Text: "/skill:not-found"}})

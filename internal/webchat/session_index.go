@@ -81,14 +81,15 @@ func (s *Server) invalidateSessionIndex() {
 	}
 }
 
-func (s *Server) sessionIndexSnapshot(force bool) ([]store.Session, []store.Session, string) {
+func (s *Server) sessionIndexSnapshot(refresh string) ([]store.Session, []store.Session, string) {
 	s.indexMu.Lock()
 	defer s.indexMu.Unlock()
-	// Ordinary polling doesn't enqueue redundant scans while one is running.
-	// Explicit refresh and mutations do, so changes during a scan aren't lost.
-	if force {
+	// Clients waiting for the current scan use refresh=0. They can still see
+	// a completed snapshot if their next poll arrives after the freshness window.
+	// An explicit refresh or mutation may enqueue one follow-up scan.
+	if refresh == "1" {
 		s.refreshSessionIndexLocked()
-	} else if !s.indexScanning && time.Since(s.indexLastScan) >= sessionIndexRefreshInterval {
+	} else if refresh != "0" && !s.indexScanning && time.Since(s.indexLastScan) >= sessionIndexRefreshInterval {
 		s.refreshSessionIndexLocked()
 	}
 	status := "ready"

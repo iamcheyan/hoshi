@@ -69,6 +69,7 @@ func TestThemesFillEveryRole(t *testing.T) {
 		check("CursorBG", pal.CursorBG)
 		check("VisualFG", pal.VisualFG)
 		check("VisualBG", pal.VisualBG)
+		check("SearchHighlight", pal.SearchHighlight)
 		check("OverlayFG", pal.OverlayFG)
 		check("BadgeFG", pal.BadgeFG)
 		check("BadgeBG", pal.BadgeBG)
@@ -98,6 +99,17 @@ func TestBlueIsBlueAndKeepsDefaultIntact(t *testing.T) {
 	}
 	if blue.DiffAdded == "" || blue.DiffAdded == Default().DiffAdded {
 		t.Fatal("blue should use its own diff colors")
+	}
+}
+
+func TestSearchUsesThemeSpecificColors(t *testing.T) {
+	seen := make(map[string]bool)
+	for _, name := range Names() {
+		pal, _ := Lookup(name)
+		if seen[pal.SearchHighlight] {
+			t.Errorf("%s reuses another theme's search palette", name)
+		}
+		seen[pal.SearchHighlight] = true
 	}
 }
 

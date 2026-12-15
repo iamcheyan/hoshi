@@ -9,9 +9,9 @@ import (
 )
 
 func selectPiToolDefinitions(cfg store.Settings) []chat.ToolDefinition {
-	available := workspaceTools
+	available := append(slices.Clone(workspaceTools), subagentTool)
 	if cfg.Harness == store.HarnessFull {
-		available = append(slices.Clone(available), fullTools...)
+		available = append(available, fullTools...)
 	}
 	var selected []chat.ToolDefinition
 	for _, name := range cfg.PiDefaultTools {

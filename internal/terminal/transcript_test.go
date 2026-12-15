@@ -505,7 +505,7 @@ func TestSearchHighlightsEveryMatchAcrossANSIResets(t *testing.T) {
 	if got := ansi.Strip(highlighted); got != "aabb [3/7]cc aabb [4/7]cc" {
 		t.Fatalf("annotated row = %q", got)
 	}
-	style := "\x1b[0;" + theme.SearchHighlight + "m"
+	style := "\x1b[0;" + theme.Current().SearchHighlight + "m"
 	for _, fragment := range []string{"aa", "bb", "[3/7]", "[4/7]"} {
 		if !strings.Contains(highlighted, style+fragment) {
 			t.Fatalf("missing search style for %q: %q", fragment, highlighted)
@@ -554,7 +554,7 @@ func TestTranscriptSearchMatchesAndNavigation(t *testing.T) {
 	if v.row != 1 {
 		t.Fatalf("previous: %+v", v)
 	}
-	if !strings.Contains(highlightSearch(rows[0], matches[:1], 0, len(matches), 80, true), theme.SearchHighlight+"m猫") {
+	if !strings.Contains(highlightSearch(rows[0], matches[:1], 0, len(matches), 80, true), theme.Current().SearchHighlight+"m猫") {
 		t.Fatal("missing highlight")
 	}
 }
@@ -568,8 +568,91 @@ func TestReaderSearchInput(t *testing.T) {
 		t.Fatal(err)
 	}
 	frame := out.String()
-	if !strings.Contains(frame, "/cat") || !strings.Contains(frame, "1/2") || !strings.Contains(frame, "2/2") || !strings.Contains(frame, theme.SearchHighlight+"mcat") || !strings.Contains(frame, theme.SearchHighlight+"m[2/2]") {
+	if !strings.Contains(frame, "/cat") || !strings.Contains(frame, "1/2") || !strings.Contains(frame, "2/2") || !strings.Contains(frame, theme.Current().SearchHighlight+"mcat") || !strings.Contains(frame, theme.Current().SearchHighlight+"m[2/2]") {
 		t.Fatalf("search output: %q", frame)
+	}
+}
+
+func TestProjectionInvalidatesAllSelectionEndpoints(t *testing.T) {
+	v := transcriptView{rows: []string{"› first", "✦ reply"}, row: 1, top: 1,
+		visual: true, visualLine: true, selectionActive: true, messageActive: true,
+		visualStart: 1, visualColumn: 3, mouseRow: 1, mouseColumn: 4}
+	next := []string{"› first", "tool", "detail", "✦ reply"}
+	v.remapRows(next)
+	if v.visual || v.visualLine || v.selectionActive || v.messageActive ||
+		v.visualStart != 0 || v.visualColumn != 0 || v.mouseRow != 0 || v.mouseColumn != 0 {
+		t.Fatalf("stale selection survived: %+v", v)
+	}
+	if v.row != 3 || v.top != 3 || len(v.messageSpans) != 2 || v.messageSpans[1].start != 3 {
+		t.Fatalf("cursor or message spans not remapped: %+v", v)
+	}
+	v.visual = true
+	v.remapRows(next)
+	if !v.visual {
+		t.Fatal("unchanged projection discarded selection")
+	}
+}
+
+func TestSearchHighlightUsesActiveTheme(t *testing.T) {
+	previous := theme.Current()
+	t.Cleanup(func() { theme.SetTheme(previous) })
+	palette := theme.Default()
+	palette.SearchHighlight = "38;5;121;48;5;17"
+	theme.SetTheme(palette)
+	row := "cat"
+	rendered := highlightSearch(row, transcriptMatches([]string{row}, row), 0, 1, 30, true)
+	for _, part := range []string{"cat", "[1/1]"} {
+		if !strings.Contains(rendered, "\x1b[0;"+palette.SearchHighlight+"m"+part) {
+			t.Fatalf("search ignored theme: %q", rendered)
+		}
+	}
+}
+
+func TestReaderProjectionClearsStaleSelections(t *testing.T) {
+	for _, selection := range []string{"vjy", "Vjy", "ny", "\x1b[<0;1;1M\x1b[<32;4;2M\x1b[<0;4;2m", "\x1b[<0;1;1M\x1b[<32;4;2M"} {
+		t.Run(fmt.Sprintf("%q", selection), func(t *testing.T) {
+			ed, _ := withKeys(t, "gg"+selection+"\x0fyq")
+			ed.BrowserPolicy = loadBrowserPolicy(t)
+			ed.LiveTranscript = true
+			ed.Transcript = func(int) string {
+				if ed.ReadOnlyToolsExpanded {
+					return "› first\nexpanded tool\nextra detail\n✦ reply\ntail"
+				}
+				return "› first\n✦ reply\ntail"
+			}
+			var copies []string
+			ed.TranscriptCopy = func(s string) error { copies = append(copies, s); return nil }
+			if err := ed.browseTranscript(-1); err != nil {
+				t.Fatal(err)
+			}
+			for _, copied := range copies {
+				if strings.Contains(copied, "expanded tool") || strings.Contains(copied, "extra detail") {
+					t.Fatalf("stale selection copied new projection: %q", copied)
+				}
+			}
+		})
+	}
+}
+
+func TestReaderLinewiseHighlightsAndCopiesWholeRows(t *testing.T) {
+	for _, motion := range []string{"ggllVjyyq", "GllVkyyq"} {
+		ed, out := withKeys(t, motion)
+		ed.BrowserPolicy = loadBrowserPolicy(t)
+		ed.Transcript = func(int) string { return "first 猫\nsecond é" }
+		var copies []string
+		ed.TranscriptCopy = func(s string) error { copies = append(copies, s); return nil }
+		if err := ed.browseTranscript(-1); err != nil {
+			t.Fatal(err)
+		}
+		if len(copies) != 2 || copies[0] != "first 猫\nsecond é\n" || copies[1] != copies[0] {
+			t.Fatalf("linewise copy must retain selection: %q", copies)
+		}
+		style := "\x1b[" + theme.Current().VisualFG + ";" + theme.Current().VisualBG + "m"
+		for _, row := range []string{"first 猫", "second é"} {
+			if !strings.Contains(out.String(), style+row+"\x1b[0m") {
+				t.Fatalf("whole row not highlighted: %q", row)
+			}
+		}
 	}
 }
 

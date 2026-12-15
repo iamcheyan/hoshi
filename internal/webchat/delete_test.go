@@ -58,7 +58,7 @@ func TestDeleteDuringIndexScanAndBusy(t *testing.T) {
 	close(release)
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		rows, _, status := s.sessionIndexSnapshot(false)
+		rows, _, status := s.sessionIndexSnapshot("")
 		for _, r := range rows {
 			if r.ID == session.ID {
 				t.Fatal("deleted session reappeared")

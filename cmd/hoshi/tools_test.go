@@ -529,7 +529,7 @@ func TestHarnessControlsAdvertisedAndExecutableTools(t *testing.T) {
 	for _, tc := range []struct {
 		mode  string
 		count int
-	}{{store.HarnessChat, 0}, {store.HarnessReadOnly, 4}, {store.HarnessFull, 7}} {
+	}{{store.HarnessChat, 0}, {store.HarnessReadOnly, 5}, {store.HarnessFull, 8}} {
 		a.cfg.Harness = tc.mode
 		a.dispatch([]terminal.Part{{Text: "hello"}})
 		got := backend.requests[len(backend.requests)-1]
@@ -590,10 +590,10 @@ func TestChatOnlyControlsToolDefinitions(t *testing.T) {
 	}
 
 	a.dispatch([]terminal.Part{{Text: "Explain this repo"}})
-	if len(backend.requests) != 1 || len(backend.requests[0].Tools) != 4 || backend.requests[0].ToolChoice != "" {
-		t.Fatalf("expected 4 tools with default auto choice, got %+v", backend.requests)
+	if len(backend.requests) != 1 || len(backend.requests[0].Tools) != 5 || backend.requests[0].ToolChoice != "" {
+		t.Fatalf("expected 5 tools with default auto choice, got %+v", backend.requests)
 	}
-	if !strings.Contains(backend.requests[0].System, "Tools: ls, find, grep, read.") {
+	if !strings.Contains(backend.requests[0].System, "Tools: ls, find, grep, read, subagent.") {
 		t.Fatalf("missing workspace system prompt: %q", backend.requests[0].System)
 	}
 
@@ -605,8 +605,8 @@ func TestChatOnlyControlsToolDefinitions(t *testing.T) {
 
 	a.command("/style normal")
 	a.dispatch([]terminal.Part{{Text: "Check again"}})
-	if len(backend.requests) != 3 || len(backend.requests[2].Tools) != 4 {
-		t.Fatalf("expected 4 tools after /style normal, got %d", len(backend.requests[2].Tools))
+	if len(backend.requests) != 3 || len(backend.requests[2].Tools) != 5 {
+		t.Fatalf("expected 5 tools after /style normal, got %d", len(backend.requests[2].Tools))
 	}
 }
 
@@ -895,7 +895,7 @@ func TestStylesKeepFullHistoryAndTools(t *testing.T) {
 	a.command("/style brief")
 	a.dispatch([]terminal.Part{{Text: "check sample.txt"}})
 	req3 := backend.requests[3]
-	if len(req3.History) != 9 || req3.MaxOutput != 0 || len(req3.Tools) != 4 {
+	if len(req3.History) != 9 || req3.MaxOutput != 0 || len(req3.Tools) != 5 {
 		t.Fatalf("brief request: history=%d maxOut=%d tools=%d", len(req3.History), req3.MaxOutput, len(req3.Tools))
 	}
 	if !strings.Contains(req3.System, "Secret project guide marker") || !strings.Contains(req3.System, "Reply concisely") {
@@ -999,7 +999,7 @@ func TestChatOnlyStylePausesToolsAndPersists(t *testing.T) {
 	}
 	a.command("/style normal")
 	a.dispatch([]terminal.Part{{Text: "hello"}})
-	if req = backend.requests[1]; len(req.Tools) != 5 || strings.Contains(req.System, "Do not attempt to call tools") || requestHasTool(req, "semantic_search") {
+	if req = backend.requests[1]; len(req.Tools) != 6 || strings.Contains(req.System, "Do not attempt to call tools") || requestHasTool(req, "semantic_search") {
 		t.Fatalf("tools did not resume: %+v", req)
 	}
 }

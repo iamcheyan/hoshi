@@ -2,21 +2,21 @@ package webchat
 
 import (
 	"bytes"
+	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestComposerBrowser(t *testing.T) {
-	chrome, err := exec.LookPath("google-chrome")
-	if err != nil {
-		t.Skip("Chrome unavailable")
-	}
-	script := `<script>(async()=>{try{
+	script := `(async()=>{
+ await browserWait(()=>current==='local');
  const t=document.querySelector('#message'), b=document.querySelector('#composerExpand');
  const expected=new URLSearchParams(location.search);
  if(innerWidth!==Number(expected.get('width'))||innerHeight!==Number(expected.get('height')))throw Error('viewport '+innerWidth+'x'+innerHeight);
@@ -25,7 +25,7 @@ func TestComposerBrowser(t *testing.T) {
  b.click();if(b.getAttribute('aria-expanded')!=='true'||document.activeElement!==t||t.selectionStart!==2||t.selectionEnd!==12)throw Error('expand selection');
  t.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',isComposing:true,bubbles:true,cancelable:true}));
  if(b.getAttribute('aria-expanded')!=='true')throw Error('composition escape collapsed editor');
- const dt=new DataTransfer();for(let i=0;i<30;i++)dt.items.add(new File(['x'],'draft-'+i+'.txt',{type:'text/plain'}));document.querySelector('#upload').files=dt.files;document.querySelector('#upload').dispatchEvent(new Event('change'));
+ const dt=new DataTransfer();for(let i=0;i<30;i++)dt.items.add(new File(['x'],'draft-'+i+'.txt',{type:'text/plain'}));document.querySelector('#upload').files=dt.files;document.querySelector('#upload').dispatchEvent(new Event('change'));await fileQueue;
  t.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
  const files=document.querySelector('#files'),actions=document.querySelector('.actions');
  if(b.getAttribute('aria-expanded')!=='false'||!files.textContent.includes('draft-0.txt')||t.value.split('\n').length!==80)throw Error('collapse draft');
@@ -40,42 +40,96 @@ func TestComposerBrowser(t *testing.T) {
  t.value='  '+t.value+'  ';t.dispatchEvent(new Event('input'));const draft=t.value;
  await document.querySelector('#composer').onsubmit({preventDefault(){}});
  if(t.value!==draft||!files.textContent.includes('draft-1.txt')||t.scrollHeight<=t.clientHeight)throw Error('cancel restore');
- parent.document.body.dataset.composerTest='passed';
- }catch(e){parent.document.body.dataset.composerTest='failed: '+e.message}})();</script>`
-	html := strings.Replace(page, "</body>", script+"</body>", 1)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/" {
-			w.Header().Set("Content-Type", "text/html")
-			width, height := r.URL.Query().Get("width"), r.URL.Query().Get("height")
-			fmt.Fprintf(w, `<iframe style="border:0;width:%spx;height:%spx" src="/page?width=%s&amp;height=%s"></iframe>`, width, height, width, height)
-			return
-		}
-		if r.URL.Path == "/page" {
-			w.Header().Set("Content-Type", "text/html")
-			_, _ = w.Write([]byte(html))
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		if r.URL.Path == "/api/sessions" {
-			_, _ = w.Write([]byte(`[]`))
-			return
-		}
-		_, _ = w.Write([]byte(`{}`))
-	}))
-	defer server.Close()
+ })()`
 	for _, size := range []struct{ width, height int }{{1280, 800}, {390, 844}} {
 		t.Run(fmt.Sprintf("%dx%d", size.width, size.height), func(t *testing.T) {
-			url := fmt.Sprintf("%s/?width=%d&height=%d", server.URL, size.width, size.height)
-			cmd := exec.Command(chrome, "--headless", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", "--user-data-dir="+filepath.Join(t.TempDir(), "profile"), "--window-size=1400,1000", "--virtual-time-budget=3000", "--dump-dom", url)
-			var stderr bytes.Buffer
-			cmd.Stderr = &stderr
-			out, err := cmd.Output()
-			if err != nil {
-				t.Fatalf("chrome: %v %s", err, stderr.String())
-			}
-			if !bytes.Contains(out, []byte(`data-composer-test="passed"`)) {
-				t.Fatalf("composer browser test failed: %s", out)
-			}
+			runBrowserPage(t, "/page", size.width, size.height, webChatBrowserPage(script, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch r.URL.Path {
+				case "/api/sessions":
+					_, _ = io.WriteString(w, `[{"id":"local"}]`)
+				case "/api/sessions/local":
+					_, _ = io.WriteString(w, `{"id":"local"}`)
+				default:
+					_, _ = io.WriteString(w, `{}`)
+				}
+			})))
 		})
+	}
+}
+
+func browserScript(script string) string {
+	return `<script>
+ async function browserWait(check, label='condition') {
+   const deadline=Date.now()+22000;
+   while(!check()){
+     if(Date.now()>deadline)throw Error('Timed out: '+label);
+     await new Promise(resolve=>setTimeout(resolve,25));
+   }
+ }
+ window.addEventListener('load',async()=>{
+   try{await ` + script + `;parent.browserResult('passed')}
+   catch(e){parent.browserResult(e.stack||String(e))}
+ });
+ </script>`
+}
+
+func webChatBrowserPage(script string, api http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/page" {
+			api.ServeHTTP(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = io.WriteString(w, strings.Replace(page, "</body>", browserScript(script)+"</body>", 1))
+	})
+}
+
+func runBrowserPage(t *testing.T, pageURL string, width, height int, handler http.Handler) {
+	t.Helper()
+	chrome, err := exec.LookPath("google-chrome")
+	if err != nil {
+		t.Skip("Chrome unavailable")
+	}
+	separator := "?"
+	if strings.Contains(pageURL, "?") {
+		separator = "&amp;"
+	}
+	result := make(chan string, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/browser-test":
+			w.Header().Set("Content-Type", "text/html")
+			fmt.Fprintf(w, `<script>function browserResult(result){fetch('/browser-result',{method:'POST',body:result})}</script><iframe style="border:0;width:%dpx;height:%dpx" src="%s%swidth=%d&amp;height=%d"></iframe>`, width, height, pageURL, separator, width, height)
+		case "/browser-result":
+			body, _ := io.ReadAll(r.Body)
+			select {
+			case result <- string(body):
+			default:
+			}
+		default:
+			handler.ServeHTTP(w, r)
+		}
+	}))
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, chrome, "--headless", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", "--user-data-dir="+filepath.Join(t.TempDir(), "profile"), "--window-size=1400,1000", server.URL+"/browser-test")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	finished := make(chan error, 1)
+	go func() { finished <- cmd.Wait() }()
+	select {
+	case message := <-result:
+		cancel()
+		<-finished
+		if message != "passed" {
+			t.Fatal(message)
+		}
+	case err := <-finished:
+		t.Fatalf("Chrome exited before reporting a result: %v\n%s", err, stderr.String())
 	}
 }

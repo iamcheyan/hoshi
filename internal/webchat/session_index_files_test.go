@@ -42,7 +42,7 @@ func TestIndexRefreshesRealWorkspaceFiles(t *testing.T) {
 		t.Helper()
 		deadline := time.Now().Add(5 * time.Second)
 		for {
-			rows, status := get("")
+			rows, status := get("?refresh=0")
 			if status == "ready" {
 				return rows
 			}
@@ -55,6 +55,32 @@ func TestIndexRefreshesRealWorkspaceFiles(t *testing.T) {
 	rows := wait()
 	if len(rows) != 1 || rows[0].ID != session.ID {
 		t.Fatalf("initial: %+v", rows)
+	}
+	other := store.Store{Root: h.Root, PiDir: filepath.Join(root, "another-project"), Enabled: true}
+	otherSession := other.New("Another workspace", "model")
+	if err := other.State(&otherSession); err != nil {
+		t.Fatal(err)
+	}
+	if err := otherSession.Pi.SaveEmpty(); err != nil {
+		t.Fatal(err)
+	}
+	s.indexMu.Lock()
+	s.indexLastScan = time.Now().Add(-2 * sessionIndexRefreshInterval)
+	s.indexMu.Unlock()
+	rows, status := get("?refresh=0")
+	if len(rows) != 1 || status != "ready" {
+		t.Fatalf("waiting for a ready snapshot queued a scan: %+v %s", rows, status)
+	}
+	_, status = get("")
+	if status != "scanning" {
+		t.Fatalf("stale index status: %s", status)
+	}
+	rows = wait()
+	if len(rows) != 2 || (rows[0].ID != otherSession.ID && rows[1].ID != otherSession.ID) {
+		t.Fatalf("new workspace after ordinary refresh: %+v", rows)
+	}
+	if err := os.Remove(otherSession.Pi.Path()); err != nil {
+		t.Fatal(err)
 	}
 	session.Name = "Renamed"
 	if err := h.State(&session); err != nil {

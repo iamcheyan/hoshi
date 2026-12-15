@@ -77,6 +77,15 @@ func (a *app) slashCommands() []slashCommand {
 		{"/help", a.tr("查看命令与快捷键", "Show commands and shortcuts", "コマンドと操作を表示"), nil},
 		{"/quit", a.tr("退出 Hoshi", "Quit Hoshi", "Hoshi を終了"), nil},
 	}
+	if tabEnabled() {
+		commands = append(commands,
+			slashCommand{"/tabfork", a.tr("分叉到新标签页", "Fork into a new tab", "新しいタブへ分岐"), nil},
+			slashCommand{"/tabnew", a.tr("新建标签页", "Open a new tab", "新しいタブを開く"), nil},
+			slashCommand{"/tabs", a.tr("查看标签页", "List tabs", "タブを一覧表示"), nil},
+			slashCommand{"/tabclose", a.tr("关闭当前标签页", "Close the current tab", "現在のタブを閉じる"), nil},
+			slashCommand{"/tabdiff", a.tr("查看标签页变更", "Show tab diff", "タブの差分を表示"), nil},
+		)
+	}
 	if pluginIsInstalled("xerj") {
 		commands = slices.Insert(commands, 11, slashCommand{"/xerj", "XERJ · " + a.xerjModeLabel(), nil})
 	}
@@ -86,6 +95,41 @@ func (a *app) slashCommands() []slashCommand {
 		}
 	}
 	return commands
+}
+
+func tabCommandAction(command string) string {
+	switch strings.ToLower(command) {
+	case "/tabfork":
+		return "fork"
+	case "/tabnew":
+		return "new"
+	case "/tabs":
+		return "list"
+	case "/tabclose":
+		return "close"
+	case "/tabdiff":
+		return "diff"
+	}
+	return ""
+}
+
+// runTabCommand accepts nil while a request owns the mutable session.
+func (a *app) runTabCommand(words []string, source *store.Session) bool {
+	if len(words) == 0 {
+		return false
+	}
+	action := tabCommandAction(words[0])
+	if action == "" {
+		return false
+	}
+	if action == "fork" && len(words) > 1 {
+		a.problem(a.tabActionTask(action, source, strings.Join(words[1:], " ")))
+	} else if len(words) != 1 {
+		a.line("Usage: " + words[0])
+	} else {
+		a.problem(a.tabAction(action, source))
+	}
+	return true
 }
 
 func (a *app) showHelp() {
@@ -212,6 +256,9 @@ func (a *app) openSession(s store.Session) bool {
 		}
 	}
 	a.restoreSession(s)
+	if !s.ExternalPi {
+		a.tabReport("idle")
+	}
 	if a.chatWindow != nil {
 		a.chatWindow.Batch(func() {
 			a.chatWindow.Reset()
@@ -229,6 +276,10 @@ func (a *app) openSession(s store.Session) bool {
 }
 
 func (a *app) resumeSession(s store.Session) {
+	if tabEnabled() && (s.Cwd == "" || canonicalProjectPath(s.Cwd) != a.cwd()) {
+		a.problem(errors.New(a.tr("只能恢复当前目录的会话。", "Only sessions from the current directory can be restored.", "現在のディレクトリの会話のみ再開できます。")))
+		return
+	}
 	history := a.defaultHistory()
 	if s.ExternalPi && (history.PiDir == "" || !history.Enabled || s.Pi == nil) {
 		a.browsePiSession(s)

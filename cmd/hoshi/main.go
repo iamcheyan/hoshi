@@ -34,6 +34,8 @@ var version = "dev"
 func main() { os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)) }
 
 func run(args []string, in *os.File, out, stderr io.Writer) int {
+	tabTask := takeTabTask()
+	tabLeaf := takeTabLeaf()
 	if len(args) > 0 && args[0] == webServiceCommand {
 		return runInternalWebService(args[1:], out, stderr)
 	}
@@ -67,7 +69,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	var opt store.Options
 	var startup startupOptions
 	var showVersion, clipboard, current bool
-	var saveImages, stream, toolsFlag, noFullscreen bool
+	var saveImages, stream, toolsFlag, noFullscreen, noTabs bool
 	var prompt, stdinFlag string
 	flags := flag.NewFlagSet("hoshi", flag.ContinueOnError)
 	flags.SetOutput(stderr)
@@ -82,6 +84,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	flags.StringVar(&opt.Thinking, "thinking", "", "model thinking: auto, on, or off")
 	flags.StringVar(&opt.Style, "style", "", "response style: brief, normal, detailed, or chat-only")
 	flags.StringVar(&opt.Theme, "theme", "", "color theme: "+strings.Join(theme.Names(), ", ")+" (unknown names use default)")
+	flags.BoolVar(&noTabs, "no-tabs", false, "use the single-session interface without workspace tabs")
 	flags.BoolVar(&noFullscreen, "no-fullscreen", false, "keep the inline transcript instead of the full-screen interface")
 	flags.StringVar(&opt.Harness, "harness", "", "harness mode: chat, readonly (default), or full")
 	flags.StringVar(&opt.ResponseTimeout, "response-timeout", "", "OpenAI-compatible response idle timeout, e.g. 5m or 10m")
@@ -295,6 +298,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		cfg.Fullscreen = false
 	}
 	applyPluginAvailability(&cfg)
+	var backend chat.Backend
 	if opt.Provider == "" && opt.Endpoint == "" && cfg.Provider == "openai" {
 		models, loadErr := chat.LoadPiModels()
 		if loadErr != nil {
@@ -309,6 +313,11 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 					return 2
 				}
 				cfg = resolved
+				backend, err = chat.NewPiModelBackend(modelConfig, cfg.Stream, cfg.ResponseTimeout)
+				if err != nil {
+					fmt.Fprintln(stderr, clean(err.Error()))
+					return 2
+				}
 				break
 			}
 		}
@@ -316,7 +325,9 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	if !theme.Set(cfg.Theme) {
 		theme.Set("default")
 	}
-	backend := webServiceBackend(cfg)
+	if backend == nil {
+		backend = webServiceBackend(cfg)
+	}
 	if current {
 		if openai, ok := backend.(*chat.OpenAI); ok {
 			model = openai.EffectiveModel(model, cfg.Thinking)
@@ -354,6 +365,28 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	}
 	initialID := a.session.ID
 	outputFile, outputIsFile := out.(*os.File)
+	if interactive && outputIsFile && term.IsTerminal(int(outputFile.Fd())) && os.Getenv("HOSHI_TAB_CHILD") != "1" &&
+		!manageModels && !startup.selectsSession() && startup.name == "" && len(positionals) == 0 && os.Getenv("TERM") != "dumb" &&
+		!noTabs && h.Enabled && cfg.Fullscreen && !firstSetup && model != "" {
+		cwd, hostErr := os.Getwd()
+		if hostErr != nil {
+			fmt.Fprintln(stderr, clean(hostErr.Error()))
+			return 1
+		}
+		hostArgs, hostErr := normalizeTabArgs(args, cwd)
+		if hostErr != nil {
+			fmt.Fprintln(stderr, clean(hostErr.Error()))
+			return 1
+		}
+		if startup.sessionDir == "" && h.PiDir != hoshiSessionDirForTab(cwd) {
+			hostArgs = append(hostArgs, "--session-dir", h.PiDir)
+		}
+		if hostErr = runTabHost(a, hostArgs, in, outputFile); hostErr != nil {
+			fmt.Fprintln(stderr, clean(hostErr.Error()))
+			return 1
+		}
+		return 0
+	}
 	a.editor.Suggest = a.commandSuggestions
 	if interactive && outputIsFile && term.IsTerminal(int(outputFile.Fd())) && !manageModels && !startup.selectsSession() && !startup.noSession && startup.name == "" && len(positionals) == 0 && os.Getenv("TERM") != "dumb" {
 		a.color = os.Getenv("NO_COLOR") == ""
@@ -374,6 +407,22 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	}
 	if !selected {
 		return 0
+	}
+	if tabLeaf != "" {
+		if a.session.Pi == nil {
+			fmt.Fprintln(stderr, "missing tab transcript")
+			return 1
+		}
+		if err := a.session.Pi.Branch(tabLeaf); err != nil {
+			fmt.Fprintln(stderr, clean(err.Error()))
+			return 1
+		}
+		view := store.PiSessionView(a.session.Pi)
+		view.ExternalPi = a.session.ExternalPi
+		if view.Model == "" || opt.Model != "" {
+			view.Model = a.session.Model
+		}
+		a.restoreSession(view)
 	}
 	if !startup.noSession && a.session.Pi != nil {
 		state := a.session.Pi.ContextState()
@@ -717,6 +766,9 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	if interactive && a.session.ID != initialID && len(a.session.Turns) > 0 {
 		a.showRestoredSession()
 	}
+	if interactive && len(tabTask) != 0 {
+		inputs = append(inputs, tabTask)
+	}
 	a.literalInput = true
 	for _, parts := range inputs {
 		if a.bodyOut != nil {
@@ -749,6 +801,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		if a.bodyOut != nil {
 			a.bodyOut.Resync()
 		}
+		a.tabReport("idle")
 		parts, e := a.editor.Read(a.draft, a.paste, func(e error) { a.problem(e) })
 		if errors.Is(e, io.EOF) {
 			showResumeHint = true
@@ -1226,6 +1279,14 @@ func (a *app) paste() (chat.Image, error) {
 
 func (a *app) dispatch(parts []terminal.Part) bool {
 	a.requestFailed = false
+	unlockTurn, lockErr := a.tabTurnLock()
+	if lockErr != nil {
+		a.draft = parts
+		a.requestFailed = true
+		a.problem(lockErr)
+		return true
+	}
+	defer unlockTurn()
 	if len(parts) == 1 && parts[0].FromReader && a.editor != nil && !strings.HasPrefix(strings.TrimSpace(parts[0].Text), "/skill:") {
 		a.draft = a.editor.TakeReaderDraft()
 		a.editor.RememberCommand(parts[0].Text)
@@ -1295,6 +1356,14 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		a.requestFailed = true
 		return true
 	}
+	a.tabReport("running")
+	defer func() {
+		if a.requestFailed {
+			a.tabReport("failed")
+		} else {
+			a.tabReport("idle")
+		}
+	}()
 	a.draft = parts
 	if !a.literalInput && !hasPaste && strings.HasPrefix(msg, "//") {
 		msg = msg[1:]
@@ -1420,6 +1489,13 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 			req.Tools = append(req.Tools, fullTools...)
 			req.System = appendSystemInstruction(req.System, "Full harness is enabled. You may use write, edit, and shell when needed to fulfill the user's request.")
 		}
+		if !a.cfg.PiDefaultToolsSet {
+			req.Tools = append(req.Tools, subagentTool)
+		}
+		childTools := subagentReadTools(req.Tools)
+		if len(childTools) == 0 {
+			req.Tools = slices.DeleteFunc(req.Tools, func(tool chat.ToolDefinition) bool { return tool.Name == subagentTool.Name })
+		}
 		if rag {
 			req.Tools = append(req.Tools, semanticSearchTool)
 		}
@@ -1457,6 +1533,16 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 					}
 					return a.workspaceRichToolHandlerWithUpdates(ctx, call, update)
 				}
+			}
+		}
+		if slices.ContainsFunc(req.Tools, func(tool chat.ToolDefinition) bool { return tool.Name == subagentTool.Name }) {
+			delegate := a.subagentHandler(req, childTools)
+			workspaceHandler := req.ToolRichHandlerWithUpdates
+			req.ToolRichHandlerWithUpdates = func(ctx context.Context, call chat.ToolCall, update func(chat.ToolOutput)) (chat.ToolOutput, error) {
+				if call.Name == subagentTool.Name {
+					return delegate(ctx, call)
+				}
+				return workspaceHandler(ctx, call, update)
 			}
 		}
 	}
@@ -1559,12 +1645,15 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		a.editor.BusyCommand = func(msg string) {
 			uiMu.Lock()
 			defer uiMu.Unlock()
-			words, err := splitWords(msg)
+			words, err := splitCommandWords(msg)
 			if err != nil {
 				a.problem(err)
 				return
 			}
 			if len(words) == 0 {
+				return
+			}
+			if a.runTabCommand(words, nil) {
 				return
 			}
 			switch strings.ToLower(words[0]) {
@@ -1752,6 +1841,11 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 				case <-watchDone:
 				}
 			case <-watchDone:
+			}
+			if paused {
+				a.tabReport("waiting")
+			} else {
+				a.tabReport("running")
 			}
 		}
 		defer func() { a.busyBrowserPause = nil }()
@@ -2346,6 +2440,11 @@ func (a *app) pickSession(title string, sessions []store.Session, deleting ...bo
 	menu.SessionColumns = true
 	menu.ColumnHeaders = []string{a.tr("类型", "Type", "種類"), a.tr("会话", "Session", "会話"), a.tr("模型", "Model", "モデル"), a.tr("更新", "Updated", "更新")}
 	menu.SearchHint = a.tr("搜索会话或正文…", "Search sessions or messages...", "会話・本文を検索…")
+	fork := false
+	if tabEnabled() && (len(deleting) == 0 || !deleting[0]) && !strings.HasPrefix(a.editor.MenuCommand, "/rename") {
+		menu.Fork = func(int) { fork = true }
+		menu.Controls = a.tr("Enter 恢复 · Ctrl+Enter / Ctrl+T 分叉 · Esc 返回", "Enter Restore · Ctrl+Enter / Ctrl+T Fork · Esc Back", "Enter 再開 · Ctrl+Enter / Ctrl+T 分岐 · Esc 戻る")
+	}
 	if len(deleting) == 0 || !deleting[0] {
 		menu.Controls += a.tr(" · 返回后用 /delete 删除", " · Back, then /delete to delete", " · 戻って /delete で削除")
 	}
@@ -2367,9 +2466,17 @@ func (a *app) pickSession(title string, sessions []store.Session, deleting ...bo
 			loaded.ID = selected.ID
 		}
 		selected = loaded
-		if !selected.ExternalPi {
+		if !fork && !selected.ExternalPi {
 			return selected, true
 		}
+	}
+	if fork {
+		if selected.Pi == nil && selected.ListPath == "" {
+			a.problem(errors.New("cannot fork a session without a Pi transcript"))
+			return store.Session{}, false
+		}
+		a.problem(a.tabAction("fork", &selected))
+		return store.Session{}, false
 	}
 	if selected.ExternalPi {
 		if a.defaultHistory().PiDir != "" && a.defaultHistory().Enabled && selected.Pi != nil {
@@ -2678,7 +2785,7 @@ func externalPiCommandAllowed(command string) bool {
 }
 
 func (a *app) command(msg string) bool {
-	words, err := splitWords(msg)
+	words, err := splitCommandWords(msg)
 	if err != nil {
 		a.problem(err)
 		return true
@@ -2687,6 +2794,9 @@ func (a *app) command(msg string) bool {
 		return true
 	}
 	args := words[1:]
+	if a.runTabCommand(words, &a.session) {
+		return true
+	}
 	var e error
 	bad := func() {
 		a.line(a.tr("命令或参数不正确，请查看 /help。", "Unknown command or invalid arguments. See /help.", "コマンドまたは引数が不正です。/help を確認してください。"))

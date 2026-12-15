@@ -12,9 +12,6 @@ import (
 	"sync"
 )
 
-// SearchHighlight is the black-on-gold treatment shared by all search results.
-const SearchHighlight = "30;48;2;255;215;0"
-
 // Theme is one complete UI palette. Every field is an SGR parameter string
 // without the surrounding escape sequence; an empty value means "terminal
 // default".
@@ -57,6 +54,8 @@ type Theme struct {
 	CursorBG   string
 	VisualFG   string
 	VisualBG   string
+	// SearchHighlight styles search hits and their result counters.
+	SearchHighlight string
 	// OverlayFG paints floating cards such as context details. BadgeFG/BadgeBG
 	// paint the reading-mode label at the bottom edge.
 	OverlayFG       string
@@ -90,7 +89,8 @@ func Default() Theme {
 		MarkdownLink: "38;5;111", MarkdownCode: "38;5;114", MarkdownString: "38;5;186",
 		DiffAdded: "32", DiffRemoved: "31", DiffContext: "90",
 		CursorFG: "30", CursorBG: "47", VisualFG: "30", VisualBG: "47",
-		OverlayFG: "37", BadgeFG: "30", BadgeBG: "102",
+		SearchHighlight: "30;48;2;255;215;0",
+		OverlayFG:       "37", BadgeFG: "30", BadgeBG: "102",
 		MenuFG: "37", MenuBG: "48;2;24;24;24", MenuSelectedFG: "30", MenuSelectedBG: "47",
 		FocusBG: "48;2;48;48;48", ComposerBG: "48;2;32;32;32", ComposerFocusBG: "48;2;60;60;60", NoticeFG: "38;2;230;236;230", NoticeBG: "48;2;48;64;52",
 		ScrollbarTrackBG: "48;2;18;18;18", ScrollbarThumbBG: "48;2;255;255;0",
@@ -102,8 +102,9 @@ func Default() Theme {
 // status/selection surfaces.
 func Blue() Theme {
 	return Theme{
-		Name:   "blue",
-		Prompt: "1;38;5;39", UserMessage: "38;5;153", Accent: "1;38;5;39", Info: "38;5;51", Muted: "38;5;110",
+		Name:            "blue",
+		SearchHighlight: "38;2;0;0;135;48;2;255;215;0",
+		Prompt:          "1;38;5;39", UserMessage: "38;5;153", Accent: "1;38;5;39", Info: "38;5;51", Muted: "38;5;110",
 		Success: "38;5;84", Error: "38;5;203", Warning: "38;5;226",
 		Tool: "38;5;45", ToolAccent: "38;5;33",
 		MarkdownMuted: "38;5;110", MarkdownMarker: "38;5;33", MarkdownHeading: "38;5;226",
@@ -143,6 +144,7 @@ func Kanagawa() Theme {
 	)
 	return Theme{
 		Name:             "kanagawa",
+		SearchHighlight:  "38;2;" + sumiInk3 + ";48;2;" + carpYellow,
 		Prompt:           "1;38;2;" + crystalBlue,
 		UserMessage:      "38;2;" + springBlue,
 		Accent:           "1;38;2;" + oniViolet,

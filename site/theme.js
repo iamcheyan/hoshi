@@ -1,7 +1,10 @@
 const systemTheme = window.matchMedia('(prefers-color-scheme: dark)');
+const themes = ['light', 'dark'];
+const themeLabels = {zh: '切换颜色主题', en: 'Toggle color theme', ja: 'カラーテーマを切り替える'};
 let preferredTheme;
 try {
-  preferredTheme = localStorage.getItem('hoshi-theme') || localStorage.getItem('hanashi-theme');
+  preferredTheme = [localStorage.getItem('hoshi-theme'), localStorage.getItem('hanashi-theme')]
+    .find(value => themes.includes(value));
 } catch {}
 
 function applyTheme() {
@@ -16,7 +19,10 @@ applyTheme();
 systemTheme.addEventListener('change', applyTheme);
 document.addEventListener('DOMContentLoaded', () => {
   applyTheme();
-  document.querySelector('#theme').addEventListener('click', () => {
+  const button = document.querySelector('#theme');
+  const lang = document.documentElement.lang.split('-')[0];
+  button.setAttribute('aria-label', themeLabels[lang] || themeLabels.zh);
+  button.addEventListener('click', () => {
     preferredTheme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
     try {
       localStorage.setItem('hoshi-theme', preferredTheme);
