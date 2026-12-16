@@ -30,6 +30,11 @@ func (a *app) deleteSelectedSession(s store.Session) error {
 	if s.ExternalPi {
 		return errors.New("external Pi sessions are read-only")
 	}
+	unlock, err := a.lockSessionEdit(s)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	path := sessionFile(s)
 	if path == "" {
 		return a.sessionHistory(s).DeleteExact(s)
@@ -38,7 +43,7 @@ func (a *app) deleteSelectedSession(s store.Session) error {
 	if base == "" {
 		return errors.New("session is outside managed history")
 	}
-	base, err := filepath.Abs(base)
+	base, err = filepath.Abs(base)
 	if err != nil {
 		return err
 	}

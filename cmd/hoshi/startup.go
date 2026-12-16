@@ -167,6 +167,7 @@ func (s startupOptions) selectSession(a *app, model string, overrideModel bool) 
 			break
 		}
 		if selected.ID == "" {
+			a.setActiveSession(a.session)
 			return true, nil
 		}
 	} else if id != "" {
@@ -214,6 +215,7 @@ func (s startupOptions) selectSession(a *app, model string, overrideModel bool) 
 				a.session.Pi = manager
 			}
 			a.session.ID = id
+			a.setActiveSession(a.session)
 			return true, nil
 		}
 		if err != nil {
@@ -233,6 +235,7 @@ func (s startupOptions) selectSession(a *app, model string, overrideModel bool) 
 			}
 		}
 	} else {
+		a.setActiveSession(a.session)
 		return true, nil
 	}
 	if overrideModel || selected.Model == "" {

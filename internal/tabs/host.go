@@ -120,7 +120,30 @@ func Run(ctx context.Context, in, out *os.File, controller Controller) (err erro
 		}
 		return false, nil
 	}
-	refresh := func() error { h.views, h.active = controller.Views(); return h.draw(out) }
+	wake := make(chan struct{}, 1)
+	var visible *Session
+	defer func() {
+		if visible != nil {
+			visible.watchRender(nil)
+		}
+	}()
+	refresh := func() error {
+		h.views, h.active = controller.Views()
+		var current *Session
+		if v := h.selected(); v != nil {
+			current = v.Session
+		}
+		if current != visible {
+			if visible != nil {
+				visible.watchRender(nil)
+			}
+			visible = current
+			if visible != nil {
+				visible.watchRender(wake)
+			}
+		}
+		return h.draw(out)
+	}
 	if _, err = updateSize(); err != nil {
 		return err
 	}
@@ -132,10 +155,18 @@ func Run(ctx context.Context, in, out *os.File, controller Controller) (err erro
 	}
 	ticker := time.NewTicker(40 * time.Millisecond)
 	defer ticker.Stop()
+	// Only incomplete keys need a deadline. Don't round Esc up to a screen tick.
+	keyDeadline := time.NewTimer(time.Hour)
+	keyDeadline.Stop()
+	defer keyDeadline.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case <-wake:
+			if err = h.draw(out); err != nil {
+				return err
+			}
 		case event := <-inputs:
 			if resized, e := updateSize(); e != nil {
 				return e
@@ -148,6 +179,11 @@ func Run(ctx context.Context, in, out *os.File, controller Controller) (err erro
 				h.pending = append(h.pending, event.data...)
 				h.pendingAt = time.Now()
 				h.consume(false)
+				if len(h.pending) != 0 {
+					keyDeadline.Reset(40 * time.Millisecond)
+				} else {
+					keyDeadline.Stop()
+				}
 			}
 			if event.err != nil {
 				if errors.Is(event.err, io.EOF) {
@@ -158,12 +194,14 @@ func Run(ctx context.Context, in, out *os.File, controller Controller) (err erro
 			if err = refresh(); err != nil {
 				return err
 			}
+		case <-keyDeadline.C:
+			h.consume(true)
+			if err = refresh(); err != nil {
+				return err
+			}
 		case <-ticker.C:
 			if _, err = updateSize(); err != nil {
 				return err
-			}
-			if len(h.pending) > 0 && time.Since(h.pendingAt) >= 40*time.Millisecond {
-				h.consume(true)
 			}
 			if h.tick() {
 				return nil
@@ -198,6 +236,14 @@ func enterTerminal(in, out *os.File) (func(*error), error) {
 func (h *host) tick() bool {
 	if h.controller.Tick() {
 		return true
+	}
+	if c, ok := h.controller.(FrontendController); ok {
+		for _, action := range c.TakeActions() {
+			if action.Action == "list" {
+				h.views, h.active = h.controller.Views()
+				h.openList()
+			}
+		}
 	}
 	if c, ok := h.controller.(CloseRequester); ok {
 		if id := c.TakeClose(); id != "" {

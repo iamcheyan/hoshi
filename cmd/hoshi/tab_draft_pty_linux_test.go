@@ -42,7 +42,7 @@ func newDraftTabPTY(t *testing.T, endpoint string) *draftTabPTY {
 		}
 	}
 	p := &draftTabPTY{t: t, dir: dir, work: work, sessions: sessions, binary: filepath.Join(dir, "hoshi"), socket: filepath.Join(dir, "socket"), tmux: tmux}
-	p.env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "XDG_CONFIG_HOME=" + config, "XDG_STATE_HOME=" + stateDir,
+	p.env = []string{"HOSHI_SHARED_TABS=" + os.Getenv("HOSHI_SHARED_TABS"), "PATH=" + os.Getenv("PATH"), "HOME=" + home, "XDG_CONFIG_HOME=" + config, "XDG_STATE_HOME=" + stateDir,
 		"PI_CODING_AGENT_DIR=" + filepath.Join(home, "pi"), "TERM=xterm-256color", "GIT_CONFIG_NOSYSTEM=1"}
 	settings := fmt.Sprintf("[chat]\nprovider=\"openai\"\n[openai]\nendpoint=%q\nmodel_id=\"draft-fixture\"\n[ui]\nlanguage=\"en\"\nfullscreen=true\n", endpoint+"/v1/chat/completions")
 	p.write(filepath.Join(config, "hoshi", "config.toml"), settings)
@@ -153,6 +153,7 @@ func draftPTYReply(w http.ResponseWriter, text string) {
 }
 
 func TestDraftTabPTYRetriesFirstSubmission(t *testing.T) {
+	t.Setenv("HOSHI_SHARED_TABS", "1") // inspect the persistent layout
 	requests := make(chan json.RawMessage, 8)
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {

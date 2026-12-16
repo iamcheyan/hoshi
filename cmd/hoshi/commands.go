@@ -250,7 +250,7 @@ func (a *app) promptText(label string) (string, bool) {
 
 func (a *app) restoreSession(s store.Session) {
 	a.activateSessionHistory(s)
-	a.session = s
+	a.setActiveSession(s)
 	a.draft = nil
 	if a.editor != nil {
 		var messages []string

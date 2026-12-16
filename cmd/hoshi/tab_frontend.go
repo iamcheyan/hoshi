@@ -31,6 +31,16 @@ type tabHostEndpoint struct {
 	Token   string
 }
 
+func runWindowTabs(a *app, args []string, in, out *os.File, diag *startupdiag.Log) error {
+	root, _, err := tabWorkspace()
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return serveTabHost(ctx, a, args, root, "", nil, diag, in, out)
+}
+
 func tabWorkspace() (root, dir string, err error) {
 	cwd, err := os.Getwd()
 	if err != nil {

@@ -213,7 +213,7 @@ func (a *app) useCodex(model string) error {
 	a.backend = chat.NewStoredCodex(a.cfg.StateDir, a.cfg.ResponseTimeout)
 	a.history = a.defaultHistory()
 	a.resumeDefault = nil
-	a.session = a.history.New(a.tr("未命名", "Untitled", "無題"), model)
+	a.setActiveSession(a.history.New(a.tr("未命名", "Untitled", "無題"), model))
 	a.session.Cwd = a.cwd()
 	if a.session.Pi != nil {
 		if _, err := a.session.Pi.AppendModelChange(chat.CodexProvider, model); err != nil {

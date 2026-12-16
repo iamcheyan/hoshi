@@ -119,6 +119,7 @@ func verifyDiagnosticPrivacy(t *testing.T, dirs []string, markers ...string) {
 }
 
 func TestStartupDiagnosticsSharedPTY(t *testing.T) {
+	t.Setenv("HOSHI_SHARED_TABS", "1")
 	const prompt = "private-prompt-marker"
 	const reply = "private-response-marker"
 	const system = "private-system-marker"
@@ -221,6 +222,7 @@ func TestStartupDiagnosticsSharedPTY(t *testing.T) {
 }
 
 func TestStartupDiagnosticsFailuresPTY(t *testing.T) {
+	t.Setenv("HOSHI_SHARED_TABS", "1")
 	t.Run("owner", func(t *testing.T) {
 		p := newDraftTabPTY(t, "http://127.0.0.1:1")
 		// Force state.Load to return an *os.PathError containing a private path.

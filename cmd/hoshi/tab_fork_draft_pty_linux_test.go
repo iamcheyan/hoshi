@@ -19,6 +19,7 @@ import (
 )
 
 func TestForkDraftTabsPTY(t *testing.T) {
+	t.Setenv("HOSHI_SHARED_TABS", "1") // inspect the persistent layout
 	type request struct {
 		Messages []struct {
 			Role, Content string

@@ -27,6 +27,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/gofrs/flock"
@@ -100,7 +101,16 @@ var (
 
 // Store references a workspace's metadata. It is safe for concurrent use by
 // goroutines and processes. A fresh lock handle is used for each transaction.
-type Store struct{ workspace, dir string }
+type Store struct {
+	workspace, dir string
+	mu             sync.Mutex
+	window         *State
+}
+
+// NewWindow keeps only tab layout in this process. Transcript files remain durable.
+func NewWindow(root string) *Store {
+	return &Store{workspace: root, window: &State{Version: Version, Workspace: root}}
+}
 
 // Open prepares metadata for an existing workspace. It never creates the workspace.
 // Use Load explicitly at runtime startup to recover interrupted activity.
@@ -134,6 +144,25 @@ func Open(workspace string, metadata ...string) (*Store, error) {
 }
 
 func (s *Store) transaction(change func(*State) error, write bool) (State, error) {
+	if s.dir == "" && s.window != nil {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		state := *s.window
+		state.Tabs = append([]Tab(nil), state.Tabs...)
+		if change != nil {
+			if err := change(&state); err != nil {
+				return State{}, err
+			}
+		}
+		if err := s.validate(state); err != nil {
+			return State{}, err
+		}
+		if write {
+			*s.window = state
+			s.window.Tabs = append([]Tab(nil), state.Tabs...)
+		}
+		return state, nil
+	}
 	path := filepath.Join(s.dir, "state.lock")
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {

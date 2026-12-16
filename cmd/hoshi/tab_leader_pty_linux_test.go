@@ -17,6 +17,7 @@ import (
 )
 
 func TestTabLeaderMenuPTY(t *testing.T) {
+	t.Setenv("HOSHI_SHARED_TABS", "1") // inspect the persistent layout
 	var requests atomic.Int32
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {

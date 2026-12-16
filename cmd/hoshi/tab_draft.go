@@ -84,7 +84,10 @@ func (a *app) activateDraftTab() error {
 	a.history.Enabled = true
 	a.history.PiDir = filepath.Dir(dest.Session)
 	a.resumeDefault = nil
-	a.session = session
+	a.setActiveSession(session)
+	if a.sessionSnapshot {
+		return store.ErrSessionOpen
+	}
 	a.tabDraft = false
 	return nil
 }

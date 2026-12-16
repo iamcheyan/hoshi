@@ -817,12 +817,18 @@ func (c *tabController) diff(id string) {
 	c.mu.Unlock()
 }
 
-func serveTabHost(parent context.Context, a *app, args []string, root, dir string, shared *tabs.Shared, diag *startupdiag.Log) error {
+func serveTabHost(parent context.Context, a *app, args []string, root, dir string, shared *tabs.Shared, diag *startupdiag.Log, terminal ...*os.File) error {
 	began := time.Now()
-	state, err := tabstate.Open(root, dir)
-	if err != nil {
-		diag.Result("owner.state.open", began, err)
-		return err
+	var state *tabstate.Store
+	if shared == nil {
+		state = tabstate.NewWindow(root)
+	} else {
+		var err error
+		state, err = tabstate.Open(root, dir)
+		if err != nil {
+			diag.Result("owner.state.open", began, err)
+			return err
+		}
 	}
 	saved, err := state.Load()
 	diag.Result("owner.state.load", began, err)
@@ -950,5 +956,8 @@ func serveTabHost(parent context.Context, a *app, args []string, root, dir strin
 		}
 		diag.Result("owner.cleanup.end", began, nil)
 	}()
+	if shared == nil {
+		return tabs.Run(ctx, terminal[0], terminal[1], c)
+	}
 	return shared.Run(ctx, sharedTabController{c, shared})
 }

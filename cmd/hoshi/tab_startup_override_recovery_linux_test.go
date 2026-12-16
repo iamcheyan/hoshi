@@ -54,7 +54,7 @@ func TestTabRecoveryDoesNotReplayStartupModelFlags(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(config, "config.toml"), []byte(cfg), 0600); err != nil {
 		t.Fatal(err)
 	}
-	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "XDG_CONFIG_HOME=" + filepath.Join(home, ".config"), "XDG_STATE_HOME=" + filepath.Join(home, ".local", "state"), "TERM=xterm-256color", "GIT_CONFIG_NOSYSTEM=1"}
+	env := []string{"HOSHI_SHARED_TABS=1", "PATH=" + os.Getenv("PATH"), "HOME=" + home, "XDG_CONFIG_HOME=" + filepath.Join(home, ".config"), "XDG_STATE_HOME=" + filepath.Join(home, ".local", "state"), "TERM=xterm-256color", "GIT_CONFIG_NOSYSTEM=1"}
 	git := func(args ...string) {
 		t.Helper()
 		c := exec.Command("git", args...)

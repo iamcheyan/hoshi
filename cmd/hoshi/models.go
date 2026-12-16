@@ -487,6 +487,9 @@ func (a *app) selectModel(model string) error {
 }
 
 func (a *app) saveSelectedModel(model string) error {
+	if a.sessionSnapshot {
+		return store.ErrSessionOpen
+	}
 	if a.cfg.Provider == chat.NPUProvider && model != a.cfg.Model {
 		return errors.New("configure npu.model_dir and restart Hoshi to choose another Intel NPU model")
 	}
@@ -532,7 +535,7 @@ func (a *app) useOpenAIEndpoint(endpoint, model string) error {
 	a.history = a.defaultHistory()
 	a.history.Root = cfg.ConversationDir
 	a.resumeDefault = nil
-	a.session = a.history.New(a.tr("未命名", "Untitled", "無題"), model)
+	a.setActiveSession(a.history.New(a.tr("未命名", "Untitled", "無題"), model))
 	return nil
 }
 
@@ -551,7 +554,7 @@ func (a *app) usePiModel(m chat.PiModel) error {
 	a.history = a.defaultHistory()
 	a.history.Root = cfg.ConversationDir
 	a.resumeDefault = nil
-	a.session = a.history.New(a.tr("未命名", "Untitled", "無題"), m.ID)
+	a.setActiveSession(a.history.New(a.tr("未命名", "Untitled", "無題"), m.ID))
 	return nil
 }
 

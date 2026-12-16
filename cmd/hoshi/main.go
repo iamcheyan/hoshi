@@ -233,7 +233,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) (exitCode int) {
 		os.Getenv("HOSHI_TAB_CHILD") != "1" && os.Getenv("TERM") != "dumb" &&
 		!manageModels && !current && !startup.list && !startup.selectsSession() && startup.name == "" && len(positionals) == 0 &&
 		!noTabs && !noFullscreen && h.Enabled && cfg.Fullscreen
-	if workspaceTabs && !detachedTabHost {
+	if workspaceTabs && !detachedTabHost && os.Getenv("HOSHI_SHARED_TABS") == "1" {
 		if attached, err := attachTabHost(in, outputFile, diag); attached {
 			if err != nil {
 				fmt.Fprintln(stderr, clean(err.Error()))
@@ -393,6 +393,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) (exitCode int) {
 			a.downloads.Close()
 		}
 	}()
+	defer a.releaseSessionWriter()
 	a.session = h.New(a.tr("未命名", "Untitled", "無題"), model)
 	a.session.Cwd = a.cwd()
 	if startup.list {
@@ -436,8 +437,10 @@ func run(args []string, in *os.File, out, stderr io.Writer) (exitCode int) {
 		}
 		if detachedTabHost {
 			hostErr = runDetachedTabHost(a, hostArgs, diag)
-		} else {
+		} else if os.Getenv("HOSHI_SHARED_TABS") == "1" {
 			hostErr = runTabHost(hostArgs, in, outputFile, diag)
+		} else {
+			hostErr = runWindowTabs(a, hostArgs, in, outputFile, diag)
 		}
 		if hostErr != nil {
 			fmt.Fprintln(stderr, clean(hostErr.Error()))
@@ -630,7 +633,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) (exitCode int) {
 		fmt.Fprintln(stderr, "empty message")
 		return 2
 	}
-	if startup.name != "" {
+	if startup.name != "" && (!a.sessionSnapshot || startup.fork != "") {
 		a.session.Name = startup.name
 	}
 	if startup.fork != "" {
@@ -639,8 +642,8 @@ func run(args []string, in *os.File, out, stderr io.Writer) (exitCode int) {
 			fmt.Fprintln(stderr, clean(err.Error()))
 			return 1
 		}
-		a.session = copy
-	} else if (startup.name != "" || startup.sessionID != "") && !a.session.ExternalPi {
+		a.setActiveSession(copy)
+	} else if (startup.name != "" || startup.sessionID != "") && !a.session.ExternalPi && !a.sessionSnapshot {
 		if err := a.history.State(&a.session); err != nil {
 			fmt.Fprintln(stderr, clean(err.Error()))
 			return 1
@@ -896,7 +899,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) (exitCode int) {
 	}
 	a.editor.PaintBottom()
 	for {
-		if a.session.ExternalPi {
+		if a.session.ExternalPi || a.sessionSnapshot {
 			if !a.browseExternalPi() {
 				showResumeHint = true
 				return 0
@@ -955,6 +958,8 @@ type app struct {
 	history, prefs   store.Store
 	resumeDefault    *store.Store
 	session          store.Session
+	unlockWriter     func()
+	sessionSnapshot  bool
 	lang             string
 	backend          chat.Backend
 	out              io.Writer
@@ -1478,6 +1483,11 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	}
 	if strings.TrimSpace(msg) == "" && len(imgs) == 0 {
 		a.draft = nil
+		return true
+	}
+	if a.sessionSnapshot {
+		a.problem(errors.New(a.snapshotNotice()))
+		a.requestFailed = true
 		return true
 	}
 	if a.session.ExternalPi {
@@ -2542,12 +2552,18 @@ func (a *app) browsePiSession(session store.Session) {
 	a.repaintFrame()
 }
 
-// browseExternalPi runs one live-reader interaction and dispatches its menu command.
+// Only external Pi readers follow changes; a busy Hoshi session is a snapshot.
 func (a *app) browseExternalPi() bool {
-	a.editor.LiveTranscript = true
+	a.editor.LiveTranscript = a.session.ExternalPi
 	a.editor.ReadOnlyComposer = a.tr("只读，无法修改 Pi 会话 · Space 菜单选择 fork", "Read-only: cannot modify Pi session · Space menu to fork", "読み取り専用：Pi セッションは変更できません · Space メニューから fork")
+	if !a.session.ExternalPi {
+		a.editor.ReadOnlyComposer = a.snapshotNotice()
+	}
 	a.editor.ReaderCommand = ""
 	err := a.editor.BrowseTranscript(func(width int) string {
+		if !a.session.ExternalPi {
+			return a.snapshotNotice() + "\n\n" + a.browseTranscript(width)
+		}
 		a.refreshExternalPi()
 		return a.tr("Pi 会话只读 · Space 菜单 fork · q 或 Ctrl+D 退出\n\n", "Pi session read-only · Space menu to fork · q or Ctrl+D to quit\n\n", "Pi セッションは読み取り専用 · Space メニューから fork · q または Ctrl+D で終了\n\n") + a.browseTranscript(width)
 	})
@@ -2967,6 +2983,10 @@ func (a *app) command(msg string) bool {
 	if command == "/thinking" {
 		command = "/think"
 	}
+	if a.sessionSnapshot && !externalPiCommandAllowed(command) {
+		a.problem(errors.New(a.snapshotNotice()))
+		return true
+	}
 	if a.session.ExternalPi && !externalPiCommandAllowed(command) {
 		a.problem(errors.New(a.tr("Pi 会话只读；请先 fork 后再修改。", "Pi session is read-only; fork before modifying it.", "Pi セッションは読み取り専用です。変更するには fork してください。")))
 		return true
@@ -3148,6 +3168,12 @@ func (a *app) command(msg string) bool {
 			break
 		}
 		s.Name = strings.Join(args[1:], " ")
+		unlock, e := a.lockSessionEdit(s)
+		if e != nil {
+			a.problem(e)
+			break
+		}
+		defer unlock()
 		if e = a.sessionHistory(s).State(&s); e != nil {
 			a.problem(e)
 			break
