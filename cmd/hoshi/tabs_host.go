@@ -16,7 +16,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/gofrs/flock"
 	pisession "github.com/iamcheyan/hoshi/internal/session"
 	"github.com/iamcheyan/hoshi/internal/store"
 	"github.com/iamcheyan/hoshi/internal/tabs"
@@ -675,28 +674,7 @@ func (c *tabController) diff(id string) {
 	c.mu.Unlock()
 }
 
-func runTabHost(a *app, args []string, in, out *os.File) error {
-	root, err := os.Getwd()
-	if err != nil {
-		return err
-	}
-	root, err = filepath.EvalSymlinks(root)
-	if err != nil {
-		return err
-	}
-	dir := filepath.Join(tabPrivateBase(), "workspaces", tabKey(root))
-	if err = os.MkdirAll(dir, 0700); err != nil {
-		return err
-	}
-	lock := flock.New(filepath.Join(dir, "owner.lock"))
-	locked, err := lock.TryLock()
-	if err != nil {
-		return err
-	}
-	if !locked {
-		return errors.New("another Hoshi tab host owns this workspace")
-	}
-	defer lock.Close()
+func serveTabHost(parent context.Context, a *app, args []string, root, dir string, shared *tabs.Shared) error {
 	state, err := tabstate.Open(root, dir)
 	if err != nil {
 		return err
@@ -719,7 +697,7 @@ func runTabHost(a *app, args []string, in, out *os.File) error {
 		return err
 	}
 	token := hex.EncodeToString(tokenBytes)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	c := &tabController{state: state, root: root, args: args, exe: exe, sessions: map[string]*tabs.Session{}, initializing: map[string]context.CancelFunc{}, messages: map[string]string{}, active: saved.ActiveTab, width: 80, height: 23, ctx: ctx, addr: listener.Addr().String(), token: token, events: make(chan tabEvent, 128), sourceApp: a}
 	server := &http.Server{ReadHeaderTimeout: 3 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -821,5 +799,5 @@ func runTabHost(a *app, args []string, in, out *os.File) error {
 			_ = s.Close()
 		}
 	}()
-	return tabs.Run(ctx, in, out, c)
+	return shared.Run(ctx, sharedTabController{c, shared})
 }

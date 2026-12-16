@@ -12,10 +12,10 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/iamcheyan/hoshi/internal/theme"
-	"github.com/muesli/cancelreader"
 	"github.com/rivo/uniseg"
 	"golang.org/x/term"
 )
@@ -45,6 +45,11 @@ type View struct {
 	Session                   *Session
 }
 
+const (
+	bracketedPasteStart = "\x1b[200~"
+	bracketedPasteEnd   = "\x1b[201~"
+)
+
 type host struct {
 	controller                    Controller
 	width, height                 int
@@ -57,6 +62,11 @@ type host struct {
 	pendingAt                     time.Time
 	paste                         bool
 	pasteSession                  *Session
+	pasteInput                    []byte
+	inputNotice                   string
+	writeInput                    func(*Session, []byte)
+	skipClipboard                 bool
+	contentWidth, contentHeight   int
 	mouseSession                  *Session
 	mouseButtons                  uint8
 	rows                          []string
@@ -76,54 +86,16 @@ func Run(ctx context.Context, in, out *os.File, controller Controller) (err erro
 	if in == nil || out == nil || controller == nil {
 		return errors.New("tabs: terminal and controller are required")
 	}
-	state, err := term.MakeRaw(int(in.Fd()))
-	if err != nil {
-		return fmt.Errorf("tabs: raw terminal: %w", err)
-	}
-	defer func() {
-		if e := term.Restore(int(in.Fd()), state); err == nil {
-			err = e
-		}
-	}()
-	reader, err := cancelreader.NewReader(in)
+	restore, err := enterTerminal(in, out)
 	if err != nil {
 		return err
 	}
-	defer reader.Close()
-	type input struct {
-		data []byte
-		err  error
-	}
-	inputs := make(chan input, 8)
-	done := make(chan struct{})
-	readDone := make(chan struct{})
-	go func() {
-		defer close(readDone)
-		for {
-			b := make([]byte, 4096)
-			n, e := reader.Read(b)
-			select {
-			case inputs <- input{b[:n], e}:
-			case <-done:
-				return
-			}
-			if e != nil {
-				return
-			}
-		}
-	}()
-	defer func() { close(done); reader.Cancel(); <-readDone }()
-	// Save cursor on the primary screen. Disable wrapping during absolute-position
-	// painting so a full-width bottom row never scrolls the physical terminal.
-	if _, err = io.WriteString(out, "\x1b7\x1b[?1049h\x1b[?7l\x1b[?25l\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1004h\x1b[?1006h\x1b[?2004h"); err != nil {
+	defer restore(&err)
+	inputs, stop, err := readTerminalInput(in)
+	if err != nil {
 		return err
 	}
-	defer func() {
-		_, e := io.WriteString(out, "\x1b[0m\x1b[?2004l\x1b[?1006l\x1b[?1004l\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b[?7h\x1b[0 q\x1b[?25h\x1b[?1049l\x1b8")
-		if err == nil {
-			err = e
-		}
-	}()
+	defer stop()
 	h := &host{controller: controller}
 	updateSize := func() (bool, error) {
 		w, ht, e := term.GetSize(int(out.Fd()))
@@ -194,23 +166,47 @@ func Run(ctx context.Context, in, out *os.File, controller Controller) (err erro
 	}
 }
 
+func enterTerminal(in, out *os.File) (func(*error), error) {
+	state, err := term.MakeRaw(int(in.Fd()))
+	if err != nil {
+		return nil, fmt.Errorf("tabs: raw terminal: %w", err)
+	}
+	// Save cursor on the primary screen. Disable wrapping during absolute-position
+	// painting so a full-width bottom row never scrolls the physical terminal.
+	if _, err := io.WriteString(out, "\x1b7\x1b[?1049h\x1b[?7l\x1b[?25l\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1004h\x1b[?1006h\x1b[?2004h"); err != nil {
+		_ = term.Restore(int(in.Fd()), state)
+		return nil, err
+	}
+	return func(result *error) {
+		_, writeErr := io.WriteString(out, "\x1b[0m\x1b[?2004l\x1b[?1006l\x1b[?1004l\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b[?7h\x1b[0 q\x1b[?25h\x1b[?1049l\x1b8")
+		restoreErr := term.Restore(int(in.Fd()), state)
+		if *result == nil {
+			*result = errors.Join(writeErr, restoreErr)
+		}
+	}, nil
+}
+
 func (h *host) tick() bool {
 	if h.controller.Tick() {
 		return true
 	}
 	if c, ok := h.controller.(ListRequester); ok && c.TakeList() {
 		h.views, h.active = h.controller.Views()
-		h.list = true
-		h.listIndex = 0
-		for i, v := range h.views {
-			if v.ID == h.active {
-				h.listIndex = i
-				break
-			}
-		}
-		h.clampListOffset()
+		h.openList()
 	}
 	return false
+}
+
+func (h *host) openList() {
+	h.list = true
+	h.listIndex = 0
+	for i, v := range h.views {
+		if v.ID == h.active {
+			h.listIndex = i
+			break
+		}
+	}
+	h.clampListOffset()
 }
 
 func (h *host) selected() *View {
@@ -223,8 +219,16 @@ func (h *host) selected() *View {
 }
 func (h *host) send(b []byte) {
 	if v := h.selected(); v != nil && v.Session != nil {
-		_ = v.Session.WriteInput(b)
+		h.sendTo(v.Session, b)
 	}
+}
+
+func (h *host) sendTo(session *Session, b []byte) {
+	if h.writeInput != nil {
+		h.writeInput(session, b)
+		return
+	}
+	_ = session.WriteInput(b)
 }
 func (h *host) action(action, id string) {
 	h.controller.Action(action, id)
@@ -239,7 +243,7 @@ func (h *host) action(action, id string) {
 func (h *host) consume(flush bool) {
 	for len(h.pending) > 0 {
 		if h.paste {
-			end := []byte("\x1b[201~")
+			end := []byte(bracketedPasteEnd)
 			n := bytes.Index(h.pending, end)
 			found := n >= 0
 			if found {
@@ -256,17 +260,26 @@ func (h *host) consume(flush bool) {
 				return
 			}
 			if h.pasteSession != nil {
-				_ = h.pasteSession.WriteInput(h.pending[:n])
+				if h.writeInput == nil {
+					h.sendTo(h.pasteSession, h.pending[:n])
+				} else {
+					h.bufferPaste(h.pending[:n], found)
+				}
 			}
 			h.pending = h.pending[n:]
 			if found {
 				h.paste = false
-				h.pasteSession = nil
+				h.pasteInput, h.pasteSession = nil, nil
 			}
 			continue
 		}
 		n := 1
-		if h.pending[0] == 0x1b {
+		if h.pending[0] >= utf8.RuneSelf {
+			if !utf8.FullRune(h.pending) {
+				return
+			}
+			_, n = utf8.DecodeRune(h.pending)
+		} else if h.pending[0] == 0x1b {
 			if len(h.pending) == 1 {
 				if !flush {
 					return
@@ -319,16 +332,21 @@ func (h *host) consume(flush bool) {
 		}
 		seq := h.pending[:n]
 		h.pending = h.pending[n:]
-		if string(seq) == "\x1b[200~" {
+		if string(seq) == bracketedPasteStart {
 			h.paste = true
 			h.pasteSession = nil
-			if !h.list {
+			if !h.list && h.inputNotice == "" {
 				if v := h.selected(); v != nil && v.Message == "" {
 					h.pasteSession = v.Session
 				}
 			}
 			if h.pasteSession != nil {
-				_ = h.pasteSession.WriteInput(seq)
+				if h.writeInput == nil {
+					h.sendTo(h.pasteSession, seq)
+				} else {
+					// Buffer shared input until the entire bracketed paste is available.
+					h.pasteInput = append(h.pasteInput[:0], seq...)
+				}
 			}
 			continue
 		}
@@ -336,8 +354,35 @@ func (h *host) consume(flush bool) {
 	}
 }
 
+// Discard the entire oversized paste. consume still drains its bracketed
+// payload, and the local notice guards the composer from trailing keystrokes.
+func (h *host) bufferPaste(chunk []byte, complete bool) {
+	size := len(h.pasteInput) + len(chunk) - len(bracketedPasteStart)
+	if complete {
+		size -= len(bracketedPasteEnd)
+	}
+	if size > maxSharedPaste {
+		h.pasteInput, h.pasteSession = nil, nil
+		h.inputNotice = fmt.Sprintf("Paste exceeds the %d MiB limit. Press Esc to continue.", maxSharedPaste>>20)
+		return
+	}
+	h.pasteInput = append(h.pasteInput, chunk...)
+	if complete {
+		h.sendTo(h.pasteSession, h.pasteInput)
+	}
+}
+
 func (h *host) handle(b []byte) {
 	s := string(b)
+	if h.inputNotice != "" {
+		switch s {
+		case "\x1b":
+			h.inputNotice = ""
+		case "\x1bq":
+			h.action("quit", h.active)
+		}
+		return
+	}
 	if s == "\x1b[I" || s == "\x1b[O" {
 		h.send(b)
 		return
@@ -377,7 +422,11 @@ func (h *host) handle(b []byte) {
 				// even over the chrome or after a tab/overlay change.
 				if h.mouseButtons != 0 && (button&32 != 0 || s[len(s)-1] == 'm') && button&64 == 0 {
 					if h.mouseSession != nil {
-						_ = h.mouseSession.WriteInput([]byte(fmt.Sprintf("\x1b[<%d;%d;%d%c", button, x, max(1, y-1), s[len(s)-1])))
+						if h.contentWidth > 0 {
+							x = min(x, h.contentWidth)
+							y = min(y, h.contentHeight+1)
+						}
+						h.sendTo(h.mouseSession, []byte(fmt.Sprintf("\x1b[<%d;%d;%d%c", button, x, max(1, y-1), s[len(s)-1])))
 					}
 					if s[len(s)-1] == 'm' {
 						h.mouseButtons &^= 1 << uint(button&3)
@@ -455,6 +504,9 @@ func (h *host) handle(b []byte) {
 					if button == 65 {
 						h.scroll += 3
 					}
+					return
+				}
+				if h.contentWidth > 0 && (x > h.contentWidth || y-1 > h.contentHeight) {
 					return
 				}
 				if button&64 == 0 && button&32 == 0 && button&3 != 3 && s[len(s)-1] == 'M' {
@@ -723,12 +775,14 @@ func (h *host) bar() string {
 func (h *host) draw(out io.Writer) error {
 	// Consume clipboard requests once, including those from hidden children.
 	// Only the currently selected child's request reaches the physical terminal.
-	for _, v := range h.views {
-		if v.Session != nil {
-			clipboard := v.Session.takeClipboard()
-			if v.ID == h.active && v.Open && len(clipboard) > 0 {
-				if _, err := out.Write(clipboard); err != nil {
-					return err
+	if !h.skipClipboard {
+		for _, v := range h.views {
+			if v.Session != nil {
+				clipboard := v.Session.takeClipboard()
+				if v.ID == h.active && v.Open && len(clipboard) > 0 {
+					if _, err := out.Write(clipboard); err != nil {
+						return err
+					}
 				}
 			}
 		}
@@ -738,8 +792,14 @@ func (h *host) draw(out io.Writer) error {
 	cursor := "\x1b[?25l"
 	t := theme.Current()
 	v := h.selected()
+	var message, status, key string
+	if h.inputNotice != "" {
+		message, status, key = h.inputNotice, "failed", "\x00"+h.inputNotice
+	} else if v != nil && v.Message != "" {
+		message, status, key = v.Message, v.Status, v.ID+"\x00"+v.Message
+	}
 	switch {
-	case h.list:
+	case h.list && h.inputNotice == "":
 		h.clampListOffset()
 		for y := 1; y < h.height && h.listOffset+y-1 < len(h.views); y++ {
 			i := h.listOffset + y - 1
@@ -755,14 +815,13 @@ func (h *host) draw(out io.Writer) error {
 			}
 			rows[y] = paint(role, ansi.Truncate(text, h.width, "…"))
 		}
-	case v != nil && v.Message != "":
-		key := v.ID + "\x00" + v.Message
+	case message != "":
 		if key != h.messageKey {
 			h.messageKey = key
 			h.scroll = 0
 		}
 		var lines []string
-		for _, line := range strings.Split(strings.ReplaceAll(v.Message, "\r\n", "\n"), "\n") {
+		for _, line := range strings.Split(strings.ReplaceAll(message, "\r\n", "\n"), "\n") {
 			line = plain(line)
 			if line == "" {
 				lines = append(lines, "")
@@ -783,7 +842,7 @@ func (h *host) draw(out io.Writer) error {
 		h.scroll = min(max(0, h.scroll), max(0, len(lines)-max(1, h.height-1)))
 		for y := 1; y < h.height && h.scroll+y-1 < len(lines); y++ {
 			line := lines[h.scroll+y-1]
-			role := statusRole(v.Status, t)
+			role := statusRole(status, t)
 			if strings.HasPrefix(line, "+") {
 				role = t.DiffAdded
 			}

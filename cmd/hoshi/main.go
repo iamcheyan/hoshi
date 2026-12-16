@@ -34,6 +34,10 @@ var version = "dev"
 func main() { os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)) }
 
 func run(args []string, in *os.File, out, stderr io.Writer) int {
+	detachedTabHost := len(args) > 0 && args[0] == tabHostCommand
+	if detachedTabHost {
+		args = args[1:]
+	}
 	tabTask := takeTabTask()
 	tabLeaf := takeTabLeaf()
 	if len(args) > 0 && args[0] == webServiceCommand {
@@ -195,10 +199,24 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		}
 	}
 	hasTerminal := in != nil && term.IsTerminal(int(in.Fd()))
-	interactive := hasTerminal && !startup.print && prompt == "" && stdinFlag == ""
+	interactive := (hasTerminal || detachedTabHost) && !startup.print && prompt == "" && stdinFlag == ""
 	if startup.resume && !interactive {
 		fmt.Fprintln(stderr, "--resume requires an interactive terminal")
 		return 2
+	}
+	outputFile, outputIsFile := out.(*os.File)
+	workspaceTabs := interactive && (detachedTabHost || outputIsFile && term.IsTerminal(int(outputFile.Fd()))) &&
+		os.Getenv("HOSHI_TAB_CHILD") != "1" && os.Getenv("TERM") != "dumb" &&
+		!manageModels && !current && !startup.list && !startup.selectsSession() && startup.name == "" && len(positionals) == 0 &&
+		!noTabs && !noFullscreen && h.Enabled && cfg.Fullscreen
+	if workspaceTabs && !detachedTabHost {
+		if attached, err := attachTabHost(in, outputFile); attached {
+			if err != nil {
+				fmt.Fprintln(stderr, clean(err.Error()))
+				return 1
+			}
+			return 0
+		}
 	}
 	if !current && !manageModels && !startup.list && !interactive && stdinFlag == "" && in != nil && !hasTerminal && len(positionals) == 0 {
 		// A pipe is a convenient one-shot input source.
@@ -211,7 +229,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	editor := terminal.New(in, out)
 	firstSetup := !current && !startup.list && !startup.selectsSession() && model == "" && !cfg.ProviderConfigured &&
 		cfg.Region == "" && cfg.Profile == "" && len(cfg.Models) == 0
-	if firstSetup && interactive {
+	if firstSetup && interactive && !detachedTabHost {
 		ui := app{lang: lang, editor: editor}
 		services := []string{
 			ui.tr("本机 Ollama · 选择或下载模型", "Local Ollama · Select or download a model", "ローカル Ollama · モデル選択・ダウンロード"),
@@ -369,10 +387,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "Skills: "+clean(warning))
 	}
 	initialID := a.session.ID
-	outputFile, outputIsFile := out.(*os.File)
-	if interactive && outputIsFile && term.IsTerminal(int(outputFile.Fd())) && os.Getenv("HOSHI_TAB_CHILD") != "1" &&
-		!manageModels && !startup.selectsSession() && startup.name == "" && len(positionals) == 0 && os.Getenv("TERM") != "dumb" &&
-		!noTabs && h.Enabled && cfg.Fullscreen && !firstSetup && model != "" {
+	if workspaceTabs && !firstSetup && model != "" {
 		cwd, hostErr := os.Getwd()
 		if hostErr != nil {
 			fmt.Fprintln(stderr, clean(hostErr.Error()))
@@ -386,11 +401,20 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		if startup.sessionDir == "" && h.PiDir != hoshiSessionDirForTab(cwd) {
 			hostArgs = append(hostArgs, "--session-dir", h.PiDir)
 		}
-		if hostErr = runTabHost(a, hostArgs, in, outputFile); hostErr != nil {
+		if detachedTabHost {
+			hostErr = runDetachedTabHost(a, hostArgs)
+		} else {
+			hostErr = runTabHost(hostArgs, in, outputFile)
+		}
+		if hostErr != nil {
 			fmt.Fprintln(stderr, clean(hostErr.Error()))
 			return 1
 		}
 		return 0
+	}
+	if detachedTabHost {
+		fmt.Fprintln(stderr, "workspace tabs require a model, history, and fullscreen mode")
+		return 1
 	}
 	a.editor.Suggest = a.commandSuggestions
 	if interactive && outputIsFile && term.IsTerminal(int(outputFile.Fd())) && !tabDraft && !manageModels && !startup.selectsSession() && !startup.noSession && startup.name == "" && len(positionals) == 0 && os.Getenv("TERM") != "dumb" {

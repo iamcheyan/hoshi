@@ -139,21 +139,22 @@ func TestTabRecoveryDoesNotReplayStartupModelFlags(t *testing.T) {
 	wait("switched", func(s string) bool { return strings.Contains(s, "model-b") })
 	prompt("second")
 	expect("A", "model-b")
-	// Kill only the child of the tmux-owned host, then use the host's retry action.
+	// Find the isolated tab child beneath the frontend and workspace owner.
 	out, e := run("display-message", "-p", "#{pane_pid}")
 	if e != nil {
 		t.Fatal(e)
 	}
-	parent := strings.TrimSpace(string(out))
-	childOut, e := exec.Command("pgrep", "-P", parent).Output()
-	if e != nil {
-		t.Fatalf("find owned child: %v", e)
+	onlyChild := func(parent string) string {
+		t.Helper()
+		out, err := exec.Command("pgrep", "-P", parent).Output()
+		children := strings.Fields(string(out))
+		if err != nil || len(children) != 1 {
+			t.Fatalf("find child of %s: %q (%v)", parent, out, err)
+		}
+		return children[0]
 	}
-	fields := strings.Fields(string(childOut))
-	if len(fields) != 1 {
-		t.Fatalf("unexpected host children: %q", childOut)
-	}
-	kill := exec.Command("kill", "-KILL", fields[0])
+	owner := onlyChild(strings.TrimSpace(string(out)))
+	kill := exec.Command("kill", "-KILL", onlyChild(owner))
 	if out, e := kill.CombinedOutput(); e != nil {
 		t.Fatalf("kill child: %v %s", e, out)
 	}

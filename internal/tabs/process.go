@@ -21,6 +21,7 @@ var ErrExited = errors.New("tab process exited")
 
 type Session struct {
 	mu        sync.Mutex
+	inputMu   sync.Mutex
 	Cmd       *exec.Cmd
 	PTY       xpty.Pty
 	Screen    *cvt.SafeEmulator
@@ -147,7 +148,7 @@ func (s *Session) inputLoop() {
 	for {
 		n, err := s.Screen.Read(buf)
 		if n > 0 {
-			if _, writeErr := s.PTY.Write(buf[:n]); writeErr != nil {
+			if writeErr := s.WriteInput(buf[:n]); writeErr != nil {
 				return
 			}
 		}
@@ -206,6 +207,8 @@ func (s *Session) Resize(width, height int) error {
 }
 
 func (s *Session) WriteInput(data []byte) error {
+	s.inputMu.Lock()
+	defer s.inputMu.Unlock()
 	select {
 	case <-s.closed:
 		return ErrExited

@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"strings"
 	"testing"
@@ -148,6 +149,87 @@ func TestRunRealPTYRawPasteMouseResizeAndRestore(t *testing.T) {
 	if !strings.Contains(output.String(), "\x1b[?1049l\x1b8") {
 		t.Fatal("terminal cursor/screen restoration missing")
 	}
+}
+
+func TestSharedFrontendNegotiatesLivePTYSize(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := Start(ctx, executable, []string{"-test.run=^TestHostPTYEchoChild$"}, "", []string{"HOSHI_HOST_PTY_ECHO=1"}, 80, 23)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shared := NewShared(listener, "test-token")
+	c := &ptyController{session: session}
+	c.views = []View{{ID: "one", Name: "child", Open: true, Session: session}}
+	c.active = "one"
+	stopped := make(chan error, 1)
+	go func() {
+		err := shared.Run(ctx, c)
+		shared.Close()
+		stopped <- err
+	}()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-stopped; err != nil {
+			t.Error(err)
+		}
+	})
+	attach := func(w, h int) net.Conn {
+		t.Helper()
+		conn, err := net.DialTimeout("tcp4", listener.Addr().String(), time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = conn.Close() })
+		if err := writeFrame(conn, frameAttach, append(frontendSize{w, h}.encode(), "test-token"...)); err != nil {
+			t.Fatal(err)
+		}
+		_ = conn.SetReadDeadline(time.Now().Add(time.Second))
+		if kind, _, err := readFrame(conn, 0); err != nil || kind != frameReady {
+			t.Fatalf("attach: frame %d, %v", kind, err)
+		}
+		return conn
+	}
+	waitSize := func(w, h int) {
+		t.Helper()
+		pty := session.PTY.(interface{ Size() (int, int, error) })
+		for {
+			width, height, err := pty.Size()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if width == w && height == h {
+				return
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatalf("child PTY is %dx%d, want %dx%d", width, height, w, h)
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+	}
+	first := attach(120, 35)
+	waitSize(120, 34)
+	second := attach(68, 40)
+	waitSize(68, 34)
+	if err := writeFrame(first, frameResize, (frontendSize{105, 21}).encode()); err != nil {
+		t.Fatal(err)
+	}
+	waitSize(68, 20)
+	_ = second.Close()
+	waitSize(105, 20)
+	_ = first.Close()
+	attach(88, 22)
+	waitSize(88, 21)
 }
 
 func TestRunFocusReportingMode(t *testing.T) {
