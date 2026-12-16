@@ -270,7 +270,7 @@ func TestMCPProjectReplacementAndInvalidOverrides(t *testing.T) {
 }
 
 func TestMCPCLIManagement(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	testMCPConfigDir(t)
 	var out, errs bytes.Buffer
 	for _, args := range [][]string{{"add", "example", "--", "server", "arg"}, {"disable", "example"}, {"enable", "example"}, {"remove", "example"}} {
 		if code := runMCP(args, &out, &errs); code != 0 {

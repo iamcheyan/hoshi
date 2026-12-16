@@ -12,7 +12,7 @@ import (
 
 func TestPiWebSessionsAreSummariesAndRefresh(t *testing.T) {
 	root := t.TempDir()
-	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	testutil.CacheDir(t)
 	path := filepath.Join(root, "topic.jsonl")
 	write := func(name string) {
 		t.Helper()

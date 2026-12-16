@@ -29,7 +29,7 @@ func openDirectory(path string, create bool) (*os.File, error) {
 		return nil, err
 	}
 	if create {
-		if err := os.MkdirAll(abs, 0700); err != nil {
+		if err := fsutil.MkdirPrivate(abs); err != nil {
 			return nil, err
 		}
 	}
@@ -38,7 +38,7 @@ func openDirectory(path string, create bool) (*os.File, error) {
 func childDirectory(parent *os.File, name string, create bool) (*os.File, error) {
 	p := filepath.Join(parent.Name(), name)
 	if create {
-		if err := os.MkdirAll(p, 0700); err != nil {
+		if err := fsutil.MkdirPrivate(p); err != nil {
 			return nil, err
 		}
 	}
@@ -66,12 +66,19 @@ func (s Store) openRoot(write bool) (*os.File, error) {
 }
 func openRegular(dir *os.File, name string, mode int) (*os.File, error) {
 	p := filepath.Join(dir.Name(), name)
-	if err := regularAt(dir, name); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, err
+	if err := regularAt(dir, name); err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+		// A new append log starts empty. Use the private create path even when
+		// an existing session directory has permissive inherited permissions.
+		if mode == storeWriteAppend {
+			return fsutil.CreatePrivate(p)
+		}
 	}
 	flags := os.O_RDONLY
 	if mode == storeWriteAppend {
-		flags = os.O_WRONLY | os.O_CREATE | os.O_APPEND
+		flags = os.O_WRONLY | os.O_APPEND
 	}
 	f, err := os.OpenFile(p, flags, 0600)
 	if err != nil {
@@ -101,7 +108,7 @@ func regularAt(dir *os.File, name string) error {
 func removeAt(dir *os.File, name string) error { return os.Remove(filepath.Join(dir.Name(), name)) }
 func writeExclusive(dir *os.File, name string, data []byte) error {
 	p := filepath.Join(dir.Name(), name)
-	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	f, err := fsutil.CreatePrivate(p)
 	if err != nil {
 		return err
 	}

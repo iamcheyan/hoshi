@@ -6,12 +6,13 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"runtime"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/iamcheyan/hoshi/internal/testutil"
 )
 
 func TestXAIDeviceLoginAndPermissions(t *testing.T) {
@@ -45,11 +46,9 @@ func TestXAIDeviceLoginAndPermissions(t *testing.T) {
 	if shown != "https://accounts.x.ai/device:ABCD" || polls != 2 {
 		t.Fatalf("display %s polls %d", shown, polls)
 	}
-	info, e := os.Stat(xaiTokenPath(state))
-	if e != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0600 {
-		t.Fatalf("permissions %v %v", info, e)
-	}
-	if e = DeleteXAIToken(state); e != nil {
+	testutil.RequirePrivate(t, xaiTokenPath(state), false)
+	testutil.RequirePrivate(t, filepath.Dir(xaiTokenPath(state)), true)
+	if e := DeleteXAIToken(state); e != nil {
 		t.Fatal(e)
 	}
 }

@@ -5,7 +5,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"slices"
 
 	"github.com/iamcheyan/hoshi/internal/fsutil"
 )
@@ -49,10 +48,6 @@ func (s *Server) updateOrganization(update func(*sessionOrganization)) error {
 	s.loadOrganizationLocked()
 	next := cloneOrganization(s.organization)
 	update(&next)
-	// Repeated pin/folder requests need no replacement of the same file.
-	if maps.Equal(next.Pinned, s.organization.Pinned) && maps.Equal(next.Folders, s.organization.Folders) && slices.Equal(next.Groups, s.organization.Groups) {
-		return nil
-	}
 	data, err := json.Marshal(next)
 	if err != nil {
 		return err

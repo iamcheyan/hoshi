@@ -25,11 +25,13 @@ func TestDeleteRejectsWorkingDirectoryAsHistoryRoot(t *testing.T) {
 	if err := os.Mkdir(candidate, 0700); err != nil {
 		t.Fatal(err)
 	}
+	checkRoot := testutil.UnchangedPermissions(t, dir)
+	checkCandidate := testutil.UnchangedPermissions(t, candidate)
 	if err := st.Delete(legacyID); err == nil {
 		t.Fatal("deleted outside a dedicated history root")
 	}
-	assertMode(t, dir, 0755)
-	assertMode(t, candidate, 0700)
+	checkRoot()
+	checkCandidate()
 }
 
 func TestPersistenceRejectsSymlinkedRootsAndRecords(t *testing.T) {
@@ -38,6 +40,7 @@ func TestPersistenceRejectsSymlinkedRootsAndRecords(t *testing.T) {
 	if err := os.Mkdir(outside, 0755); err != nil {
 		t.Fatal(err)
 	}
+	checkOutside := testutil.UnchangedPermissions(t, outside)
 	link := filepath.Join(base, "link")
 	testutil.CheckSymlink(t, os.Symlink(outside, link))
 	for _, root := range []string{link, filepath.Join(link, "history")} {
@@ -46,7 +49,7 @@ func TestPersistenceRejectsSymlinkedRootsAndRecords(t *testing.T) {
 			t.Fatalf("followed symlink %s", root)
 		}
 	}
-	assertMode(t, outside, 0755)
+	checkOutside()
 	mustNotExist(t, filepath.Join(outside, "last-model"))
 	mustNotExist(t, filepath.Join(outside, "history"))
 	st := Store{Root: filepath.Join(base, "history"), Enabled: true}
@@ -87,29 +90,38 @@ func TestPersistenceRejectsSymlinkedRootsAndRecords(t *testing.T) {
 }
 
 func TestFailedImageSaveRollsBackEarlierImages(t *testing.T) {
-	st := Store{Root: filepath.Join(t.TempDir(), "history"), Enabled: true, SaveImages: true}
-	sess := st.New("images", "model")
-	if err := st.State(&sess); err != nil {
-		t.Fatal(err)
-	}
-	ad := filepath.Join(st.Root, sess.ID, "attachments")
-	if err := os.Mkdir(ad, 0700); err != nil {
-		t.Fatal(err)
-	}
-	outside := filepath.Join(t.TempDir(), "not-created")
-	testutil.CheckSymlink(t, os.Symlink(outside, filepath.Join(ad, "0001-02.png")))
-	images := []chat.Image{
-		{Name: "one.png", Format: "png", Data: []byte("one")},
-		{Name: "two.png", Format: "png", Data: []byte("two")},
-	}
-	if err := st.SaveTurn(&sess, Turn{User: "question"}, images); err == nil {
-		t.Fatal("accepted symlinked image")
-	}
-	mustNotExist(t, outside)
-	mustNotExist(t, filepath.Join(ad, "0001-01.png"))
-	reloaded, err := st.Load(sess.ID)
-	if err != nil || len(sess.Turns) != 0 || len(reloaded.Turns) != 0 {
-		t.Fatalf("failed write added turn: %+v %v", reloaded, err)
+	for _, kind := range []string{"directory", "symlink"} {
+		t.Run(kind, func(t *testing.T) {
+			st := Store{Root: filepath.Join(t.TempDir(), "history"), Enabled: true, SaveImages: true}
+			sess := st.New("images", "model")
+			if err := st.State(&sess); err != nil {
+				t.Fatal(err)
+			}
+			ad := filepath.Join(st.Root, sess.ID, "attachments")
+			if err := os.Mkdir(ad, 0700); err != nil {
+				t.Fatal(err)
+			}
+			outside := filepath.Join(t.TempDir(), "not-created")
+			blocked := filepath.Join(ad, "0001-02.png")
+			if kind == "symlink" {
+				testutil.CheckSymlink(t, os.Symlink(outside, blocked))
+			} else if err := os.Mkdir(blocked, 0700); err != nil {
+				t.Fatal(err)
+			}
+			images := []chat.Image{
+				{Name: "one.png", Format: "png", Data: []byte("one")},
+				{Name: "two.png", Format: "png", Data: []byte("two")},
+			}
+			if err := st.SaveTurn(&sess, Turn{User: "question"}, images); err == nil {
+				t.Fatal("accepted non-regular image destination")
+			}
+			mustNotExist(t, outside)
+			mustNotExist(t, filepath.Join(ad, "0001-01.png"))
+			reloaded, err := st.Load(sess.ID)
+			if err != nil || len(sess.Turns) != 0 || len(reloaded.Turns) != 0 {
+				t.Fatalf("failed write added turn: %+v %v", reloaded, err)
+			}
+		})
 	}
 }
 

@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"github.com/gofrs/flock"
+	"github.com/iamcheyan/hoshi/internal/fsutil"
 )
 
 // Version is the supported on-disk schema version.
@@ -121,7 +122,7 @@ func Open(workspace string, metadata ...string) (*Store, error) {
 	if len(metadata) > 0 {
 		s.dir = metadata[0]
 	}
-	if err := os.MkdirAll(s.dir, 0o700); err != nil {
+	if err := fsutil.MkdirPrivate(s.dir); err != nil {
 		return nil, err
 	}
 	if err := os.Chmod(s.dir, 0o700); err != nil {
@@ -225,7 +226,7 @@ func (s *Store) save(state State) error {
 	if err != nil {
 		return err
 	}
-	file, err := os.CreateTemp(s.dir, ".state-*")
+	file, err := fsutil.PrivateTemp(s.dir, ".state-")
 	if err != nil {
 		return err
 	}

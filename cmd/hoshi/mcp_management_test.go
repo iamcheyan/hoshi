@@ -8,11 +8,25 @@ import (
 	"testing"
 )
 
+func testMCPConfigDir(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", root)
+	t.Setenv("APPDATA", root)
+	setTestHome(t, root)
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rel, err := filepath.Rel(root, dir)
+	if err != nil || !filepath.IsLocal(rel) {
+		t.Fatal("configuration directory is outside the test root")
+	}
+	return dir
+}
+
 func TestMCPManageExposurePreservesConfig(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", dir)
-	// os.UserConfigDir uses APPDATA on Windows.
-	t.Setenv("APPDATA", dir)
+	dir := testMCPConfigDir(t)
 	path := filepath.Join(dir, "hoshi", "mcp.json")
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		t.Fatal(err)

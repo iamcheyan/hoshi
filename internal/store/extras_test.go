@@ -29,7 +29,7 @@ func TestLegacyPreferences(t *testing.T) {
 		if got := readTestFile(t, path); got != want {
 			t.Fatalf("%s: %q, want %q", name, got, want)
 		}
-		assertMode(t, path, 0600)
+		testutil.RequirePrivate(t, path, false)
 	}
 	if err := st.SaveLanguage("es"); err == nil {
 		t.Fatal("invalid language accepted")
@@ -76,9 +76,9 @@ func TestSavedImagePrivateAndReusable(t *testing.T) {
 	if err != nil || path != filepath.Join(st.Root, sess.ID, "attachments", "0001-01.png") || readTestFile(t, path) != "payload" {
 		t.Fatalf("attachment: %s,%v", path, err)
 	}
-	assertMode(t, filepath.Dir(path), 0700)
-	assertMode(t, path, 0600)
-	assertMode(t, filepath.Join(st.Root, sess.ID, "turns.jsonl"), 0600)
+	testutil.RequirePrivate(t, filepath.Dir(path), true)
+	testutil.RequirePrivate(t, path, false)
+	testutil.RequirePrivate(t, filepath.Join(st.Root, sess.ID, "turns.jsonl"), false)
 	if err := st.SaveTurn(&sess, Turn{User: "no bytes"}, []chat.Image{img}); err != nil {
 		t.Fatal(err)
 	}
@@ -108,18 +108,21 @@ func TestExportWithHistoryDisabledNeverOverwrites(t *testing.T) {
 			t.Errorf("export missing %q", want)
 		}
 	}
-	assertMode(t, path, 0600)
+	testutil.RequirePrivate(t, path, false)
 	if err := st.Export(sess, path); err == nil {
 		t.Fatal("export overwrote existing file")
 	}
 	if got := readTestFile(t, path); got != contents {
 		t.Fatal("export changed")
 	}
-	busted := filepath.Join(dir, "absent.md")
-	testutil.CheckSymlink(t, os.Symlink(busted, filepath.Join(dir, "link.md")))
-	if err := st.Export(sess, filepath.Join(dir, "link.md")); err == nil {
-		t.Fatal("export followed dangling symlink")
-	}
-	mustNotExist(t, busted)
+	t.Run("dangling symlink", func(t *testing.T) {
+		busted := filepath.Join(dir, "absent.md")
+		testutil.CheckSymlink(t, os.Symlink(busted, filepath.Join(dir, "link.md")))
+		if err := st.Export(sess, filepath.Join(dir, "link.md")); err == nil {
+			t.Fatal("export followed dangling symlink")
+		}
+		mustNotExist(t, busted)
+
+	})
 	mustNotExist(t, st.Root)
 }

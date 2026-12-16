@@ -1,6 +1,7 @@
 package webchat
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -20,15 +21,17 @@ func TestOrganizationSnapshotsAndConcurrentUpdates(t *testing.T) {
 	if got := s.loadOrganization(); !got.Pinned["one"] || got.Groups[0] != "work" {
 		t.Fatalf("snapshot aliases live state: %+v", got)
 	}
+	const workers, updates = 12, 10
 	var wg sync.WaitGroup
-	for i := 0; i < 12; i++ {
+	for i := 0; i < workers; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for j := 0; j < 10; j++ {
+			for j := 0; j < updates; j++ {
 				snapshot := s.loadOrganization()
 				_ = snapshot.Pinned["one"]
-				if err := s.updateOrganization(func(o *sessionOrganization) { o.Folders["one"] = "work" }); err != nil {
+				key := fmt.Sprintf("session-%d-%d", i, j)
+				if err := s.updateOrganization(func(o *sessionOrganization) { o.Folders[key] = "work" }); err != nil {
 					t.Error(err)
 				}
 			}
@@ -36,8 +39,16 @@ func TestOrganizationSnapshotsAndConcurrentUpdates(t *testing.T) {
 	}
 	wg.Wait()
 	reloaded := (&Server{History: s.History}).loadOrganization()
-	if !reloaded.Pinned["one"] || reloaded.Folders["one"] != "work" {
+	if !reloaded.Pinned["one"] || len(reloaded.Folders) != workers*updates {
 		t.Fatalf("organization did not persist: %+v", reloaded)
+	}
+	for i := range workers {
+		for j := range updates {
+			key := fmt.Sprintf("session-%d-%d", i, j)
+			if reloaded.Folders[key] != "work" {
+				t.Errorf("missing folder assignment for %s", key)
+			}
+		}
 	}
 }
 

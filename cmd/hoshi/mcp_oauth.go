@@ -45,7 +45,7 @@ func mcpOAuthPath(endpoint string) (string, error) {
 // saveMCPOAuthLogin replaces the session under the same lock as refresh. A
 // successful login is the explicit recovery path for an interrupted refresh.
 func saveMCPOAuthLogin(path string, s mcpOAuthSession) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+	if err := fsutil.MkdirPrivate(filepath.Dir(path)); err != nil {
 		return err
 	}
 	lock := flock.New(path + ".lock")
@@ -70,10 +70,10 @@ func saveMCPOAuth(path string, s mcpOAuthSession) error {
 	if err != nil {
 		return err
 	}
-	if err = os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+	if err = fsutil.MkdirPrivate(filepath.Dir(path)); err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(filepath.Dir(path), ".oauth-*")
+	f, err := fsutil.PrivateTemp(filepath.Dir(path), ".oauth-")
 	if err != nil {
 		return err
 	}

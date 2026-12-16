@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/iamcheyan/hoshi/internal/fsutil"
 	"golang.org/x/sys/windows"
 )
 
@@ -36,7 +37,14 @@ func openShared(path string, access, creation, flags uint32) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	h, err := windows.CreateFile(name, access, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil, creation, flags|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	var sa *windows.SecurityAttributes
+	if creation == windows.OPEN_ALWAYS {
+		sa, err = fsutil.PrivateAttributes(false)
+		if err != nil {
+			return nil, err
+		}
+	}
+	h, err := windows.CreateFile(name, access, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, sa, creation, flags|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
 	if err != nil {
 		return nil, &os.PathError{Op: "open", Path: path, Err: err}
 	}

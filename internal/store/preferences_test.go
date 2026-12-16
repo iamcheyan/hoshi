@@ -4,7 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -41,14 +40,8 @@ func TestRuntimePreferencesMissingPartialAndPermissions(t *testing.T) {
 	if err != nil || got.Provider != "openai" || got.MaxInput != 4096 || got.SaveImages == nil || !*got.SaveImages || got.Tools == nil || *got.Tools || got.Style != "brief" || got.Eco == nil || !*got.Eco {
 		t.Fatalf("merged preferences = %#v, %v", got, err)
 	}
-	info, err := os.Stat(filepath.Join(st.Root, preferencesName))
-	if err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0600 {
-		t.Fatalf("preference mode = %v, %v", info, err)
-	}
-	lockInfo, err := os.Stat(filepath.Join(st.Root, ".preferences.lock"))
-	if err != nil || runtime.GOOS != "windows" && lockInfo.Mode().Perm() != 0600 {
-		t.Fatalf("lock mode = %v, %v", lockInfo, err)
-	}
+	testutil.RequirePrivate(t, filepath.Join(st.Root, preferencesName), false)
+	testutil.RequirePrivate(t, filepath.Join(st.Root, ".preferences.lock"), false)
 }
 
 func TestRuntimePreferencesDisabledDoesNotTouchDisk(t *testing.T) {
