@@ -325,11 +325,12 @@ func (e *Editor) browseTranscriptUntil(fd int, pause <-chan BusyPause, stop <-ch
 		if e.resumeReader != nil && e.InAltScreen {
 			return
 		}
-		if focusedReading && e.resumeReader == nil && viewState != nil && widthForTranscript(fd) > 0 {
-			viewState.remapRows(transcriptRows(originalTranscript(widthForTranscript(fd)), widthForTranscript(fd)))
+		width := widthForTranscript(e.displayFD())
+		if focusedReading && e.resumeReader == nil && viewState != nil && width > 0 {
+			viewState.remapRows(transcriptRows(originalTranscript(width), width))
 		}
 		if e.ModalEditing && viewState != nil && viewState.cursorActive && viewState.row >= 0 && e.SaveTranscriptCursor != nil {
-			e.SaveTranscriptCursor(widthForTranscript(fd), viewState.row, viewState.column)
+			e.SaveTranscriptCursor(width, viewState.row, viewState.column)
 		}
 		if viewState != nil && e.TranscriptPosition != nil {
 			if viewState.followLatest {
@@ -407,7 +408,7 @@ func (e *Editor) browseTranscriptUntil(fd int, pause <-chan BusyPause, stop <-ch
 	e.OpenCommandMenu = false
 	readerQuery := ""
 	readerSelected := 0
-	readerPopup := screen{out: e.out, fd: fd, color: e.Color, popupRight: true, popupTitle: " SPC · Commands "}
+	readerPopup := screen{out: e.out, fd: e.displayFD(), color: e.Color, popupRight: true, popupTitle: " SPC · Commands "}
 	var pendingMotion string
 	readOnlyComposer := stop == nil && resizeComposer == nil && e.ReadOnlyComposer != ""
 	composerFocused := false
@@ -427,7 +428,7 @@ redraw:
 			return nil
 		default:
 		}
-		w, height := terminalSize(fd)
+		w, height := e.Size()
 		var footer []string
 		if !fullscreenReading && !e.InAltScreen && e.bottom != nil && height >= 3 {
 			footer = e.bottom(w)
@@ -699,7 +700,7 @@ redraw:
 				if waitErr != nil {
 					return waitErr
 				}
-				newWidth, newHeight := terminalSize(fd)
+				newWidth, newHeight := e.Size()
 				if newWidth != w || newHeight != height {
 					previous = nil
 					continue redraw

@@ -571,13 +571,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	a.rememberStartupWithHarness(opt)
 	if f, ok := out.(*os.File); !startup.print && ok && term.IsTerminal(int(f.Fd())) && os.Getenv("TERM") != "dumb" {
 		a.color = os.Getenv("NO_COLOR") == ""
-		a.replySize = func() (int, int) {
-			width, height, _ := term.GetSize(int(f.Fd()))
-			if width <= 0 || height <= 0 {
-				return 80, 24
-			}
-			return width, height
-		}
+		a.replySize = a.editor.Size
 		width, _ := a.replySize()
 		a.markdown = newReplyRenderer(width)
 	}
