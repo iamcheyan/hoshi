@@ -50,7 +50,7 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 	defer e.enableReaderMouse()()
 	_, _ = io.WriteString(e.out, "\x1b[?2004h\x1b[?1004h")
 	defer io.WriteString(e.out, "\x1b[?2004l\x1b[?1004l")
-	s := screen{out: e.out, fd: fd, bottom: e.bottom, top: e.top, anchor: &e.anchor, color: e.Color, placeholder: e.Placeholder, header: e.HeaderRows, composer: e.ComposerRows, alwaysControl: !e.ModalEditing, restore: e.RestoreFrame, restoreRegion: e.RestoreRegion, paintOverlay: e.PaintOverlay, paintBody: e.PaintBody}
+	s := screen{out: e.out, fd: e.displayFD(), bottom: e.bottom, top: e.top, anchor: &e.anchor, color: e.Color, placeholder: e.Placeholder, header: e.HeaderRows, composer: e.ComposerRows, alwaysControl: !e.ModalEditing, restore: e.RestoreFrame, restoreRegion: e.RestoreRegion, paintOverlay: e.PaintOverlay, paintBody: e.PaintBody}
 	if e.BusyPlaceholder != "" {
 		s.placeholder = e.BusyPlaceholder
 	}
@@ -310,7 +310,7 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 				return waitErr
 			}
 			if !ready {
-				w, h := terminalSize(fd)
+				w, h := e.Size()
 				if s.busySuffix != "" || w != s.lastWidth || h != s.lastHeight {
 					if err := repaint(); err != nil {
 						return err
@@ -568,7 +568,7 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 				case keyShiftEnd:
 					d.lineEnd()
 				case keyShiftUp, keyShiftDown:
-					width, _ := terminalSize(fd)
+					width, _ := e.Size()
 					if s.draftWidth > 0 {
 						width = s.draftWidth
 					}
@@ -628,7 +628,7 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 				selectionAnchor = -1
 			}
 			if k == keyUp || k == keyDown {
-				width, _ := terminalSize(fd)
+				width, _ := e.Size()
 				if s.draftWidth > 0 {
 					width = s.draftWidth
 				}

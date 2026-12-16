@@ -137,6 +137,7 @@ type Editor struct {
 	DeferSubmissionEcho func() bool
 
 	in      *os.File
+	display *os.File
 	out     io.Writer
 	input   input
 	history []historyEntry
@@ -343,7 +344,7 @@ func (e *Editor) copyDraftSelection(cells []cell) {
 func (e *Editor) copyNotice(message string) {
 	width := 80
 	if e.in != nil {
-		width, _ = terminalSize(int(e.in.Fd()))
+		width, _ = e.Size()
 	}
 	fmt.Fprintf(e.out, "\x1b7\x1b[1;1H\x1b[2K%s\x1b8", safeTopLine(message, width))
 }
@@ -411,7 +412,7 @@ func (e *Editor) handleTranscriptMouse(k key, text string) bool {
 				e.mouseRows = nil
 				return true
 			}
-			width, _ := terminalSize(int(e.in.Fd()))
+			width, _ := e.Size()
 			rows := transcriptRows(e.Transcript(width), width)
 			first := 0
 			if e.TranscriptEntryRow != nil {
@@ -512,7 +513,7 @@ func (e *Editor) PositionComposer() {
 	if e == nil || e.out == nil || e.ComposerRows < 1 {
 		return
 	}
-	_, height := terminalSize(int(e.in.Fd()))
+	_, height := e.Size()
 	if row := e.RegionBottom(); row > 0 {
 		fmt.Fprintf(e.out, "\x1b[%d;1H", row+1)
 		return
@@ -551,7 +552,7 @@ func (e *Editor) PaintTop() {
 	if e.in == nil || e.top == nil || !term.IsTerminal(int(e.in.Fd())) {
 		return
 	}
-	width, height := terminalSize(int(e.in.Fd()))
+	width, height := e.Size()
 	pal := theme.Current()
 	lines := e.top(width)
 	var frame strings.Builder
@@ -593,11 +594,8 @@ func (e *Editor) PaintBottom() {
 	if (e.bottom == nil && e.top == nil) || e.in == nil || !term.IsTerminal(int(e.in.Fd())) {
 		return
 	}
-	s := screen{out: e.out, fd: int(e.in.Fd()), bottom: e.bottom, top: e.top, anchor: &e.anchor, header: e.HeaderRows, composer: e.ComposerRows}
-	width, height, err := term.GetSize(s.fd)
-	if err != nil || width == 0 || height == 0 {
-		width, height = 80, 24
-	}
+	s := screen{out: e.out, fd: e.displayFD(), bottom: e.bottom, top: e.top, anchor: &e.anchor, header: e.HeaderRows, composer: e.ComposerRows}
+	width, height := e.Size()
 	// Footer refreshes must not collapse a multi-line draft to the default.
 	if e.activeScreen != nil && e.anchor.active {
 		s.composer = e.anchor.composer
@@ -634,7 +632,22 @@ func (e *Editor) ReleaseBottom() {
 
 // New creates an editor without changing terminal mode or reading input.
 func New(in *os.File, out io.Writer) *Editor {
-	return &Editor{in: in, out: out, input: input{r: bufio.NewReader(in)}}
+	// Windows requires a screen buffer handle for GetSize. Keep the
+	// terminal file even when SetOutput wraps it for fullscreen rendering.
+	display, _ := out.(*os.File)
+	if display == nil || !term.IsTerminal(int(display.Fd())) {
+		display = in
+	}
+	return &Editor{in: in, display: display, out: out, input: input{r: bufio.NewReader(in)}}
+}
+
+func (e *Editor) displayFD() int {
+	return int(e.display.Fd())
+}
+
+// Size reports the current terminal dimensions in columns and rows.
+func (e *Editor) Size() (int, int) {
+	return terminalSize(e.displayFD())
 }
 
 type historyEntry struct {
@@ -749,7 +762,7 @@ func (e *Editor) read(initial []Part, paste func() (chat.Image, error), onError 
 	e.input.fd = fd
 	e.input.alt = false
 	interactive := term.IsTerminal(fd)
-	s := screen{out: e.out, fd: fd, bottom: e.bottom, top: e.top, anchor: &e.anchor, color: e.Color, placeholder: e.Placeholder, header: e.HeaderRows, composer: e.ComposerRows, restore: e.RestoreFrame, restoreRegion: e.RestoreRegion, paintOverlay: e.PaintOverlay, paintBody: e.PaintBody, frameInvalidation: e.FrameInvalidation}
+	s := screen{out: e.out, fd: e.displayFD(), bottom: e.bottom, top: e.top, anchor: &e.anchor, color: e.Color, placeholder: e.Placeholder, header: e.HeaderRows, composer: e.ComposerRows, restore: e.RestoreFrame, restoreRegion: e.RestoreRegion, paintOverlay: e.PaintOverlay, paintBody: e.PaintBody, frameInvalidation: e.FrameInvalidation}
 	e.activeScreen = &s
 	defer func() { e.closeContextPopup(); e.activeScreen = nil }()
 	if interactive {
@@ -913,7 +926,7 @@ func (e *Editor) read(initial []Part, paste func() (chat.Image, error), onError 
 				resized = true
 				break
 			}
-			w, h := terminalSize(fd)
+			w, h := e.Size()
 			if w != s.lastWidth || h != s.lastHeight {
 				resized = true
 				break
@@ -1105,7 +1118,7 @@ func (e *Editor) read(initial []Part, paste func() (chat.Image, error), onError 
 			case keyShiftEnd:
 				d.lineEnd()
 			case keyShiftUp, keyShiftDown:
-				width, _ := terminalSize(fd)
+				width, _ := e.Size()
 				if s.draftWidth > 0 {
 					width = s.draftWidth
 				}
@@ -1312,7 +1325,7 @@ func (e *Editor) read(initial []Part, paste func() (chat.Image, error), onError 
 			d.remove(d.pos)
 		case keyUp:
 			previous := h - 1
-			width, _ := terminalSize(fd)
+			width, _ := e.Size()
 			if s.draftWidth > 0 {
 				width = s.draftWidth
 			}
@@ -1331,7 +1344,7 @@ func (e *Editor) read(initial []Part, paste func() (chat.Image, error), onError 
 				d.recallDraft(e.history[h].draft())
 			}
 		case keyDown:
-			width, _ := terminalSize(fd)
+			width, _ := e.Size()
 			if s.draftWidth > 0 {
 				width = s.draftWidth
 			}

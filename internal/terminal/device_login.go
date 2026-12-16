@@ -26,11 +26,11 @@ func (e *Editor) DeviceLoginPopup(ctx context.Context, title, address, code, wai
 	}
 	defer term.Restore(fd, state)
 	e.input.fd, e.input.alt = fd, false
-	s := screen{out: e.out, fd: fd, anchor: &e.anchor, restore: e.RestoreFrame, restoreRegion: e.RestoreRegion, paintOverlay: e.PaintOverlay}
+	s := screen{out: e.out, fd: e.displayFD(), anchor: &e.anchor, restore: e.RestoreFrame, restoreRegion: e.RestoreRegion, paintOverlay: e.PaintOverlay}
 	defer func() { _ = s.clearPopup(); e.PaintBottom() }()
 	copyStatus := ""
 	draw := func() {
-		width, height := terminalSize(fd)
+		width, height := e.Size()
 		w := min(74, width-2)
 		if w < 8 || height < 7 {
 			return

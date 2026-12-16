@@ -32,8 +32,8 @@ func (e *Editor) Checklist(title string, options []string, selected []bool) ([]b
 	defer term.Restore(fd, state)
 	result := make([]bool, len(options))
 	copy(result, selected)
-	width, height, err := term.GetSize(fd)
-	if err != nil || width < 8 || height < 5 {
+	width, height := e.Size()
+	if width < 8 || height < 5 {
 		width, height = 80, 24
 	}
 	e.PositionComposer()
