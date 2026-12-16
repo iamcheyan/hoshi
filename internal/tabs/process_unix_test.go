@@ -224,3 +224,23 @@ func TestSessionCloseWithDescendantHoldingPTY(t *testing.T) {
 		t.Fatalf("Close blocked on descendant's slave descriptor for %s", elapsed)
 	}
 }
+
+func TestSessionClosePreservesDoneErrorAndResizeReturnsErrExited(t *testing.T) {
+	s, err := Start(context.Background(), "/bin/sh", []string{"-c", `exit 7`}, "", nil, 80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for s.ExitError() == nil && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if err := <-s.Done; err == nil {
+		t.Fatal("Close() consumed non-zero exit error from s.Done")
+	}
+	if err := s.Resize(90, 30); !errors.Is(err, ErrExited) {
+		t.Fatalf("Resize after close = %v, want ErrExited", err)
+	}
+}

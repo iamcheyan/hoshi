@@ -65,6 +65,7 @@ type Tab struct {
 	SessionPath    string    `json:"sessionPath,omitempty"`
 	ParentSession  string    `json:"parentSession,omitempty"`
 	ParentTab      string    `json:"parentTab,omitempty"`
+	DraftSource    string    `json:"draftSource,omitempty"` // Source checkout for a pending tab.
 	Worktree       string    `json:"worktree,omitempty"`
 	Branch         string    `json:"branch,omitempty"`
 	Snapshot       string    `json:"snapshot,omitempty"`
@@ -80,6 +81,8 @@ type Tab struct {
 	LastError      string    `json:"lastError,omitempty"`
 	HandoffPath    string    `json:"handoffPath,omitempty"`
 	Settings       Settings  `json:"settings,omitempty"`
+	// CheckpointTab identifies the live tab whose finishing turn will pin the checkpoint.
+	CheckpointTab string `json:"checkpointTab,omitempty"`
 }
 
 // State is a detached snapshot. Changes to it do not modify persisted data.

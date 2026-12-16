@@ -326,3 +326,85 @@ func TestOSC52Validation(t *testing.T) {
 		}
 	}
 }
+
+func TestListOverlayClicksAltSwitchAndEmptyListBounds(t *testing.T) {
+	h, c := testHost()
+	h.active = "two"
+	c.active = "two"
+	h.bar()
+
+	// Clicking the menu control must open the list and highlight the active tab.
+	feed(h, "\x1b[<0;1;1M")
+	if !h.list || h.listIndex != 1 {
+		t.Fatalf("click menu: list=%v listIndex=%d", h.list, h.listIndex)
+	}
+	// Clicking a tab in the bar while list is open must select it and close list.
+	if len(h.hits) == 0 {
+		t.Fatal("expected tab hits")
+	}
+	hit := h.hits[0]
+	feed(h, fmt.Sprintf("\x1b[<0;%d;1M", hit.start+1))
+	if h.list || c.active != hit.id {
+		t.Fatalf("click tab in bar: list=%v active=%q want=%q", h.list, c.active, hit.id)
+	}
+	// Clicking close icon while list is open must close list and dispatch "close".
+	h.list = true
+	if len(h.closeHits) == 0 {
+		t.Fatal("expected close hits")
+	}
+	ch := h.closeHits[0]
+	feed(h, fmt.Sprintf("\x1b[<0;%d;1M", ch.end))
+	if h.list || c.actions[len(c.actions)-1] != [2]string{"close", ch.id} {
+		t.Fatalf("click close: list=%v actions=%v", h.list, c.actions)
+	}
+	// Clicking "+" while list is open must close list and dispatch "new".
+	h.list = true
+	feed(h, "\x1b[<0;40;1M")
+	if h.list || c.actions[len(c.actions)-1][0] != "new" {
+		t.Fatalf("click +: list=%v actions=%v", h.list, c.actions)
+	}
+	// Alt+Right while list is open must close list and switch tabs.
+	h.list = true
+	feed(h, "\x1b[1;3C")
+	if h.list {
+		t.Fatal("Alt+Right left list open")
+	}
+	// Scrolling down on an empty list must not produce a negative listIndex.
+	empty := &host{controller: &fakeController{}, width: 20, height: 4, list: true}
+	feed(empty, "j")
+	feed(empty, "\x1b[<65;5;2M")
+	if empty.listIndex != 0 {
+		t.Fatalf("empty listIndex=%d, want 0", empty.listIndex)
+	}
+}
+
+func TestClosedTabIsNotSelectedAndListOffsetClampsOnGrow(t *testing.T) {
+	h, c := testHost()
+	// Even if active still references a closed tab, selected() must not return it.
+	c.views[0].Open = false
+	h.views = c.views
+	h.active = "one"
+	if v := h.selected(); v != nil {
+		t.Fatalf("closed tab returned by selected(): %+v", v)
+	}
+	// Alt+Right from a closed active tab should land on the first open tab.
+	feed(h, "\x1b[1;3C")
+	if c.active != "two" {
+		t.Fatalf("switch from closed active tab = %q, want two", c.active)
+	}
+
+	// Scrolling list on short terminal then resizing taller must clamp listOffset.
+	h2, _ := testHost()
+	h2.height = 3
+	feed(h2, "\x1bt\x1b[B\x1b[B")
+	var out bytes.Buffer
+	_ = h2.draw(&out)
+	if h2.listOffset != 1 {
+		t.Fatalf("short listOffset=%d, want 1", h2.listOffset)
+	}
+	h2.height = 8
+	_ = h2.draw(&out)
+	if h2.listOffset != 0 {
+		t.Fatalf("grown listOffset=%d, want 0", h2.listOffset)
+	}
+}

@@ -127,7 +127,7 @@ func (a *app) runTabCommand(words []string, source *store.Session) bool {
 	} else if len(words) != 1 {
 		a.line("Usage: " + words[0])
 	} else {
-		a.problem(a.tabAction(action, source))
+		a.problem(a.tabAction(action, source, false))
 	}
 	return true
 }
@@ -276,6 +276,10 @@ func (a *app) openSession(s store.Session) bool {
 }
 
 func (a *app) resumeSession(s store.Session) {
+	if a.tabDraft {
+		a.problem(errors.New(a.tr("草稿标签页尚无独立工作区。", "The draft tab has no workspace yet.", "下書きタブの作業領域はまだ作成されていません。")))
+		return
+	}
 	if tabEnabled() && (s.Cwd == "" || canonicalProjectPath(s.Cwd) != a.cwd()) {
 		a.problem(errors.New(a.tr("只能恢复当前目录的会话。", "Only sessions from the current directory can be restored.", "現在のディレクトリの会話のみ再開できます。")))
 		return

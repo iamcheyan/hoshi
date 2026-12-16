@@ -143,7 +143,7 @@ func snapshotTree(ctx context.Context, root, head string) (string, error) {
 	if _, err := gitEnv(ctx, root, env, "read-tree", head); err != nil {
 		return "", safeGitError(err)
 	}
-	if _, err := gitEnv(ctx, root, env, "add", "-A", "--", "."); err != nil {
+	if _, err := gitEnv(ctx, root, env, "add", "-A", "--", ".", ":(exclude).hoshi/tabstate"); err != nil {
 		return "", safeGitError(err)
 	}
 	tree, err := gitEnv(ctx, root, env, "write-tree")

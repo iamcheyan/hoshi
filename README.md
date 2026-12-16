@@ -106,6 +106,7 @@ hoshi --name "读书笔记" @notes.md "概括第三章"
 
 | | |
 |---|---|
+| **多标签工作区** | 交互式全屏终端默认启用多标签宿主（需已配置模型且开启历史，未指定特定会话/位置参数）；`--no-tabs` 退回单会话界面。关闭标签仅隐藏，后台进程继续运行 |
 | **工具模式** | `chat`（纯对话）· `readonly`（默认，ls / find / grep / read）· `full`（+ write / edit / shell） |
 | **费用追踪** | 按 token 计价，缓存命中率、上下文占比、累计金额 |
 | **流式 Markdown** | 边生成边排版，历史保留原始格式 |
@@ -127,6 +128,11 @@ hoshi --name "读书笔记" @notes.md "概括第三章"
 | `Ctrl+C` | 生成中中断回复；输入框为空时连按两次退出程序 |
 | `Enter` | 发送；生成中输入则排队 |
 | `/` · `@文件` | 命令补全 · 附加本地文件（文本 / PNG / JPEG，≤ 16 MiB） |
+| `Alt+N` · `Alt+F` | 多标签：新建空白标签页 · 分叉当前标签页 |
+| `Alt+T` · `Alt+Left/Right` | 多标签：打开/关闭标签列表（含已隐藏标签，可回车或点击重开）· 在已打开标签间切换 |
+| `Alt+W` · `Alt+D` | 多标签：隐藏当前标签页（进程仍在后台运行）· 查看当前标签相对分叉基线的 diff |
+| `Alt+S` · `Alt+R` · `Alt+Q` | 多标签：停止当前标签进程 · 重试/重启当前标签 · 退出多标签宿主 |
+| 顶栏鼠标操作 | 点左侧菜单图标切换列表、点标签切换、点当前/悬停标签关闭图标隐藏、点右侧 `+` 新建标签 |
 
 ## 常用命令
 
@@ -139,6 +145,7 @@ hoshi --name "读书笔记" @notes.md "概括第三章"
 | `/queue` | 查看与管理排队消息（`steer` / `later` / `drop` / `clear`） |
 | `/session` · `/history` | 会话信息 · 搜索并恢复历史会话 |
 | `/new` · `/fork` · `/tree` | 新建会话 · 分支 · 切换分支 |
+| `/tabnew` · `/tabfork [任务]` · `/tabs` · `/tabclose` · `/tabdiff` | 多标签模式：新建标签 · 分叉标签（可选直接附带任务）· 标签列表 · 隐藏标签 · 查看标签 diff |
 | `/compact` | 压缩上下文摘要 |
 | `/tokens` · `/changes` | Token 用量 · 本轮文件变更 |
 | `/index` | 工作区检索（XERJ） |
@@ -179,7 +186,7 @@ hoshi --name "读书笔记" @notes.md "概括第三章"
 | [配置参考](docs/configuration.md) | 完整配置项说明 |
 | [工具模式](docs/harness.md) | 安全边界与权限 |
 | [插件系统](docs/plugins.md) | 安装、打包与管理 |
-| [终端交互](docs/terminal-interaction.md) | 交互规范与排队机制 |
+| [终端交互](docs/terminal-interaction.md) | 交互规范、多标签宿主与排队机制 |
 | [工具活动显示](docs/tool-activity-design.md) | 输出与展开规则 |
 | [会话兼容性](docs/session-compatibility.md) | Pi JSONL 兼容 |
 | [配色主题](docs/theme.md) | 主题列表 |

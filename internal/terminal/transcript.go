@@ -464,9 +464,13 @@ redraw:
 		if ((!e.InAltScreen && !fullscreenReading) || notice != "") && visible > 1 {
 			visible--
 		}
-		if width != w {
+		contentWidth := w
+		if w >= 8 {
+			contentWidth-- // Reserve the last column for the transcript scrollbar.
+		}
+		if width != contentWidth {
 			previous = nil
-			width = w
+			width = contentWidth
 			previousRows := len(v.rows)
 			v.rows = e.transcriptRows(width)
 			v.messageSpans = transcriptMessageSpans(v.rows)
@@ -554,16 +558,10 @@ redraw:
 			}
 			lines[i] = row
 		}
-		// Use the final column only when no visible row needs it.
+		// Transcript rows reserve the final column for the scrollbar.
 		barStart, barHeight := scrollbarThumb(v.top, visible, len(v.rows))
 		if w < 8 {
 			barHeight = 0
-		}
-		for _, line := range lines[:visible] {
-			if ansi.StringWidth(strings.TrimRight(ansi.Strip(line), " ")) >= w {
-				barHeight = 0
-				break
-			}
 		}
 		scrollbarActive = barHeight > 0
 		if barHeight > 0 {
@@ -714,10 +712,15 @@ redraw:
 					// The busy composer owns the spinner; the NORMAL reader must
 					// tick it even when transcript text is unchanged. Redraw the
 					// reader afterwards to restore its cursor and any popup.
-					if e.InAltScreen && !fullscreenReading && resizeComposer != nil {
+					if e.InAltScreen && resizeComposer != nil {
 						if err := resizeComposer(); err != nil {
 							return err
 						}
+					} else if e.OnThemeTick != nil && e.OnThemeTick() {
+						// A standalone reader has no composer callback to consume
+						// control events. Its previous frame may have been cleared.
+						previous = nil
+						continue redraw
 					}
 					rows := e.transcriptRows(width)
 					if !slices.Equal(rows, v.rows) {
@@ -742,7 +745,10 @@ redraw:
 						}
 						continue redraw
 					}
-					if e.InAltScreen && !fullscreenReading && resizeComposer != nil {
+					if e.InAltScreen && resizeComposer != nil {
+						if fullscreenReading {
+							previous = nil
+						}
 						continue redraw
 					}
 				}
@@ -775,10 +781,7 @@ redraw:
 			continue
 		}
 		if readOnlyComposer && !readerMenu && !v.searchEditing {
-			if k == 4 {
-				return io.EOF
-			}
-			if composerFocused {
+			if composerFocused && k != 4 {
 				if k == 0x1b {
 					composerFocused = false
 				}
@@ -1440,6 +1443,9 @@ func (v *transcriptView) searchSelect(step, visible int) {
 
 func widthForTranscript(fd int) int {
 	width, _ := terminalSize(fd)
+	if width >= 8 {
+		width--
+	}
 	return width
 }
 

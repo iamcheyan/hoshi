@@ -57,6 +57,8 @@ type host struct {
 	pendingAt                     time.Time
 	paste                         bool
 	pasteSession                  *Session
+	mouseSession                  *Session
+	mouseButtons                  uint8
 	rows                          []string
 	cursor                        string
 	hits                          []tabHit
@@ -113,31 +115,32 @@ func Run(ctx context.Context, in, out *os.File, controller Controller) (err erro
 	defer func() { close(done); reader.Cancel(); <-readDone }()
 	// Save cursor on the primary screen. Disable wrapping during absolute-position
 	// painting so a full-width bottom row never scrolls the physical terminal.
-	if _, err = io.WriteString(out, "\x1b7\x1b[?1049h\x1b[?7l\x1b[?25l\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1006h\x1b[?2004h"); err != nil {
+	if _, err = io.WriteString(out, "\x1b7\x1b[?1049h\x1b[?7l\x1b[?25l\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1004h\x1b[?1006h\x1b[?2004h"); err != nil {
 		return err
 	}
 	defer func() {
-		_, e := io.WriteString(out, "\x1b[0m\x1b[?2004l\x1b[?1006l\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b[?7h\x1b[0 q\x1b[?25h\x1b[?1049l\x1b8")
+		_, e := io.WriteString(out, "\x1b[0m\x1b[?2004l\x1b[?1006l\x1b[?1004l\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b[?7h\x1b[0 q\x1b[?25h\x1b[?1049l\x1b8")
 		if err == nil {
 			err = e
 		}
 	}()
 	h := &host{controller: controller}
-	updateSize := func() error {
+	updateSize := func() (bool, error) {
 		w, ht, e := term.GetSize(int(out.Fd()))
 		if e != nil {
-			return e
+			return false, e
 		}
 		w, ht = max(1, w), max(1, ht)
 		if w != h.width || ht != h.height {
 			h.width, h.height = w, ht
 			h.rows = nil
 			controller.Resize(w, max(1, ht-1))
+			return true, nil
 		}
-		return nil
+		return false, nil
 	}
 	refresh := func() error { h.views, h.active = controller.Views(); return h.draw(out) }
-	if err = updateSize(); err != nil {
+	if _, err = updateSize(); err != nil {
 		return err
 	}
 	if h.tick() {
@@ -153,6 +156,13 @@ func Run(ctx context.Context, in, out *os.File, controller Controller) (err erro
 		case <-ctx.Done():
 			return ctx.Err()
 		case event := <-inputs:
+			if resized, e := updateSize(); e != nil {
+				return e
+			} else if resized {
+				h.views, h.active = controller.Views()
+				h.bar()
+				h.clampListOffset()
+			}
 			if len(event.data) > 0 {
 				h.pending = append(h.pending, event.data...)
 				h.pendingAt = time.Now()
@@ -168,7 +178,7 @@ func Run(ctx context.Context, in, out *os.File, controller Controller) (err erro
 				return err
 			}
 		case <-ticker.C:
-			if err = updateSize(); err != nil {
+			if _, err = updateSize(); err != nil {
 				return err
 			}
 			if len(h.pending) > 0 && time.Since(h.pendingAt) >= 40*time.Millisecond {
@@ -198,13 +208,14 @@ func (h *host) tick() bool {
 				break
 			}
 		}
+		h.clampListOffset()
 	}
 	return false
 }
 
 func (h *host) selected() *View {
 	for i := range h.views {
-		if h.views[i].ID == h.active {
+		if h.views[i].ID == h.active && h.views[i].Open {
 			return &h.views[i]
 		}
 	}
@@ -218,6 +229,9 @@ func (h *host) send(b []byte) {
 func (h *host) action(action, id string) {
 	h.controller.Action(action, id)
 	h.views, h.active = h.controller.Views()
+	if h.width > 0 {
+		h.bar()
+	}
 }
 
 // consume retains incomplete escape sequences across reads. Paste payload is
@@ -307,8 +321,11 @@ func (h *host) consume(flush bool) {
 		h.pending = h.pending[n:]
 		if string(seq) == "\x1b[200~" {
 			h.paste = true
-			if v := h.selected(); v != nil {
-				h.pasteSession = v.Session
+			h.pasteSession = nil
+			if !h.list {
+				if v := h.selected(); v != nil && v.Message == "" {
+					h.pasteSession = v.Session
+				}
 			}
 			if h.pasteSession != nil {
 				_ = h.pasteSession.WriteInput(seq)
@@ -321,6 +338,10 @@ func (h *host) consume(flush bool) {
 
 func (h *host) handle(b []byte) {
 	s := string(b)
+	if s == "\x1b[I" || s == "\x1b[O" {
+		h.send(b)
+		return
+	}
 	// Interrupts always reach the child, including while an overlay is visible.
 	if bytes.ContainsRune(b, 3) {
 		h.send(b)
@@ -334,18 +355,14 @@ func (h *host) handle(b []byte) {
 	}
 	switch s {
 	case "\x1bt":
-		h.list = !h.list
-		h.listIndex = 0
-		for i, v := range h.views {
-			if v.ID == h.active {
-				h.listIndex = i
-			}
-		}
+		h.toggleList()
 		return
 	case "\x1b[1;3C", "\x1b\x1b[C":
+		h.list = false
 		h.switchTab(1)
 		return
 	case "\x1b[1;3D", "\x1b\x1b[D":
+		h.list = false
 		h.switchTab(-1)
 		return
 	}
@@ -356,6 +373,20 @@ func (h *host) handle(b []byte) {
 			x, e2 := strconv.Atoi(parts[1])
 			y, e3 := strconv.Atoi(parts[2])
 			if e1 == nil && e2 == nil && e3 == nil && x >= 1 && x <= h.width && y >= 1 && y <= h.height {
+				// A gesture that began in the child remains owned by that child,
+				// even over the chrome or after a tab/overlay change.
+				if h.mouseButtons != 0 && (button&32 != 0 || s[len(s)-1] == 'm') && button&64 == 0 {
+					if h.mouseSession != nil {
+						_ = h.mouseSession.WriteInput([]byte(fmt.Sprintf("\x1b[<%d;%d;%d%c", button, x, max(1, y-1), s[len(s)-1])))
+					}
+					if s[len(s)-1] == 'm' {
+						h.mouseButtons &^= 1 << uint(button&3)
+						if h.mouseButtons == 0 {
+							h.mouseSession = nil
+						}
+					}
+					return
+				}
 				if button&32 != 0 {
 					if y == 1 {
 						h.hovered = ""
@@ -378,18 +409,21 @@ func (h *host) handle(b []byte) {
 					if s[len(s)-1] == 'M' && button == 0 {
 						switch {
 						case x > h.width-min(3, h.width):
+							h.list = false
 							h.action("new", h.active)
 						case x <= min(3, max(0, h.width-3)):
-							h.list = !h.list
+							h.toggleList()
 						default:
 							for _, hit := range h.closeHits {
 								if x > hit.start && x <= hit.end {
+									h.list = false
 									h.action("close", hit.id)
 									return
 								}
 							}
 							for _, hit := range h.hits {
 								if x > hit.start && x <= hit.end {
+									h.list = false
 									h.action("select", hit.id)
 									break
 								}
@@ -403,7 +437,7 @@ func (h *host) handle(b []byte) {
 						h.listIndex = max(0, h.listIndex-1)
 					}
 					if button == 65 {
-						h.listIndex = min(len(h.views)-1, h.listIndex+1)
+						h.listIndex = min(max(0, len(h.views)-1), h.listIndex+1)
 					}
 					if button == 0 && s[len(s)-1] == 'M' {
 						i := h.listOffset + y - 2
@@ -423,6 +457,14 @@ func (h *host) handle(b []byte) {
 					}
 					return
 				}
+				if button&64 == 0 && button&32 == 0 && button&3 != 3 && s[len(s)-1] == 'M' {
+					if v := h.selected(); v != nil && v.Session != nil {
+						if h.mouseButtons == 0 {
+							h.mouseSession = v.Session
+						}
+						h.mouseButtons |= 1 << uint(button&3)
+					}
+				}
 				h.send([]byte(fmt.Sprintf("\x1b[<%d;%d;%d%c", button, x, y-1, s[len(s)-1])))
 				return
 			}
@@ -433,10 +475,10 @@ func (h *host) handle(b []byte) {
 		switch s {
 		case "\x1b":
 			h.list = false
-		case "\x1b[A", "k":
+		case "\x1b[A", "\x1bOA", "k":
 			h.listIndex = max(0, h.listIndex-1)
-		case "\x1b[B", "j":
-			h.listIndex = min(len(h.views)-1, h.listIndex+1)
+		case "\x1b[B", "\x1bOB", "j":
+			h.listIndex = min(max(0, len(h.views)-1), h.listIndex+1)
 		case "\r", "\n":
 			if h.listIndex >= 0 && h.listIndex < len(h.views) {
 				h.action("select", h.views[h.listIndex].ID)
@@ -449,9 +491,9 @@ func (h *host) handle(b []byte) {
 		switch s {
 		case "\x1b":
 			h.action("dismiss", h.active)
-		case "\x1b[A", "k":
+		case "\x1b[A", "\x1bOA", "k":
 			h.scroll = max(0, h.scroll-1)
-		case "\x1b[B", "j":
+		case "\x1b[B", "\x1bOB", "j":
 			h.scroll++
 		case "\x1b[5~":
 			h.scroll = max(0, h.scroll-max(1, h.height-2))
@@ -466,9 +508,33 @@ func (h *host) handle(b []byte) {
 	}
 	h.send(b)
 }
+func (h *host) clampListOffset() {
+	h.listIndex = min(max(0, h.listIndex), max(0, len(h.views)-1))
+	visible := max(1, h.height-1)
+	maxOffset := max(0, len(h.views)-visible)
+	h.listOffset = min(max(0, h.listOffset), maxOffset)
+	h.listOffset = min(h.listOffset, h.listIndex)
+	if h.listIndex >= h.listOffset+visible {
+		h.listOffset = h.listIndex - visible + 1
+	}
+}
+func (h *host) toggleList() {
+	h.list = !h.list
+	if !h.list {
+		return
+	}
+	h.listIndex = 0
+	for i, v := range h.views {
+		if v.ID == h.active {
+			h.listIndex = i
+			break
+		}
+	}
+	h.clampListOffset()
+}
 func (h *host) switchTab(delta int) {
 	var open []string
-	index := 0
+	index := -1
 	for _, v := range h.views {
 		if v.Open {
 			if v.ID == h.active {
@@ -477,9 +543,18 @@ func (h *host) switchTab(delta int) {
 			open = append(open, v.ID)
 		}
 	}
-	if len(open) > 0 {
-		h.action("select", open[(index+delta+len(open))%len(open)])
+	if len(open) == 0 {
+		return
 	}
+	if index < 0 {
+		if delta < 0 {
+			h.action("select", open[len(open)-1])
+		} else {
+			h.action("select", open[0])
+		}
+		return
+	}
+	h.action("select", open[(index+delta+len(open))%len(open)])
 }
 
 func paint(role, text string) string {
@@ -651,7 +726,7 @@ func (h *host) draw(out io.Writer) error {
 	for _, v := range h.views {
 		if v.Session != nil {
 			clipboard := v.Session.takeClipboard()
-			if v.ID == h.active && len(clipboard) > 0 {
+			if v.ID == h.active && v.Open && len(clipboard) > 0 {
 				if _, err := out.Write(clipboard); err != nil {
 					return err
 				}
@@ -665,11 +740,7 @@ func (h *host) draw(out io.Writer) error {
 	v := h.selected()
 	switch {
 	case h.list:
-		h.listIndex = min(max(0, h.listIndex), max(0, len(h.views)-1))
-		h.listOffset = min(h.listOffset, h.listIndex)
-		if h.listIndex >= h.listOffset+max(1, h.height-1) {
-			h.listOffset = h.listIndex - max(1, h.height-1) + 1
-		}
+		h.clampListOffset()
 		for y := 1; y < h.height && h.listOffset+y-1 < len(h.views); y++ {
 			i := h.listOffset + y - 1
 			item := h.views[i]

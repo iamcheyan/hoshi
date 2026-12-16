@@ -107,6 +107,8 @@ type Editor struct {
 	BusyLabel   string
 	// OnIdle polls background work while the user is editing.
 	OnIdle func() string
+	// OnThemeTick applies pending control state on the UI input owner.
+	OnThemeTick func() bool
 	// BusyQueue receives a submitted line while a model request is running.
 	// followUp distinguishes Alt+Enter from ordinary Enter.
 	BusyQueue func(parts []Part, followUp bool)
@@ -125,6 +127,8 @@ type Editor struct {
 	// IsTransientCommand marks UI commands whose submitted text should neither
 	// enter the transcript nor the arrow/Ctrl+R prompt history.
 	IsTransientCommand func(string) bool
+	// DeferSubmissionEcho lets the caller echo only after accepting a submission.
+	DeferSubmissionEcho func() bool
 
 	in      *os.File
 	out     io.Writer
@@ -694,10 +698,23 @@ func (e *Editor) ResetHistory(texts []string, editText func(string) string) {
 	}
 }
 
-// Read edits initial until Enter, Ctrl+C (ErrInterrupted), or EOF. Esc toggles
-// reading or dismisses a menu. Ctrl+G calls paste synchronously, only on request.
-// The optional onError callback reports paste errors above the redrawn draft;
-// if it writes to the terminal, it should end its message with a newline.
+// EchoSubmission adds an accepted draft submission to the transcript.
+func (e *Editor) EchoSubmission(parts []Part) error {
+	return e.echoSubmission(newDraft(parts).cells)
+}
+
+func (e *Editor) echoSubmission(cells []cell) error {
+	if e.ChatOutput == nil {
+		return nil
+	}
+	e.OnScroll(0)
+	if separator, ok := e.ChatOutput.(interface{ EnsureBlankLine() }); ok {
+		separator.EnsureBlankLine()
+	}
+	echo := screen{out: e.ChatOutput, color: e.Color, promptOnSubmit: true, transcriptOutput: true}
+	return echo.submit(cells, e.draftLabel, false)
+}
+
 // TakeReaderDraft returns the untouched draft when a menu command is selected.
 func (e *Editor) TakeReaderDraft() []Part {
 	d := e.readerDraft
@@ -705,6 +722,10 @@ func (e *Editor) TakeReaderDraft() []Part {
 	return d
 }
 
+// Read edits initial until Enter, Ctrl+C (ErrInterrupted), or EOF. Esc toggles
+// reading or dismisses a menu. Ctrl+G calls paste synchronously, only on request.
+// The optional onError callback reports paste errors above the redrawn draft;
+// if it writes to the terminal, it should end its message with a newline.
 // Read restores terminal mode before returning. The caller owns any later
 // streaming and its signal handling.
 func (e *Editor) Read(initial []Part, paste func() (chat.Image, error), onError func(error)) ([]Part, error) {
@@ -785,6 +806,9 @@ func (e *Editor) read(initial []Part, paste func() (chat.Image, error), onError 
 		return nil
 	}
 	resizeComposer := func() error {
+		if e.OnThemeTick != nil {
+			e.OnThemeTick()
+		}
 		s.suggestions = nil
 		return s.redraw(prompt, d.cells, d.pos, label)
 	}
@@ -862,6 +886,10 @@ func (e *Editor) read(initial []Part, paste func() (chat.Image, error), onError 
 		}
 		resized := false
 		for interactive && !e.input.hasPending() && !e.input.ready(100) {
+			if e.OnThemeTick != nil && e.OnThemeTick() {
+				resized = true
+				break
+			}
 			w, h := terminalSize(fd)
 			if w != s.lastWidth || h != s.lastHeight {
 				resized = true
@@ -1149,12 +1177,9 @@ func (e *Editor) read(initial []Part, paste func() (chat.Image, error), onError 
 				if err := s.clear(); err != nil {
 					return nil, err
 				}
-				e.OnScroll(0)
-				if separator, ok := e.ChatOutput.(interface{ EnsureBlankLine() }); ok {
-					separator.EnsureBlankLine()
+				if e.DeferSubmissionEcho == nil || !e.DeferSubmissionEcho() {
+					err = e.echoSubmission(d.cells)
 				}
-				echo := screen{out: e.ChatOutput, color: e.Color, promptOnSubmit: true, transcriptOutput: true}
-				err = echo.submit(d.cells, label, false)
 			} else {
 				err = s.submit(d.cells, label, interactive)
 			}

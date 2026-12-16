@@ -55,6 +55,8 @@ func TestTabHarnessChildProcess(t *testing.T) {
 	var opt store.Options
 	flags.StringVar(&opt.Harness, "harness", "", "")
 	flags.String("session", "", "")
+	flags.String("theme", "", "")
+	flags.String("model", "", "")
 	if err := flags.Parse(os.Args[i+1:]); err != nil {
 		t.Fatal(err)
 	}

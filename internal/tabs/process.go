@@ -25,6 +25,7 @@ type Session struct {
 	PTY       xpty.Pty
 	Screen    *cvt.SafeEmulator
 	Done      chan error
+	waitDone  chan struct{}
 	readDone  chan struct{}
 	inputDone chan struct{}
 	cancel    context.CancelFunc
@@ -61,8 +62,8 @@ func Start(parent context.Context, executable string, args []string, cwd string,
 	cmd := exec.CommandContext(ctx, executable, args...)
 	process := configureTabProcess(cmd)
 	cmd.Dir = cwd
-	cmd.Env = append(os.Environ(), env...)
-	cmd.Env = append(cmd.Env, "TERM=xterm-256color")
+	cmd.Env = append(os.Environ(), "TERM=xterm-256color")
+	cmd.Env = append(cmd.Env, env...)
 	if err = p.Start(cmd); err != nil {
 		cancel()
 		if reader != nil {
@@ -82,6 +83,7 @@ func Start(parent context.Context, executable string, args []string, cwd string,
 		PTY:       p,
 		Screen:    cvt.NewSafeEmulator(width, height),
 		Done:      make(chan error, 1),
+		waitDone:  make(chan struct{}),
 		readDone:  make(chan struct{}),
 		inputDone: make(chan struct{}),
 		cancel:    cancel,
@@ -102,6 +104,7 @@ func Start(parent context.Context, executable string, args []string, cwd string,
 	go s.readLoop()
 	go s.inputLoop()
 	go func() {
+		defer close(s.waitDone)
 		e := xpty.WaitProcess(ctx, cmd)
 		process.finish()
 		s.mu.Lock()
@@ -182,7 +185,17 @@ func (s *Session) Resize(width, height int) error {
 	if width < 1 || height < 1 {
 		return errors.New("invalid terminal size")
 	}
+	select {
+	case <-s.closed:
+		return ErrExited
+	default:
+	}
 	if err := s.PTY.Resize(width, height); err != nil {
+		select {
+		case <-s.closed:
+			return ErrExited
+		default:
+		}
 		return err
 	}
 	s.Screen.Resize(width, height)
@@ -263,6 +276,6 @@ func (s *Session) Close() error {
 	s.cancel()
 	<-s.readDone
 	<-s.inputDone
-	<-s.Done
+	<-s.waitDone
 	return nil
 }

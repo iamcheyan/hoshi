@@ -400,3 +400,29 @@ func TestConcurrentCreatesUnique(t *testing.T) {
 		}
 	}
 }
+
+func TestSnapshotExcludesHoshiTabstate(t *testing.T) {
+	root := fixture(t)
+	stateDir := filepath.Join(root, ".hoshi", "tabstate")
+	if err := os.MkdirAll(stateDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stateDir, "state.json"), []byte(`{"version":1}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stateDir, "state.lock"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m, err := New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := m.Create(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Remove(context.Background(), s, true)
+	if _, err := os.Stat(filepath.Join(s.Path, ".hoshi", "tabstate", "state.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("fork snapshot leaked .hoshi/tabstate: %v", err)
+	}
+}

@@ -36,6 +36,35 @@ Confirmations are ordinary transcript rows, not modal dialogs. State the action 
 
 The plugin flow first shows each plugin's purpose and installed/enabled state. Selecting a plugin opens its specific actions (install and enable, enable, disable, remove, or return) as another inline list. Explain that plugins run with the current user's permissions where relevant. Ask for an inline confirmation before downloading/enabling or removing a plugin; installing a package must not silently activate it unless the user explicitly chose “install and enable.” Update and retain the visible status after the operation.
 
+## Tab host
+
+When started interactively in a full-screen terminal with history enabled and a model configured—and without `--no-tabs`, `--no-fullscreen`, `--no-history`, `--no-session`, `hoshi model`, session-selection/name flags, positional arguments, or `TERM=dumb`—Hoshi launches a multi-tab workspace host. Pass `--no-tabs` to stay in the single-session interface.
+
+Each tab runs its own Hoshi child PTY process. New blank tabs and fork tabs open as drafts first and create their isolated Git worktree and session on first submission (or immediately when `/tabfork <task>` supplies an explicit task). Only the active open tab receives keyboard and mouse input; `Ctrl+C` always passes through to the active open child, even while a host overlay is visible. Bracketed paste is forwarded verbatim without triggering host shortcuts and is ignored while a host overlay is open.
+
+### Host shortcuts
+
+- `Alt+n`: open a new blank tab.
+- `Alt+f`: fork the current tab into a new tab.
+- `Alt+t`: toggle the tab list overlay (open and closed tabs with status).
+- `Alt+Left` / `Alt+Right`: switch between open tabs.
+- `Alt+w`: close (hide) the current tab from the tab bar; its child process continues running in the background.
+- `Alt+d`: show the current tab's Git diff against its fork baseline in a scrollable overlay.
+- `Alt+s`: stop the current tab's child process (or cancel pending initialization).
+- `Alt+r`: retry initialization or restart a stopped/interrupted tab.
+- `Alt+q`: quit the tab host and close its child processes.
+
+### Mouse and overlays
+
+- Top bar: click the left menu icon to toggle the tab list, click a tab to switch to it, click the active or hovered tab's close icon to hide it, and click `+` on the right to open a new tab.
+- Tab list overlay: move with `Up`/`Down` or `j`/`k` (or mouse wheel), press `Enter` or click a row to select or reopen a closed tab, and press `Esc` to close the overlay.
+- Diff and message overlays: scroll with `Up`/`Down`, `j`/`k`, `PgUp`/`PgDn`, `Space`, `Home`/`End`, `g`/`G`, or the mouse wheel; press `Esc` to dismiss and return focus to the active tab.
+- Mouse clicks and drags below the top bar are forwarded to the active child session.
+
+### Tab slash commands
+
+Inside a tab host session, `/tabnew`, `/tabfork [task]`, `/tabs`, `/tabclose`, and `/tabdiff` trigger the corresponding host actions (including while the model is busy, without entering the prompt queue). Exiting a child session cleanly (such as `/quit` or `Ctrl+D` on an empty prompt) closes that tab; when the last open tab exits cleanly, the host exits.
+
 ## Implementation and review
 
 Use `Space v f` or `/clean` to toggle clean mode, which compacts tool activity in both the chat and reader. The choice is remembered per workspace; disabling it restores the existing tool expansion state. `/` searches the visible transcript, highlighting every occurrence while typing; `n`/`N` move between matches while search is active. Collapsed tool activity is separated by a blank line and marked `✓` when every call succeeded or `✗` when any call failed or was stopped; failures stay folded too. Without a search, `n`/`N` move between user questions and assistant answers; the selected message is highlighted and `y` copies it. Tool activity is collapsed locally by rule and never invokes the model.

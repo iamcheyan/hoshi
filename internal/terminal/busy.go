@@ -103,6 +103,9 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 	drawDraft := func(complete bool) error {
 		unlock := uiLock()
 		defer unlock()
+		if e.OnThemeTick != nil {
+			e.OnThemeTick()
+		}
 		if e.ComposerRows == 0 {
 			return nil
 		}
@@ -198,6 +201,16 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 	modal := e.ModalEditing && e.BrowserPolicy != nil
 	normal, initial := modal, keyIgnore
 	for {
+		if !paused && e.OnThemeTick != nil {
+			unlock := uiLock()
+			changed := e.OnThemeTick()
+			unlock()
+			if changed {
+				if err := repaint(); err != nil {
+					return err
+				}
+			}
+		}
 		if !paused && e.BusyMenu != nil {
 			if requested := e.BusyMenu(); requested != nil {
 				unlock := uiLock()

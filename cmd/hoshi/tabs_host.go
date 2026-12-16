@@ -21,6 +21,7 @@ import (
 	"github.com/iamcheyan/hoshi/internal/store"
 	"github.com/iamcheyan/hoshi/internal/tabs"
 	"github.com/iamcheyan/hoshi/internal/tabstate"
+	"github.com/iamcheyan/hoshi/internal/theme"
 	"github.com/iamcheyan/hoshi/internal/workspace"
 )
 
@@ -28,17 +29,21 @@ import (
 // protected by a per-host random bearer token. Explicit fork tasks may be sent
 // through this channel alongside session metadata.
 type tabEvent struct {
-	Task     string            `json:"task,omitempty"`
-	Settings tabstate.Settings `json:"settings,omitempty"`
-	ID       string            `json:"id"`
-	Action   string            `json:"action"`
-	Path     string            `json:"path,omitempty"`
-	Leaf     string            `json:"leaf,omitempty"`
-	Status   string            `json:"status,omitempty"`
+	Task       string            `json:"task,omitempty"`
+	Settings   tabstate.Settings `json:"settings,omitempty"`
+	ID         string            `json:"id"`
+	Action     string            `json:"action"`
+	Path       string            `json:"path,omitempty"`
+	Leaf       string            `json:"leaf,omitempty"`
+	Status     string            `json:"status,omitempty"`
+	Checkpoint bool              `json:"checkpoint,omitempty"`
 }
 
 type tabController struct {
 	mu             sync.Mutex
+	themeMu        sync.Mutex
+	themeVersion   uint64
+	themeName      string
 	workers        sync.WaitGroup
 	closing        bool
 	state          *tabstate.Store
@@ -61,23 +66,27 @@ type tabController struct {
 func tabEnabled() bool {
 	return os.Getenv("HOSHI_TAB_ENDPOINT") != "" && os.Getenv("HOSHI_TAB_TOKEN") != "" && os.Getenv("HOSHI_TAB_ID") != ""
 }
-func sendTabEvent(ev tabEvent) error {
+func postTabEvent(ctx context.Context, ev tabEvent) (*http.Response, error) {
 	if !tabEnabled() {
-		return errors.New("tab host is unavailable")
+		return nil, errors.New("tab host is unavailable")
 	}
 	ev.ID = os.Getenv("HOSHI_TAB_ID")
 	b, err := json.Marshal(ev)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	req, err := http.NewRequest(http.MethodPost, "http://"+os.Getenv("HOSHI_TAB_ENDPOINT")+"/event", strings.NewReader(string(b)))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+os.Getenv("HOSHI_TAB_ENDPOINT")+"/event", strings.NewReader(string(b)))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+os.Getenv("HOSHI_TAB_TOKEN"))
 	req.Header.Set("Content-Type", "application/json")
-	client := http.Client{Timeout: 3 * time.Second}
-	res, err := client.Do(req)
+	return http.DefaultClient.Do(req)
+}
+func sendTabEvent(ev tabEvent) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	res, err := postTabEvent(ctx, ev)
 	if err != nil {
 		return err
 	}
@@ -87,8 +96,8 @@ func sendTabEvent(ev tabEvent) error {
 	}
 	return nil
 }
-func (a *app) tabAction(action string, source *store.Session) error {
-	ev := tabEvent{Action: action}
+func (a *app) tabAction(action string, source *store.Session, checkpoint bool) error {
+	ev := tabEvent{Action: action, Checkpoint: checkpoint}
 	if source != nil {
 		ev.Path = source.ListPath
 		if source.Pi != nil {
@@ -102,10 +111,16 @@ func (a *app) tabReport(status string) {
 	if !tabEnabled() {
 		return
 	}
+	ev := tabEvent{Action: "status", Status: status, Settings: a.tabSettings()}
+	if a.tabDraft {
+		ev.Status = "draft"
+		_ = sendTabEvent(ev)
+		return
+	}
 	if status == "idle" && a.session.Pi != nil && !a.session.ExternalPi {
 		_ = a.session.Pi.SaveEmpty()
 	}
-	ev := tabEvent{Action: "status", Status: status, Path: a.session.ListPath, Settings: tabstate.Settings{Model: a.session.Model, Provider: piProviderForSettings(a.cfg), Harness: a.harnessMode()}}
+	ev.Path = a.session.ListPath
 	if a.session.Pi != nil {
 		ev.Path = a.session.Pi.Path()
 		ev.Leaf = a.session.Pi.LeafID()
@@ -175,6 +190,23 @@ done:
 				})
 			}
 			delete(c.sessions, id)
+			if err == nil {
+				// A clean child exit is an explicit exit from that tab. Closed
+				// background tabs must not cause the host itself to quit.
+				tab, lookupErr := c.lookup(id)
+				if lookupErr == nil && tab.Open && c.state.Close(id) == nil {
+					open, listErr := c.state.List(false)
+					if listErr == nil {
+						if len(open) == 0 {
+							c.active = ""
+							c.quit = true
+						} else if c.active == id {
+							c.active = open[0].ID
+							_ = c.state.Select(c.active)
+						}
+					}
+				}
+			}
 		default:
 		}
 	}
@@ -193,6 +225,11 @@ func (c *tabController) event(ev tabEvent) {
 			}
 			t.Settings.Harness = harness
 			switch ev.Status {
+			case "draft":
+				if t.Status == tabstate.StatusInitializing && t.SessionPath == "" {
+					t.Status = tabstate.StatusIdle
+				}
+				return nil
 			case "idle":
 				t.Status = tabstate.StatusIdle
 			case "running":
@@ -211,8 +248,10 @@ func (c *tabController) event(ev tabEvent) {
 		return
 	}
 	switch ev.Action {
+	case "theme":
+		c.setTabTheme(ev.Status)
 	case "fork":
-		c.create(ev.ID, ev.Path, ev.Leaf, true, ev.Task)
+		c.create(ev, true)
 	case "new", "close", "diff", "list":
 		c.action(ev.Action, ev.ID, ev.Path, ev.Leaf)
 	default:
@@ -242,7 +281,7 @@ func (c *tabController) action(action, id, path, leaf string) {
 			_ = c.state.Update(id, func(t *tabstate.Tab) error { t.Status = tabstate.StatusIdle; t.LastError = ""; return nil })
 		}
 	case "new", "fork":
-		c.create(id, path, leaf, action == "fork", "")
+		c.create(tabEvent{ID: id, Path: path, Leaf: leaf}, action == "fork")
 	case "list":
 		c.mu.Lock()
 		c.showList = true
@@ -266,8 +305,9 @@ func (c *tabController) action(action, id, path, leaf string) {
 	case "stop":
 		c.mu.Lock()
 		s := c.sessions[id]
-		if s == nil && c.initializing[id] != nil {
-			c.initializing[id]()
+		if cancel := c.initializing[id]; cancel != nil {
+			cancel()
+			s = nil
 		}
 		c.mu.Unlock()
 		if s != nil {
@@ -366,7 +406,9 @@ func (c *tabController) takeTask(id string) string {
 	return task
 }
 
-func (c *tabController) create(id, path, leaf string, fork bool, task string) {
+func (c *tabController) create(event tabEvent, fork bool) {
+	id, path, leaf := event.ID, event.Path, event.Leaf
+	task := strings.TrimSpace(event.Task)
 	var parent tabstate.Tab
 	var err error
 	if id == "" {
@@ -382,14 +424,31 @@ func (c *tabController) create(id, path, leaf string, fork bool, task string) {
 	if !store.ValidHarness(parent.Settings.Harness) {
 		parent.Settings.Harness = tabStartupHarness(c.args)
 	}
-	historical := path != "" && (path != parent.SessionPath || leaf != parent.Leaf)
-	if path == "" {
-		path = parent.SessionPath
-		leaf = parent.Leaf
+	historical := event.Checkpoint || path != "" && (path != parent.SessionPath || leaf != parent.Leaf)
+	parentDraft := parent.DraftSource != "" && parent.SessionPath == ""
+	sourceDir := parent.Worktree
+	if parentDraft {
+		sourceDir = parent.DraftSource
 	}
-	pending := tabstate.Tab{Name: "New", ParentTab: id, ParentSession: path, ParentLeaf: leaf, Worktree: "", Settings: parent.Settings, Fork: fork, Status: tabstate.StatusInitializing}
+	if sourceDir == "" {
+		sourceDir = c.root
+	}
+	if path == "" {
+		path, leaf = parent.SessionPath, parent.Leaf
+		if fork && parentDraft && parent.Fork {
+			path, leaf = parent.ParentSession, parent.ParentLeaf
+		}
+	}
+	pending := tabstate.Tab{Name: "New", ParentTab: id, ParentSession: path, ParentLeaf: leaf, DraftSource: sourceDir, Settings: parent.Settings, Fork: fork, Status: tabstate.StatusInitializing}
 	if fork {
 		pending.Name = "Fork"
+		if !historical {
+			if parentDraft {
+				pending.CheckpointTab = parent.CheckpointTab
+			} else if task != "" || parent.Status == tabstate.StatusRunning || parent.Status == tabstate.StatusWaiting {
+				pending.CheckpointTab = id
+			}
+		}
 	}
 	if err = c.state.Add(&pending); err != nil {
 		return
@@ -403,113 +462,7 @@ func (c *tabController) create(id, path, leaf string, fork bool, task string) {
 		c.tasks[pending.ID] = task
 	}
 	c.mu.Unlock()
-	c.initialize(pending.ID, func(ctx context.Context) error {
-		unlock, e := tabCheckpointLock(ctx, parent.Worktree)
-		if e != nil {
-			return e
-		}
-		unlock = sync.OnceFunc(unlock)
-		defer unlock()
-		// An active turn reports its final leaf before releasing the lock.
-		// Historical selections keep the explicitly selected checkpoint.
-		if !historical && id != "" {
-			current, lookupErr := c.lookup(id)
-			if lookupErr != nil {
-				return lookupErr
-			}
-			if current.SessionPath != "" {
-				path, leaf = current.SessionPath, current.Leaf
-			}
-		}
-		var frozenSource *store.Session
-		if fork && path != "" {
-			current, openErr := store.OpenPiPath(path)
-			if openErr != nil {
-				return openErr
-			}
-			if current.Pi == nil {
-				return errors.New("parent session has no persistent Pi history")
-			}
-			if leaf == "" && historical {
-				current.Pi.ResetLeaf()
-			} else if leaf == "" {
-				// A fresh tab can be forked before its first status report.
-				leaf = current.Pi.LeafID()
-			} else if branchErr := current.Pi.Branch(leaf); branchErr != nil {
-				return branchErr
-			}
-			if e = c.state.Update(pending.ID, func(t *tabstate.Tab) error { t.ParentSession = path; t.ParentLeaf = leaf; return nil }); e != nil {
-				return e
-			}
-			frozenSource = &current
-		}
-		wm, e := workspace.New(parent.Worktree)
-		if e != nil {
-			return e
-		}
-		snap, e := wm.Create(ctx)
-		if e != nil {
-			return e
-		}
-		unlock()
-		e = c.state.Update(pending.ID, func(t *tabstate.Tab) error {
-			t.Worktree = snap.Path
-			t.Branch = snap.Branch
-			t.Snapshot = snap.ID
-			t.SnapshotCommit = snap.SnapshotCommit
-			t.SourceHead = snap.SourceHead
-			return nil
-		})
-		if e != nil {
-			if cleanupErr := wm.Remove(context.Background(), snap, false); cleanupErr != nil {
-				e = fmt.Errorf("%w; worktree cleanup failed at %s: %v", e, snap.Path, cleanupErr)
-			}
-			return e
-		}
-		return c.prepare(ctx, pending.ID, frozenSource)
-	})
-}
-func (c *tabController) prepare(ctx context.Context, id string, frozenSource *store.Session) error {
-	tab, err := c.lookup(id)
-	if err != nil {
-		return err
-	}
-	var source store.Session
-	if frozenSource != nil {
-		source = *frozenSource
-	} else if tab.Fork && tab.ParentSession != "" {
-		source, err = store.OpenPiPath(tab.ParentSession)
-		if err == nil && source.Pi != nil && source.Pi.LeafID() != tab.ParentLeaf {
-			if tab.ParentLeaf == "" {
-				source.Pi.ResetLeaf()
-			} else {
-				err = source.Pi.Branch(tab.ParentLeaf)
-			}
-		}
-	}
-	if err != nil {
-		return err
-	}
-	if source.Model == "" {
-		source.Model = tab.Settings.Model
-	}
-	a, err := tabApp(c.sourceApp, tab, source)
-	if err != nil {
-		return err
-	}
-	dir := c.sessionDir(tab.Worktree)
-	path, err := a.prepareTabSession(ctx, source, tab.Worktree, tab.SnapshotCommit, dir, tab.Fork)
-	if err != nil {
-		return err
-	}
-	err = c.state.Update(id, func(t *tabstate.Tab) error {
-		t.SessionPath = path
-		return nil
-	})
-	if err != nil {
-		return err
-	}
-	return c.launchWithContext(ctx, id)
+	c.initialize(pending.ID, func(ctx context.Context) error { return c.launchWithContext(ctx, pending.ID, true) })
 }
 func (c *tabController) sessionDir(worktree string) string {
 	for i := 0; i < len(c.args); i++ {
@@ -532,6 +485,7 @@ func tabPrivateBase() string {
 	h, _ := os.UserHomeDir()
 	return filepath.Join(h, ".local", "state", "hoshi", "tabs")
 }
+
 // tabStartupHarness reads only explicit CLI authorization. In particular, it
 // does not reload mutable runtime preferences when restoring legacy tabs.
 func tabStartupHarness(args []string) string {
@@ -559,12 +513,36 @@ func tabStartupHarness(args []string) string {
 	return harness
 }
 
-func (c *tabController) launch(id string) error { return c.launchWithContext(c.ctx, id) }
+func (c *tabController) launch(id string) error { return c.launchWithContext(c.ctx, id, true) }
 
-func (c *tabController) launchWithContext(ctx context.Context, id string) error {
+func (c *tabController) launchStartup(id string) error {
+	return c.launchWithContext(c.ctx, id, false)
+}
+
+func (c *tabController) launchWithContext(ctx context.Context, id string, internal bool) error {
 	t, err := c.lookup(id)
 	if err != nil {
 		return err
+	}
+	if t.DraftSource != "" && t.SessionPath == "" {
+		c.mu.Lock()
+		hasTask := c.tasks[id] != ""
+		c.mu.Unlock()
+		if hasTask {
+			if _, err := c.preparePendingTab(ctx, t); err != nil {
+				return err
+			}
+			return c.launchWithContext(ctx, id, true)
+		}
+		if err := c.startTabChild(ctx, t, t.DraftSource, true, internal); err != nil {
+			return err
+		}
+		if t.CheckpointTab != "" {
+			// The editor can open while its parent is finishing a turn. First
+			// submission can also resolve the checkpoint under the same lock.
+			c.startWorker(func() { _ = c.pinParentCheckpoint(c.ctx, &t) })
+		}
+		return nil
 	}
 	if t.Worktree == "" || t.SessionPath == "" {
 		return errors.New("tab workspace or session is missing")
@@ -596,14 +574,26 @@ func (c *tabController) launchWithContext(ctx context.Context, id string) error 
 			return fmt.Errorf("tab session checkpoint is missing: %w", err)
 		}
 	}
-	args := append([]string(nil), c.args...)
+	return c.startTabChild(ctx, t, t.Worktree, false, internal)
+}
+
+func (c *tabController) startTabChild(ctx context.Context, t tabstate.Tab, dir string, draft, internal bool) error {
+	id := t.ID
+	args := tabRecoveryModelArgs(c.args, t.Settings.Model, internal && !draft)
 	harness := t.Settings.Harness
 	if !store.ValidHarness(harness) {
 		harness = tabStartupHarness(c.args)
 	}
 	// CLI options override shared runtime preferences, including changes made
 	// by other tabs after this tab was created.
-	args = append(args, "--session", t.SessionPath, "--harness", harness)
+	args = append(args, "--harness", harness, "--theme", theme.Current().Name)
+	if draft {
+		if t.Settings.Model != "" && (internal || !tabArgsHasModel(c.args)) {
+			args = append(args, "--model", t.Settings.Model)
+		}
+	} else {
+		args = append(args, "--session", t.SessionPath)
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if err := ctx.Err(); err != nil {
@@ -617,9 +607,10 @@ func (c *tabController) launchWithContext(ctx context.Context, id string) error 
 		h = 23
 	}
 	task := c.takeTask(id)
-	child, err := tabs.Start(c.ctx, c.exe, args, t.Worktree, []string{
+	child, err := tabs.Start(c.ctx, c.exe, args, dir, []string{
 		"HOSHI_TAB_CHILD=1", "HOSHI_TAB_ENDPOINT=" + c.addr, "HOSHI_TAB_TOKEN=" + c.token,
 		"HOSHI_TAB_ID=" + id, "HOSHI_TAB_LEAF=" + t.Leaf, "HOSHI_TAB_TASK=" + task,
+		fmt.Sprintf("HOSHI_TAB_DRAFT=%t", draft),
 	}, w, h)
 	if err != nil {
 		if task != "" {
@@ -636,13 +627,18 @@ func (c *tabController) retry(id string) {
 		if err != nil {
 			return err
 		}
+		if t.DraftSource != "" && t.SessionPath == "" {
+			return c.launchWithContext(ctx, id, true)
+		}
 		if t.Worktree == "" {
 			return errors.New("workspace initialization failed; create another tab")
 		}
 		if t.SessionPath == "" {
-			return c.prepare(ctx, id, nil)
+			if _, err := c.preparePendingTab(ctx, t); err != nil {
+				return err
+			}
 		}
-		return c.launchWithContext(ctx, id)
+		return c.launchWithContext(ctx, id, true)
 	})
 }
 func tabSnapshot(t tabstate.Tab) workspace.Snapshot {
@@ -727,6 +723,10 @@ func runTabHost(a *app, args []string, in, out *os.File) error {
 	defer cancel()
 	c := &tabController{state: state, root: root, args: args, exe: exe, sessions: map[string]*tabs.Session{}, initializing: map[string]context.CancelFunc{}, messages: map[string]string{}, active: saved.ActiveTab, width: 80, height: 23, ctx: ctx, addr: listener.Addr().String(), token: token, events: make(chan tabEvent, 128), sourceApp: a}
 	server := &http.Server{ReadHeaderTimeout: 3 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/theme" && r.Method == "GET" && r.Header.Get("Authorization") == "Bearer "+token {
+			c.writeTabTheme(w)
+			return
+		}
 		if r.Method != "POST" || r.URL.Path != "/event" || r.Header.Get("Authorization") != "Bearer "+token {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
@@ -740,9 +740,21 @@ func runTabHost(a *app, args []string, in, out *os.File) error {
 			http.Error(w, "invalid", http.StatusBadRequest)
 			return
 		}
+		if ev.Action == "theme" {
+			if !c.setTabTheme(ev.Status) {
+				http.Error(w, "invalid", http.StatusBadRequest)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		if ev.Action == "status" {
 			c.event(ev)
 			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if ev.Action == "materialize-draft" {
+			c.serveDraftWorkspace(w, r, ev)
 			return
 		}
 		select {
@@ -772,8 +784,8 @@ func runTabHost(a *app, args []string, in, out *os.File) error {
 		saved.Tabs = append(saved.Tabs, t)
 	}
 	for _, t := range saved.Tabs {
-		if t.Open && t.Worktree != "" && t.SessionPath != "" {
-			if err = c.launch(t.ID); err != nil {
+		if t.Open && (t.DraftSource != "" || (t.Worktree != "" && t.SessionPath != "")) {
+			if err = c.launchStartup(t.ID); err != nil {
 				c.fail(t.ID, err)
 			}
 			if c.active == "" {
@@ -788,7 +800,7 @@ func runTabHost(a *app, args []string, in, out *os.File) error {
 			_ = state.Reopen(ts[0].ID)
 			_ = state.Select(ts[0].ID)
 			c.active = ts[0].ID
-			if err = c.launch(ts[0].ID); err != nil {
+			if err = c.launchStartup(ts[0].ID); err != nil {
 				c.fail(ts[0].ID, err)
 			}
 		}

@@ -65,6 +65,7 @@ Type `/model` at any time to switch models.
 
 | | |
 |---|---|
+| **Workspace Tabs** | Interactive full-screen sessions launch a multi-tab host when history is enabled, a model is configured, and no specific session/positional input is given; pass `--no-tabs` for the single-session UI. Closing a tab hides it while its process keeps running |
 | **Tool Modes** | `chat` (conversation only) · `readonly` (default: ls / find / grep / read) · `full` (+ write / edit / shell) |
 | **Cost Tracking** | Per-token pricing, cache hit rate, context usage, cumulative cost |
 | **Streaming Markdown** | Renders as it generates, history preserves original format |
@@ -86,6 +87,11 @@ Type `/model` at any time to switch models.
 | `Ctrl+C` | Interrupt generation; press twice on an empty prompt to quit |
 | `Enter` | Send; queues the message while generating |
 | `/` · `@file` | Command completion · attach a local file (text / PNG / JPEG, ≤ 16 MiB) |
+| `Alt+N` · `Alt+F` | Tabs: open a new blank tab · fork the current tab |
+| `Alt+T` · `Alt+Left/Right` | Tabs: toggle tab list (includes closed tabs; Enter or click to reopen) · switch open tabs |
+| `Alt+W` · `Alt+D` | Tabs: hide the current tab (process keeps running in background) · show tab diff against fork baseline |
+| `Alt+S` · `Alt+R` · `Alt+Q` | Tabs: stop current tab process · retry/restart current tab · quit tab host |
+| Top bar mouse | Click left menu icon for list, tab to switch, active/hovered tab close icon to hide, `+` on the right for a new tab |
 
 ## Commands
 
@@ -98,6 +104,7 @@ Type `/model` at any time to switch models.
 | `/queue` | Manage queued messages (`steer` / `later` / `drop` / `clear`) |
 | `/session` · `/history` | Session info · search and resume sessions |
 | `/new` · `/fork` · `/tree` | New session · branch · switch branches |
+| `/tabnew` · `/tabfork [task]` · `/tabs` · `/tabclose` · `/tabdiff` | Tab mode: new tab · fork tab (with optional task) · tab list · hide tab · show tab diff |
 | `/compact` | Compact history into a summary |
 | `/tokens` · `/changes` | Token usage · file changes this turn |
 | `/index` | Workspace search (XERJ) |
@@ -139,7 +146,7 @@ Manual `workflow_dispatch` with bump type also available.
 | [Configuration](docs/configuration.md) | Full config reference |
 | [Tool Modes](docs/harness.md) | Security boundaries and permissions |
 | [Plugins](docs/plugins.md) | Install, packaging, and management |
-| [Terminal Interaction](docs/terminal-interaction.md) | Interaction spec and task queue |
+| [Terminal Interaction](docs/terminal-interaction.md) | Interaction spec, tab host, and task queue |
 | [Tool Activity](docs/tool-activity-design.md) | Output and expansion rules |
 | [Session Compat](docs/session-compatibility.md) | Pi JSONL compatibility |
 | [Themes](docs/theme.md) | Color themes |

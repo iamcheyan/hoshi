@@ -242,3 +242,51 @@ func TestCreateTabHandoffCancellationAndIncompleteOutput(t *testing.T) {
 		t.Fatalf("incomplete output error = %v", err)
 	}
 }
+
+func TestPrepareTabSessionBlankDoesNotInheritParentOrEmptyModel(t *testing.T) {
+	dir := t.TempDir()
+	sessionDir := filepath.Join(dir, "sessions")
+	parentMgr, err := pisession.Create(dir, sessionDir, pisession.NewSessionOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := parentMgr.AppendCustom("hoshi:session", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := parentMgr.SaveEmpty(); err != nil {
+		t.Fatal(err)
+	}
+	source := store.Session{
+		ListPath: parentMgr.Path(),
+		Pi:       parentMgr,
+		Turns:    []store.Turn{{User: "goal", Assistant: "progress"}},
+	}
+	a := &app{cfg: store.Settings{Provider: "openai"}}
+	blankPath, err := a.prepareTabSession(context.Background(), source, dir, "snap-blank", sessionDir, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blankMgr, err := pisession.Open(blankPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if blankMgr.Header().ParentSession != "" {
+		t.Fatalf("blank tab inherited ParentSession: %q", blankMgr.Header().ParentSession)
+	}
+	if blankMgr.ContextState().Model != nil {
+		t.Fatalf("blank tab without model wrote model_change: %+v", blankMgr.ContextState().Model)
+	}
+	for _, entry := range blankMgr.ActiveBranch() {
+		if entry.Type == pisession.TypeCustom && entry.CustomType == "hoshi:tab" {
+			var parsed struct {
+				Data map[string]string `json:"data"`
+			}
+			if err := json.Unmarshal(entry.Raw, &parsed); err != nil {
+				t.Fatal(err)
+			}
+			if parsed.Data["parentSession"] != "" || parsed.Data["parentLeaf"] != "" {
+				t.Fatalf("blank tab inherited parent metadata: %+v", parsed.Data)
+			}
+		}
+	}
+}

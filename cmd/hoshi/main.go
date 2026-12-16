@@ -337,7 +337,12 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		}
 		return 0
 	}
-	a := &app{cfg: cfg, history: h, prefs: p, lang: lang, backend: backend, out: out, editor: editor, interactive: interactive}
+	tabDraft := os.Getenv("HOSHI_TAB_CHILD") == "1" && os.Getenv("HOSHI_TAB_DRAFT") == "true" && tabEnabled()
+	_ = os.Unsetenv("HOSHI_TAB_DRAFT")
+	if tabDraft {
+		h.Enabled = false // Draft commands can update the in-memory session.
+	}
+	a := &app{cfg: cfg, history: h, prefs: p, lang: lang, backend: backend, out: out, editor: editor, interactive: interactive, tabDraft: tabDraft}
 	defer func() {
 		if a.downloads != nil {
 			a.downloads.Close()
@@ -388,7 +393,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		return 0
 	}
 	a.editor.Suggest = a.commandSuggestions
-	if interactive && outputIsFile && term.IsTerminal(int(outputFile.Fd())) && !manageModels && !startup.selectsSession() && !startup.noSession && startup.name == "" && len(positionals) == 0 && os.Getenv("TERM") != "dumb" {
+	if interactive && outputIsFile && term.IsTerminal(int(outputFile.Fd())) && !tabDraft && !manageModels && !startup.selectsSession() && !startup.noSession && startup.name == "" && len(positionals) == 0 && os.Getenv("TERM") != "dumb" {
 		a.color = os.Getenv("NO_COLOR") == ""
 		a.editor.Color = a.color
 		proceed, welcomeErr := a.startupWelcome(model, opt.Model != "")
@@ -577,6 +582,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		a.markdown = newReplyRenderer(width)
 	}
 	a.editor.IsTransientCommand = transientUICommand
+	a.editor.DeferSubmissionEcho = func() bool { return a.tabDraft }
 	a.editor.Transcript = func(width int) string {
 		if a.chatWindow != nil {
 			return a.chatWindow.Transcript(width)
@@ -654,6 +660,11 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		_, handled := a.handleHotkey(k)
 		return handled
 	}
+	themeCtx, stopTheme := context.WithCancel(context.Background())
+	defer stopTheme()
+	themeReceiver := startTabThemeReceiver(themeCtx)
+	a.editor.LiveTranscript = themeReceiver != nil
+	a.editor.OnThemeTick = func() bool { return themeReceiver.apply(a) }
 	a.editor.OnIdle = a.pollBackground
 	a.editor.ContextDetails = a.contextDetails
 	a.editor.ModelDetails = a.modelDetails
@@ -809,6 +820,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		}
 		if errors.Is(e, terminal.ErrInterrupted) {
 			a.draft = nil
+			a.draftInline = nil
 			continue
 		}
 		if e != nil {
@@ -842,6 +854,8 @@ type app struct {
 	printErrors      io.Writer
 	editor           *terminal.Editor
 	draft            []terminal.Part
+	draftInline      *draftInlineImages
+	tabDraft         bool
 	markdown         *replyMarkdown
 	replySize        func() (int, int)
 	color            bool
@@ -1279,19 +1293,23 @@ func (a *app) paste() (chat.Image, error) {
 
 func (a *app) dispatch(parts []terminal.Part) bool {
 	a.requestFailed = false
-	unlockTurn, lockErr := a.tabTurnLock()
-	if lockErr != nil {
-		a.draft = parts
-		a.requestFailed = true
-		a.problem(lockErr)
-		return true
+	if !a.tabDraft {
+		unlockTurn, lockErr := a.tabTurnLock()
+		if lockErr != nil {
+			a.draft = parts
+			a.requestFailed = true
+			a.problem(lockErr)
+			return true
+		}
+		defer unlockTurn()
 	}
-	defer unlockTurn()
 	if len(parts) == 1 && parts[0].FromReader && a.editor != nil && !strings.HasPrefix(strings.TrimSpace(parts[0].Text), "/skill:") {
 		a.draft = a.editor.TakeReaderDraft()
 		a.editor.RememberCommand(parts[0].Text)
 		return a.command(parts[0].Text)
 	}
+	cachedInline := a.draftInline
+	a.draftInline = nil
 	var text, searchText strings.Builder
 	var imgs []chat.Image
 	var pending []terminal.Part
@@ -1339,6 +1357,9 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 			transient = transient || part.Transient
 		}
 		if a.editor != nil && !transient {
+			if a.tabDraft {
+				a.problem(a.editor.EchoSubmission(parts))
+			}
 			a.editor.RememberCommand(msg)
 		}
 		keepRunning := a.command(msg)
@@ -1356,14 +1377,6 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		a.requestFailed = true
 		return true
 	}
-	a.tabReport("running")
-	defer func() {
-		if a.requestFailed {
-			a.tabReport("failed")
-		} else {
-			a.tabReport("idle")
-		}
-	}()
 	a.draft = parts
 	if !a.literalInput && !hasPaste && strings.HasPrefix(msg, "//") {
 		msg = msg[1:]
@@ -1374,24 +1387,19 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		return true
 	}
 	beforeInlineImages := msg
-	if !a.literalInput && strings.TrimSpace(msg) != "" {
-		rewritten, inlineImgs, imgErr := a.extractInlineImages(msg)
+	var inlineImages []chat.Image
+	if cachedInline != nil && cachedInline.original == msg {
+		msg, inlineImages = cachedInline.rewritten, cachedInline.images
+	} else if !a.literalInput && strings.TrimSpace(msg) != "" {
+		var imgErr error
+		msg, inlineImages, imgErr = a.extractInlineImages(msg)
 		if imgErr != nil {
 			a.problem(imgErr)
 			a.requestFailed = true
 			return true
 		}
-		if len(inlineImgs) > 0 {
-			msg = rewritten
-			for _, img := range inlineImgs {
-				a.imageStatus(fmt.Sprintf(
-					a.tr("已附加图片：%s (%d×%d · %.1f KiB)", "Attached image: %s (%d×%d · %.1f KiB)", "画像を添付：%s (%d×%d · %.1f KiB)"),
-					img.Name, img.Width, img.Height, float64(len(img.Data))/1024,
-				))
-				imgs = append(imgs, img)
-			}
-		}
 	}
+	imgs = append(imgs, inlineImages...)
 	if len(imgs) > 0 && a.textOnly() {
 		a.problem(a.imageBlocked())
 		a.requestFailed = true
@@ -1406,6 +1414,41 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		a.requestFailed = true
 		return true
 	}
+	if a.tabDraft {
+		if len(inlineImages) > 0 {
+			a.draftInline = &draftInlineImages{original: beforeInlineImages, rewritten: msg, images: inlineImages}
+		}
+		if err := a.activateDraftTab(); err != nil {
+			a.problem(fmt.Errorf("%s: %w", a.tr("标签页初始化失败，草稿已保留，可重新发送", "Tab initialization failed. Draft kept for retry", "タブの初期化に失敗しました。下書きから再送できます"), err))
+			a.requestFailed = true
+			return true
+		}
+		unlockTurn, err := a.tabTurnLock()
+		if err != nil {
+			a.problem(err)
+			a.requestFailed = true
+			return true
+		}
+		defer unlockTurn()
+		a.draftInline = nil
+		if a.editor != nil {
+			a.problem(a.editor.EchoSubmission(parts))
+		}
+	}
+	for _, img := range inlineImages {
+		a.imageStatus(fmt.Sprintf(
+			a.tr("已附加图片：%s (%d×%d · %.1f KiB)", "Attached image: %s (%d×%d · %.1f KiB)", "画像を添付：%s (%d×%d · %.1f KiB)"),
+			img.Name, img.Width, img.Height, float64(len(img.Data))/1024,
+		))
+	}
+	a.tabReport("running")
+	defer func() {
+		if a.requestFailed {
+			a.tabReport("failed")
+		} else {
+			a.tabReport("idle")
+		}
+	}()
 	var history []chat.Pair
 	for _, t := range a.session.Turns[min(max(a.session.ContextStart, 0), len(a.session.Turns)):] {
 		if (t.Status == "complete" || t.Status == "interrupted") && strings.TrimSpace(t.User) != "" && strings.TrimSpace(t.Assistant) != "" {
@@ -2389,7 +2432,7 @@ func (a *app) browseExternalPi() bool {
 		a.refreshExternalPi()
 		return a.tr("Pi 会话只读 · Space 菜单 fork · q 或 Ctrl+D 退出\n\n", "Pi session read-only · Space menu to fork · q or Ctrl+D to quit\n\n", "Pi セッションは読み取り専用 · Space メニューから fork · q または Ctrl+D で終了\n\n") + a.browseTranscript(width)
 	})
-	a.editor.LiveTranscript = false
+	a.editor.LiveTranscript = tabEnabled()
 	a.editor.ReadOnlyComposer = ""
 	command := a.editor.ReaderCommand
 	a.editor.ReaderCommand = ""
@@ -2475,7 +2518,7 @@ func (a *app) pickSession(title string, sessions []store.Session, deleting ...bo
 			a.problem(errors.New("cannot fork a session without a Pi transcript"))
 			return store.Session{}, false
 		}
-		a.problem(a.tabAction("fork", &selected))
+		a.problem(a.tabAction("fork", &selected, true))
 		return store.Session{}, false
 	}
 	if selected.ExternalPi {
@@ -3157,7 +3200,7 @@ func (a *app) command(msg string) bool {
 			for i, name := range names {
 				labels[i] = fmt.Sprintf("%s · %s", name, a.themeLabel(name))
 			}
-			idx, err := a.editor.SelectSetting(a.tr("配色主题", "Color theme", "カラーテーマ")+" · "+a.cfg.Theme, labels, slices.Index(names, a.cfg.Theme))
+			idx, err := a.editor.SelectSetting(a.tr("配色主题", "Color theme", "カラーテーマ")+" · "+theme.Current().Name, labels, slices.Index(names, theme.Current().Name))
 			if err != nil || idx < 0 || idx >= len(names) {
 				break
 			}
@@ -3169,15 +3212,22 @@ func (a *app) command(msg string) bool {
 			break
 		}
 		palette, _ := theme.Lookup(choice)
-		if err := a.prefs.UpdateRuntimePreferences(func(p *store.RuntimePreferences) error {
-			p.Theme = palette.Name
-			return nil
-		}); err != nil {
-			a.problem(err)
-			break
+		if !tabEnabled() {
+			if err := a.prefs.UpdateRuntimePreferences(func(p *store.RuntimePreferences) error {
+				p.Theme = palette.Name
+				return nil
+			}); err != nil {
+				a.problem(err)
+				break
+			}
 		}
 		theme.SetTheme(palette)
 		a.cfg.Theme = palette.Name
+		if tabEnabled() {
+			if err := sendTabEvent(tabEvent{Action: "theme", Status: palette.Name}); err != nil {
+				a.problem(fmt.Errorf("tab theme synchronization: %w", err))
+			}
+		}
 		a.line(a.tr("配色主题：", "Color theme: ", "カラーテーマ：") + palette.Name)
 		a.repaintFrame()
 		if a.editor != nil {
