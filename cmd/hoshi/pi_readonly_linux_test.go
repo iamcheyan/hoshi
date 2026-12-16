@@ -3,7 +3,9 @@
 package main
 
 import (
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -14,6 +16,90 @@ import (
 	"github.com/iamcheyan/hoshi/internal/terminal"
 	"golang.org/x/sys/unix"
 )
+
+func TestSessionPTYComposerAboveStatus(t *testing.T) {
+	tmux, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Skip("tmux unavailable")
+	}
+	root := t.TempDir()
+	home, work := filepath.Join(root, "home"), filepath.Join(root, "work")
+	for _, dir := range []string{home, work} {
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	binary := filepath.Join(root, "hoshi")
+	if out, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	piPath := filepath.Join(work, "pi.jsonl")
+	source := fmt.Sprintf("{\"type\":\"session\",\"version\":3,\"id\":\"external\",\"cwd\":%q,\"timestamp\":\"2026-01-01T00:00:00.000Z\"}\n"+
+		"{\"type\":\"message\",\"id\":\"u\",\"parentId\":null,\"timestamp\":\"2026-01-01T00:00:00.000Z\",\"message\":{\"role\":\"user\",\"content\":\"Pi layout fixture\"}}\n", work)
+	if err := os.WriteFile(piPath, []byte(source), 0400); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, path, composer, status string
+	}{
+		{"pi-read-only", piPath, "Read-only: cannot modify Pi session", "no-model"},
+		{"hoshi", filepath.Join(work, "hoshi.jsonl"), "Ask a question or describe a task", "layout-fixture"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			socket := filepath.Join(root, tc.name+".sock")
+			run := func(args ...string) ([]byte, error) {
+				cmd := exec.Command(tmux, append([]string{"-S", socket}, args...)...)
+				cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "TERM=xterm-256color",
+					"PI_CODING_AGENT_DIR=" + filepath.Join(home, "pi"), "GIT_CONFIG_NOSYSTEM=1"}
+				return cmd.CombinedOutput()
+			}
+			mustRun := func(args ...string) string {
+				t.Helper()
+				out, err := run(args...)
+				if err != nil {
+					t.Fatalf("tmux %v: %v\n%s", args, err, out)
+				}
+				return string(out)
+			}
+			t.Cleanup(func() { _, _ = run("kill-server") })
+			mustRun("-f", "/dev/null", "new-session", "-d", "-x", "100", "-y", "24", "-c", work,
+				binary, "--no-tabs", "--session", tc.path, "--lang", "en", "--provider", "openai",
+				"--endpoint", "http://127.0.0.1:1/v1/chat/completions", "--model", "layout-fixture")
+			check := func(width, height int, composer, search string) {
+				t.Helper()
+				var screen string
+				for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+					screen = mustRun("capture-pane", "-p")
+					rows := strings.Split(strings.TrimSuffix(screen, "\n"), "\n")
+					if len(rows) == height && strings.Contains(rows[height-1], tc.status) &&
+						strings.Contains(rows[height-2], composer) && strings.Count(screen, composer) == 1 &&
+						strings.Contains(rows[height-3], search) {
+						return
+					}
+				}
+				t.Errorf("at %dx%d, expected composer %q directly above the status bar (search %q):\n%s", width, height, composer, search, screen)
+			}
+			check(100, 24, tc.composer, "")
+			for _, size := range [][2]int{{48, 14}, {144, 26}, {144, 38}} {
+				mustRun("resize-window", "-x", strconv.Itoa(size[0]), "-y", strconv.Itoa(size[1]))
+				check(size[0], size[1], tc.composer, "")
+			}
+			if tc.path == piPath {
+				mustRun("send-keys", "-l", "/fixture")
+				check(144, 38, tc.composer, "/fixture  1/1")
+				mustRun("send-keys", "Enter", "Enter")
+				check(144, 38, "> "+tc.composer, "")
+			} else {
+				mustRun("send-keys", "i")
+				mustRun("send-keys", "-l", "editable draft")
+				check(144, 38, "editable draft", "")
+			}
+		})
+	}
+	if got, err := os.ReadFile(piPath); err != nil || string(got) != source {
+		t.Fatalf("Pi fixture changed: %v", err)
+	}
+}
 
 func TestExternalPiPTYMenuCleanAndBlockedModel(t *testing.T) {
 	master, err := unix.Open("/dev/ptmx", unix.O_RDWR|unix.O_NOCTTY, 0)

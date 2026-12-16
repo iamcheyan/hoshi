@@ -436,15 +436,23 @@ redraw:
 			}
 		}
 		topRows, bodyRows := 0, height-len(footer)
+		ownsComposer := readOnlyComposer && e.InAltScreen && !fullscreenReading
 		if e.InAltScreen && !fullscreenReading {
 			if s := e.activeScreen; resizeComposer != nil && s != nil && (s.lastWidth != w || s.lastHeight != height) {
 				if err := resizeComposer(); err != nil {
 					return err
 				}
 			}
+			if ownsComposer && (e.anchor.width != w || e.anchor.height != height) {
+				e.PaintBottom()
+			}
 			if top, bottom := e.BodyRegion(); top > 0 && bottom >= top {
+				if ownsComposer {
+					// Use the reserved composer rows so the prompt meets the footer.
+					bottom += e.anchor.composer
+				}
 				topRows, bodyRows = top-1, min(height, bottom)-top+1
-			} else if e.ComposerRows > 0 {
+			} else if e.ComposerRows > 0 && !ownsComposer {
 				bodyRows = height - e.ComposerRows
 			}
 			bodyRows = max(1, bodyRows)
@@ -458,7 +466,7 @@ redraw:
 			visible--
 		}
 		searchShown := v.searchEditing || v.searchQuery != ""
-		if searchShown && fullscreenReading && bodyRows > 1 {
+		if (searchShown && fullscreenReading || ownsComposer && v.searchEditing) && visible > 1 {
 			visible--
 		}
 		if ((!e.InAltScreen && !fullscreenReading) || notice != "") && visible > 1 {
@@ -634,7 +642,9 @@ redraw:
 		}
 		previous, previousTop = lines, topRows
 		searchRow := height
-		if e.InAltScreen && !fullscreenReading && e.ComposerRows > 0 {
+		if ownsComposer {
+			searchRow = topRows + max(1, bodyRows-1)
+		} else if e.InAltScreen && !fullscreenReading && e.ComposerRows > 0 {
 			searchRow = min(height, topRows+bodyRows+1)
 		}
 		if v.searchEditing || (v.searchQuery != "" && (!e.InAltScreen || fullscreenReading)) {
