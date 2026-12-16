@@ -352,11 +352,6 @@ func (c *tabController) setMessage(id, message string) {
 	c.mu.Unlock()
 }
 
-func (c *tabController) fail(id string, err error) {
-	_ = c.state.Update(id, func(t *tabstate.Tab) error { t.Status = tabstate.StatusFailed; t.LastError = err.Error(); return nil })
-	c.setMessage(id, err.Error())
-}
-
 func (c *tabController) initialize(id string, run func(context.Context) error) {
 	c.mu.Lock()
 	if c.closing || c.initializing[id] != nil || c.sessions[id] != nil {
@@ -514,8 +509,16 @@ func tabStartupHarness(args []string) string {
 
 func (c *tabController) launch(id string) error { return c.launchWithContext(c.ctx, id, true) }
 
-func (c *tabController) launchStartup(id string) error {
-	return c.launchWithContext(c.ctx, id, false)
+func (c *tabController) launchStartup(t tabstate.Tab) {
+	// Let terminals attach while sessions are prepared and child PTYs start.
+	c.initialize(t.ID, func(ctx context.Context) error {
+		if t.DraftSource == "" && t.SessionPath == "" && t.Worktree == c.root {
+			if _, err := c.preparePendingTab(ctx, t); err != nil {
+				return err
+			}
+		}
+		return c.launchWithContext(ctx, t.ID, false)
+	})
 }
 
 func (c *tabController) launchWithContext(ctx context.Context, id string, internal bool) error {
@@ -561,15 +564,17 @@ func (c *tabController) launchWithContext(ctx context.Context, id string, intern
 			return e
 		}
 	}
-	source, err := store.OpenPiPath(t.SessionPath)
+	// Validate the target here. The child opens it for writing and owns any
+	// migration, so a locked transcript cannot keep the workspace owner alive.
+	source, err := pisession.OpenReadOnly(t.SessionPath)
 	if err != nil {
 		return err
 	}
-	if source.Pi == nil || canonicalProjectPath(source.Pi.CWD()) != canonicalProjectPath(t.Worktree) {
+	if canonicalProjectPath(source.CWD()) != canonicalProjectPath(t.Worktree) {
 		return errors.New("tab session workspace does not match its worktree")
 	}
 	if t.Leaf != "" {
-		if err = source.Pi.Branch(t.Leaf); err != nil {
+		if err = source.Branch(t.Leaf); err != nil {
 			return fmt.Errorf("tab session checkpoint is missing: %w", err)
 		}
 	}
@@ -745,27 +750,19 @@ func serveTabHost(parent context.Context, a *app, args []string, root, dir strin
 	go server.Serve(listener)
 	defer server.Close()
 	if len(saved.Tabs) == 0 {
-		t := tabstate.Tab{Name: "Main", Worktree: root, Settings: tabstate.Settings{Model: a.session.Model, Harness: a.harnessMode()}, Status: tabstate.StatusInitializing}
+		t := tabstate.Tab{
+			Name: "Main", Worktree: root, Status: tabstate.StatusInitializing,
+			Settings: tabstate.Settings{Provider: piProviderForSettings(a.cfg), Model: a.session.Model, Harness: a.harnessMode()},
+		}
 		if err = state.Add(&t); err != nil {
 			return err
 		}
 		c.active = t.ID
-		a.session = store.Session{Model: t.Settings.Model}
-		path, e := a.prepareTabSession(ctx, a.session, root, "", c.sessionDir(root), false)
-		if e != nil {
-			return e
-		}
-		if e = state.Update(t.ID, func(x *tabstate.Tab) error { x.SessionPath = path; x.Status = tabstate.StatusIdle; return nil }); e != nil {
-			return e
-		}
-		t.SessionPath = path
 		saved.Tabs = append(saved.Tabs, t)
 	}
 	for _, t := range saved.Tabs {
-		if t.Open && (t.DraftSource != "" || (t.Worktree != "" && t.SessionPath != "")) {
-			if err = c.launchStartup(t.ID); err != nil {
-				c.fail(t.ID, err)
-			}
+		if t.Open && (t.DraftSource != "" || t.Worktree == root || t.Worktree != "" && t.SessionPath != "") {
+			c.launchStartup(t)
 			if c.active == "" {
 				c.active = t.ID
 				_ = state.Select(t.ID)
@@ -778,9 +775,7 @@ func serveTabHost(parent context.Context, a *app, args []string, root, dir strin
 			_ = state.Reopen(ts[0].ID)
 			_ = state.Select(ts[0].ID)
 			c.active = ts[0].ID
-			if err = c.launchStartup(ts[0].ID); err != nil {
-				c.fail(ts[0].ID, err)
-			}
+			c.launchStartup(ts[0])
 		}
 	}
 	defer func() {

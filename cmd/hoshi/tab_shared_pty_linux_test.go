@@ -4,14 +4,87 @@ package main
 
 import (
 	"encoding/hex"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/gofrs/flock"
+	"github.com/iamcheyan/hoshi/internal/tabstate"
 )
+
+func TestSharedTabFrontendAttachesWhileRestoringPTY(t *testing.T) {
+	p := newDraftTabPTY(t, "http://127.0.0.1:1")
+	path := filepath.Join(p.sessions, "legacy.jsonl")
+	p.write(path, fmt.Sprintf(`{"type":"session","version":2,"id":"legacy","cwd":%q,"timestamp":"2026-01-01T00:00:00.000Z"}`+"\n"+
+		`{"type":"custom","id":"owned","parentId":null,"customType":"hoshi:session"}`+"\n", p.work))
+	if err := p.state.Add(&tabstate.Tab{Name: "Main", Worktree: p.work, SessionPath: path}); err != nil {
+		t.Fatal(err)
+	}
+	// Writable recovery migrates this transcript under an exclusive lock.
+	lock := flock.New(path)
+	if err := lock.Lock(); err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	startLocked := func() {
+		p.mustRun("-f", "/dev/null", "new-session", "-d", "-x", "100", "-y", "30", "-c", p.work,
+			p.binary, "--session-dir", p.sessions)
+		p.waitScreen("workspace attaches while transcript migration is blocked", func(screen string) bool {
+			pending, _ := filepath.Glob(filepath.Join(p.sessions, ".hoshi-session-*"))
+			return len(pending) > 0 && strings.Contains(screen, "Main") && !strings.Contains(screen, "draft-fixture")
+		})
+	}
+	startLocked()
+	p.keys("M-q")
+	endpoint := filepath.Join(p.dir, "home", "state", "hoshi", "tabs", "workspaces", tabKey(p.work), "frontend.json")
+	for deadline := time.Now().Add(4 * time.Second); ; time.Sleep(40 * time.Millisecond) {
+		if _, err := os.Stat(endpoint); errors.Is(err, os.ErrNotExist) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("owner did not exit while the transcript was locked")
+		}
+	}
+	startLocked()
+	if err := lock.Unlock(); err != nil {
+		t.Fatal(err)
+	}
+	p.waitText("draft-fixture")
+	p.keys("M-q")
+}
+
+func TestSharedTabFrontendAttachesWhileCreatingMainPTY(t *testing.T) {
+	strace, err := exec.LookPath("strace")
+	if err != nil {
+		t.Skip("strace unavailable")
+	}
+	const delay = "inject=mkdirat:delay_enter=5s"
+	if out, err := exec.Command(strace, "-o", os.DevNull, "-e", delay, "true").CombinedOutput(); err != nil {
+		t.Skipf("strace injection unavailable: %v: %s", err, out)
+	}
+	p := newDraftTabPTY(t, "http://127.0.0.1:1")
+	if err := os.Remove(p.sessions); err != nil {
+		t.Fatal(err)
+	}
+	// Only delay creation of the new session directory, after Main is recorded.
+	p.mustRun("-f", "/dev/null", "new-session", "-d", "-x", "100", "-y", "30", "-c", p.work,
+		strace, "-f", "-o", filepath.Join(p.dir, "startup.trace"), "-P", p.sessions, "-e", delay,
+		p.binary, "--session-dir", p.sessions)
+	p.waitText("Main")
+	if _, err := os.Stat(p.sessions); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("workspace attached after the session directory was created: stat error = %v", err)
+	}
+	p.waitText("draft-fixture")
+	p.keys("M-q")
+}
 
 func TestSharedTabFrontendsPTY(t *testing.T) {
 	requests := make(chan struct{}, 8)
