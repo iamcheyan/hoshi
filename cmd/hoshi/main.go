@@ -871,6 +871,18 @@ func run(args []string, in *os.File, out, stderr io.Writer) (exitCode int) {
 	a.editor.VimMode = cfg.VimMode
 	policy := terminal.DefaultBrowserPolicy()
 	a.editor.BrowserPolicy = &policy
+	privateInbox, privateResults := a.startPrivatePrompts(themeCtx)
+	var privateTask privatePrompt
+	if privateInbox != nil {
+		a.editor.PrivatePromptReady = func() bool {
+			select {
+			case privateTask = <-privateInbox:
+				return true
+			default:
+				return false
+			}
+		}
+	}
 	a.editor.PaintBottom()
 	for {
 		if a.session.ExternalPi {
@@ -885,6 +897,19 @@ func run(args []string, in *os.File, out, stderr io.Writer) (exitCode int) {
 		}
 		a.tabReport("idle")
 		parts, e := a.editor.Read(a.draft, a.paste, func(e error) { a.problem(e) })
+		if errors.Is(e, terminal.ErrPrivatePrompt) {
+			keepRunning := a.dispatchPrivate(privateTask)
+			if len(a.draft) == 1 && a.draft[0].Text == privateTask.Text && a.draft[0].Transient {
+				a.draft, a.draftInline = nil, nil
+			}
+			privateResults <- privateResult{privateTask.ID, a.requestFailed}
+			if !keepRunning {
+				showResumeHint = true
+				return 0
+			}
+			a.editor.PaintBottom()
+			continue
+		}
 		if errors.Is(e, io.EOF) {
 			showResumeHint = true
 			return 0
@@ -932,6 +957,7 @@ type app struct {
 	color            bool
 	requestFailed    bool
 	literalInput     bool
+	privateDispatch  bool
 	branch           string
 	branchAt         time.Time
 	indexMu          sync.Mutex
@@ -1580,6 +1606,7 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		restoreInput, err := a.editor.BeginBusyInput()
 		if err != nil {
 			cancel()
+			a.requestFailed = true
 			a.problem(err)
 			return true
 		}
@@ -2336,8 +2363,10 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		}
 	} else if status == "interrupted" && answerShown {
 		a.draft = nil
-	} else {
+	} else if !a.privateDispatch {
 		a.draft = parts
+	} else {
+		a.draft = nil
 	}
 	if interrupted {
 		if queued := a.restoreQueuedParts(); len(queued) > 0 {

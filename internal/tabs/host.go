@@ -66,6 +66,8 @@ type host struct {
 	inputNotice                   string
 	writeInput                    func(*Session, []byte)
 	skipClipboard                 bool
+	allowClipboard                func(string) bool
+	privateView                   func(View, []string) bool
 	contentWidth, contentHeight   int
 	mouseSession                  *Session
 	mouseButtons                  uint8
@@ -779,7 +781,7 @@ func (h *host) draw(out io.Writer) error {
 		for _, v := range h.views {
 			if v.Session != nil {
 				clipboard := v.Session.takeClipboard()
-				if v.ID == h.active && v.Open && len(clipboard) > 0 {
+				if v.ID == h.active && v.Open && len(clipboard) > 0 && (h.allowClipboard == nil || h.allowClipboard(v.ID)) {
 					if _, err := out.Write(clipboard); err != nil {
 						return err
 					}
@@ -851,6 +853,7 @@ func (h *host) draw(out io.Writer) error {
 			}
 			rows[y] = paint(role, line)
 		}
+	case v != nil && h.privateView != nil && h.privateView(*v, rows):
 	case v != nil && v.Session != nil:
 		body := strings.Split(strings.ReplaceAll(v.Session.render(), "\r\n", "\n"), "\n")
 		for y := 1; y < h.height && y-1 < len(body); y++ {

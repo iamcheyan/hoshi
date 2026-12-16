@@ -21,11 +21,12 @@ type Shared struct {
 	token    string
 	peers    map[*frontend]struct{}
 	focused  *frontend
+	native   map[*Session]*frontend
 	size     frontendSize
 }
 
 func NewShared(listener net.Listener, token string) *Shared {
-	return &Shared{listener: listener, token: token, peers: make(map[*frontend]struct{})}
+	return &Shared{listener: listener, token: token, peers: make(map[*frontend]struct{}), native: make(map[*Session]*frontend)}
 }
 
 // FrontendCount is available to the controller during Run.
@@ -42,17 +43,62 @@ func (s *Shared) Close() {
 	}
 }
 
+// FrontendController routes child UI requests back to the native input owner.
+type FrontendController interface {
+	TakeActions() []ChildAction
+}
+
+type ChildAction struct{ Source, Action, Target string }
+
+// PrivateComposer is implemented by workspace hosts with a structured,
+// non-PTY submission path for secondary windows.
+type PrivateComposer interface {
+	SubmitPrompt(id string, session *Session, text string) (<-chan error, error)
+	Transcript(id string, session *Session) string
+}
+
 type frontendController struct {
 	Controller
-	detached bool
+	active                string
+	initialized, detached bool
+}
+
+func (c *frontendController) Views() ([]View, string) {
+	views, fallback := c.Controller.Views()
+	return c.reconcile(views, fallback)
+}
+
+func (c *frontendController) reconcile(views []View, fallback string) ([]View, string) {
+	if !c.initialized {
+		c.active, c.initialized = fallback, true
+	}
+	for _, v := range views {
+		if v.Open && v.ID == c.active {
+			return views, c.active
+		}
+	}
+	c.active = ""
+	for _, v := range views {
+		if v.Open {
+			c.active = v.ID
+			break
+		}
+	}
+	return views, c.active
 }
 
 func (c *frontendController) Action(action, id string) {
 	if action == "quit" {
 		c.detached = true
 	}
-	if !c.detached {
-		c.Controller.Action(action, id)
+	if c.detached {
+		return
+	}
+	c.Controller.Action(action, id)
+	if action == "select" {
+		c.active = id
+	} else if action == "new" || action == "fork" {
+		_, c.active = c.Controller.Views()
 	}
 }
 
@@ -73,6 +119,8 @@ type frontend struct {
 	end        chan []byte
 	done       chan struct{}
 	writes     []tabInput
+	shared     *Shared
+	drafts     map[string]*privateDraft
 }
 
 type tabInput struct {
@@ -86,7 +134,7 @@ func (p *frontend) consume(flush bool) {
 }
 
 func (p *frontend) appendInput(session *Session, data []byte) {
-	if p.controller.detached {
+	if p.controller.detached || p.privateInput(session, data) {
 		return
 	}
 	if n := len(p.writes); n > 0 && p.writes[n-1].session == session {
@@ -227,13 +275,18 @@ func (s *Shared) Run(ctx context.Context, controller Controller) error {
 			case frameAttach:
 				size, _ := decodeSize(event.data)
 				peer.controller.Controller = controller
-				peer.host = host{controller: &peer.controller, writeInput: peer.appendInput}
+				peer.shared = s
+				peer.drafts = make(map[string]*privateDraft)
+				peer.host = host{controller: &peer.controller, writeInput: peer.appendInput, privateView: peer.privateView}
 				s.peers[peer] = struct{}{}
 				s.StartupLog.Number("owner.frontend.attached", "count", s.FrontendCount())
 				s.resize(peer, size, controller)
 				peer.out <- frontendFrame{kind: frameReady}
 				if s.focused == nil {
 					s.focused = peer
+				}
+				if v := peer.host.selected(); v != nil {
+					peer.claim(v.Session)
 				}
 			case frameEnd:
 				s.detach(peer, nil)
@@ -269,9 +322,29 @@ func (s *Shared) Run(ctx context.Context, controller Controller) error {
 				break
 			}
 			views, active := controller.Views()
+			if source, ok := controller.(FrontendController); ok {
+				for _, action := range source.TakeActions() {
+					for peer := range s.peers {
+						if !peer.ownsTab(action.Source) {
+							continue
+						}
+						if action.Action == "list" && peer.controller.active == action.Source {
+							peer.host.views, peer.host.active = peer.controller.reconcile(views, active)
+							peer.host.openList()
+						} else if action.Target != "" && peer.controller.active == action.Source {
+							peer.controller.active = action.Target
+						}
+					}
+				}
+			}
 			live := make(map[*Session]struct{}, len(views))
 			for _, v := range views {
 				live[v.Session] = struct{}{}
+			}
+			for session := range s.native {
+				if _, ok := live[session]; !ok {
+					delete(s.native, session)
+				}
 			}
 			for session, queue := range inputs {
 				if _, ok := live[session]; !ok {
@@ -288,8 +361,10 @@ func (s *Shared) Run(ctx context.Context, controller Controller) error {
 			requested, ok := controller.(ListRequester)
 			openList := ok && requested.TakeList()
 			for peer := range s.peers {
-				peer.host.views, peer.host.active = views, active
+				peer.host.views, peer.host.active = peer.controller.reconcile(views, active)
+				peer.pollDrafts()
 				peer.host.skipClipboard = peer != s.focused
+				peer.host.allowClipboard = peer.ownsTab
 				if openList && peer == s.focused {
 					peer.host.openList()
 				}
@@ -318,6 +393,12 @@ func (s *Shared) detach(peer *frontend, message []byte) {
 		return
 	}
 	delete(s.peers, peer)
+	for session, owner := range s.native {
+		if owner == peer {
+			// Do not expose a disconnected terminal's draft or approval state.
+			s.native[session] = nil
+		}
+	}
 	s.StartupLog.Number("owner.frontend.detached", "count", s.FrontendCount())
 	if s.focused == peer {
 		s.focused = nil
@@ -331,7 +412,7 @@ func (s *Shared) resize(peer *frontend, size frontendSize, controller Controller
 		return
 	}
 	h.width, h.height, h.rows = size.width, size.height, nil
-	h.views, h.active = controller.Views()
+	h.views, h.active = peer.controller.Views()
 	h.bar()
 	h.clampListOffset()
 }

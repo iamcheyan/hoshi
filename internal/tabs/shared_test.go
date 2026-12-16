@@ -163,7 +163,7 @@ func TestSharedStopsAfterLastFrontendDetaches(t *testing.T) {
 	}
 }
 
-func TestSharedInputUsesLatestTabSelection(t *testing.T) {
+func TestSharedInputStaysWithWindowSelection(t *testing.T) {
 	for _, test := range []struct{ name, input string }{{"before redraw", "x"}, {"pending escape at tick", "\x1b"}} {
 		t.Run(test.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -184,12 +184,12 @@ func TestSharedInputUsesLatestTabSelection(t *testing.T) {
 				}
 				synctest.Wait()
 				select {
-				case got := <-firstWrites:
-					t.Fatalf("previous tab received %q", got)
+				case got := <-secondWrites:
+					t.Fatalf("other window's tab received %q", got)
 				default:
 				}
 				select {
-				case got := <-secondWrites:
+				case got := <-firstWrites:
 					if got != test.input {
 						t.Fatalf("active tab received %q, want %q", got, test.input)
 					}

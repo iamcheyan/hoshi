@@ -569,6 +569,21 @@ func (v *ChatWindow) BrowsePosition(width int) (firstRow, totalRows int) {
 	return firstRow, totalRows
 }
 
+// SharedTranscript is a bounded, read-only projection. Unlike the terminal
+// screen it contains no native composer, cursor, or interactive selector.
+func (v *ChatWindow) SharedTranscript(width, limit int) string {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	rows, _ := v.documentWithOptionsLocked(width, nil, true, true)
+	rows = append(rows, v.live...)
+	start, size := len(rows), 0
+	for start > 0 && size+len(rows[start-1])+1 <= limit {
+		start--
+		size += len(rows[start]) + 1
+	}
+	return strings.Join(rows[start:], "\n")
+}
+
 func (v *ChatWindow) Transcript(width int) string {
 	return v.transcript(width, false)
 }
@@ -696,7 +711,7 @@ func (v *ChatWindow) documentWithHeadersLocked(width int, starts *[]int) ([]stri
 	return v.documentWithOptionsLocked(width, starts, v.focusedTools)
 }
 
-func (v *ChatWindow) documentWithOptionsLocked(width int, starts *[]int, focused bool) ([]string, map[int]chatEntry) {
+func (v *ChatWindow) documentWithOptionsLocked(width int, starts *[]int, focused bool, omitControls ...bool) ([]string, map[int]chatEntry) {
 	var rows []string
 	headers := make(map[int]chatEntry)
 	if v.Title != nil {
@@ -825,6 +840,9 @@ func (v *ChatWindow) documentWithOptionsLocked(width int, starts *[]int, focused
 	}
 	if previousActivity && v.partial == "" && len(v.live) > 0 && len(rows) > 0 && rows[len(rows)-1] != "" {
 		rows = append(rows, "")
+	}
+	if len(omitControls) > 0 && omitControls[0] {
+		return rows, headers
 	}
 	if len(v.approvalNotice) > 0 && len(rows) > 0 && rows[len(rows)-1] != "" {
 		rows = append(rows, "")

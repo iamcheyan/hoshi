@@ -40,7 +40,15 @@ The plugin flow first shows each plugin's purpose and installed/enabled state. S
 
 When started interactively in a full-screen terminal with history enabled and a model configured—and without `--no-tabs`, `--no-fullscreen`, `--no-history`, `--no-session`, `hoshi model`, session-selection/name flags, positional arguments, or `TERM=dumb`—Hoshi launches a multi-tab workspace host. Pass `--no-tabs` to stay in the single-session interface.
 
-Each tab runs its own Hoshi child PTY process. New blank tabs and fork tabs open as drafts first and create their isolated Git worktree and session on first submission (or immediately when `/tabfork <task>` supplies an explicit task). Only the active open tab receives keyboard and mouse input; `Ctrl+C` always passes through to the active open child, even while a host overlay is visible. Bracketed paste is forwarded verbatim without triggering host shortcuts and is ignored while a host overlay is open.
+Each tab runs its own Hoshi child PTY process. New blank tabs and fork tabs create their isolated Git worktree and session on first submission (or immediately when `/tabfork <task>` supplies an explicit task). Initial snapshots may wait for a running task in the source checkout; ready tabs can run independently.
+
+Windows opened in the same workspace share the tab list, conversation, running tasks, and theme. Selecting a tab only changes that window. Closing a tab hides it in all windows without stopping the task. Windows viewing the closed tab fall back to an open tab; other windows stay where they are. Reconnecting opens a fresh view of the live workspace, not a restoration of the disconnected window's draft or selection.
+
+The first window to use a tab's native editor keeps its keyboard, mouse, menus, and approvals. Other windows see the conversation and a **Private draft** text composer (up to 64 KiB). Enter submits the text literally: slash commands, file references, and terminal control keys are not interpreted as native input. Backspace deletes the last character; Ctrl+C clears an unsubmitted private draft without interrupting the shared task. A submitted draft is locked until the child reports completion or failure. Private prompts wait in FIFO order for the child to be idle and its native composer empty; they do not steer a running request. The host never automatically retries a failed or uncertain submission. Check the conversation before resubmitting.
+
+If the native window disconnects, its editor is not handed to another window: that could expose a draft or transfer an open approval. The remaining windows can still send private prompts. A pending native draft or modal can prevent those prompts from running; when safe, use `Alt+s` then `Alt+r` to restart the child and establish a fresh editor. This interrupts a running task and discards the old native editor state. Private drafts and pending submissions are in memory, not crash recovery data.
+
+Bracketed paste is handled as a single input and is ignored while a host overlay is open. Ctrl+C still reaches the native child through a host overlay when the window owns that editor.
 
 ### Host shortcuts
 
@@ -52,14 +60,14 @@ Each tab runs its own Hoshi child PTY process. New blank tabs and fork tabs open
 - `Alt+d`: show the current tab's Git diff against its fork baseline in a scrollable overlay.
 - `Alt+s`: stop the current tab's child process (or cancel pending initialization).
 - `Alt+r`: retry initialization or restart a stopped/interrupted tab.
-- `Alt+q`: quit the tab host and close its child processes.
+- `Alt+q`: detach this window, or quit the host and close its children if this is the only window.
 
 ### Mouse and overlays
 
 - Top bar: click the left menu icon to toggle the tab list, click a tab to switch to it, click the active or hovered tab's close icon to hide it, and click `+` on the right to open a new tab.
 - Tab list overlay: move with `Up`/`Down` or `j`/`k` (or mouse wheel), press `Enter` or click a row to select or reopen a closed tab, and press `Esc` to close the overlay.
 - Diff and message overlays: scroll with `Up`/`Down`, `j`/`k`, `PgUp`/`PgDn`, `Space`, `Home`/`End`, `g`/`G`, or the mouse wheel; press `Esc` to dismiss and return focus to the active tab.
-- Mouse clicks and drags below the top bar are forwarded to the active child session.
+- Mouse clicks and drags below the top bar are forwarded only from the tab's native editor window.
 
 ### Tab slash commands
 

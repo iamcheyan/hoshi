@@ -4,6 +4,7 @@ package main
 
 import (
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -87,13 +88,29 @@ func TestSharedTabFrontendAttachesWhileCreatingMainPTY(t *testing.T) {
 }
 
 func TestSharedTabFrontendsPTY(t *testing.T) {
-	requests := make(chan struct{}, 8)
-	release := make(chan struct{}, 1)
+	requests := make(chan string, 8)
+	release := make(chan struct{}, 8)
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests <- struct{}{}
+		var body struct {
+			Messages []struct {
+				Role    string
+				Content json.RawMessage
+			}
+		}
+		if json.NewDecoder(r.Body).Decode(&body) != nil {
+			http.Error(w, "fixture body", 400)
+			return
+		}
+		var text string
+		for _, m := range body.Messages {
+			if m.Role == "user" {
+				_ = json.Unmarshal(m.Content, &text)
+			}
+		}
+		requests <- text
 		select {
 		case <-release:
-			draftPTYReply(w, "shared-live-answer")
+			draftPTYReply(w, "answer-"+text)
 		case <-r.Context().Done():
 		}
 	}))
@@ -141,51 +158,96 @@ func TestSharedTabFrontendsPTY(t *testing.T) {
 	// The attached frontend gets the live owner's model and session without
 	// having to repeat its flags or run first-time setup.
 	start("second", 68)
-	wait("second", "draft-fixture")
-	key("second", "i")
-	// The first terminal's unfinished paste stays private while the other
-	// terminal types. Once complete it arrives as one paste in the shared child.
-	raw("first", "\x1b[200~shared-")
-	key("second", "-l", "unique-")
-	wait("first", "unique-")
-	raw("first", "prompt\x1b[201~")
-	wait("second", "unique-shared-prompt")
-	key("second", "Enter")
-	select {
-	case <-requests:
-	case <-time.After(8 * time.Second):
-		t.Fatal("shared input did not submit a request")
+	wait("second", "Private draft")
+	request := func() string {
+		t.Helper()
+		select {
+		case got := <-requests:
+			return got
+		case <-time.After(8 * time.Second):
+			first, _ := p.run("capture-pane", "-p", "-t", "first")
+			second, _ := p.run("capture-pane", "-p", "-t", "second")
+			t.Fatalf("missing request:\nfirst:\n%s\nsecond:\n%s", first, second)
+			return ""
+		}
 	}
-	// Abruptly removing the first PTY cannot cancel the request or take the
-	// owner and child with it. Reconnect through a fresh PTY before it returns.
+	key("second", "M-n")
+	wait("second", "Ask a question")
+	wait("first", "New")
+	if _, err := p.run("capture-pane", "-p", "-t", "second"); err != nil {
+		t.Fatal(err)
+	}
+	key("second", "Enter")
+	key("second", "-l", "warm-new")
+	wait("second", "warm-new")
+	key("second", "Enter")
+	if got := request(); got != "warm-new" {
+		t.Fatalf("initial new request = %q", got)
+	}
+	release <- struct{}{}
+	wait("second", "answer-warm-new")
+	key("first", "i")
+	key("first", "-l", "main-parallel")
+	key("first", "Enter")
+	key("second", "Enter")
+	key("second", "-l", "new-parallel")
+	wait("second", "new-parallel")
+	key("second", "Enter")
+	a, b := request(), request()
+	if a == b || (a != "main-parallel" && b != "main-parallel") || (a != "new-parallel" && b != "new-parallel") {
+		t.Fatalf("wrong parallel requests: %q, %q", a, b)
+	}
+	key("second", "M-Left")
+	wait("second", "Private draft · running")
+	release <- struct{}{}
+	release <- struct{}{}
+	wait("first", "answer-main-parallel")
+	wait("second", "answer-main-parallel")
+	key("first", "i")
+	key("first", "-l", "native-only")
+	raw("second", "\x1b[200~/quit-private")
+	wait("first", "native-only")
+	raw("second", "\x1b[201~")
+	wait("second", "/quit-private")
+	for name, absent := range map[string]string{"first": "/quit-private", "second": "native-only"} {
+		screen := p.mustRun("capture-pane", "-p", "-t", name)
+		if strings.Contains(screen, absent) {
+			t.Fatalf("%s leaked the other draft", name)
+		}
+	}
+	key("second", "Enter", "Enter")
+	wait("second", "Queued for this tab")
+	key("first", "Enter")
+	if got := request(); got != "native-only" {
+		t.Fatalf("native request = %q", got)
+	}
+	release <- struct{}{}
+	if got := request(); got != "/quit-private" {
+		t.Fatalf("private request = %q", got)
+	}
 	p.mustRun("kill-session", "-t", "=first")
 	start("return", 100)
-	wait("return", "unique-shared-prompt")
+	wait("return", "Private draft · running")
 	p.mustRun("resize-window", "-t", "second", "-x", "53", "-y", "24")
 	release <- struct{}{}
-	wait("second", "shared-live-answer")
-	wait("return", "shared-live-answer")
+	wait("second", "answer-/quit-private")
+	wait("return", "answer-/quit-private")
+	wait("second", "Private draft · Sent")
 	select {
-	case <-requests:
-		t.Fatal("reattaching repeated the active request")
+	case got := <-requests:
+		t.Fatalf("unexpected repeat: %q", got)
 	default:
 	}
-	saved, err := p.state.List(true)
-	if err != nil || len(saved) != 1 {
-		t.Fatalf("frontends did not share one tab: %d, %v", len(saved), err)
-	}
-	key("return", "M-n")
-	wait("second", "New")
-	wait("return", "New")
-	saved, err = p.state.List(false)
-	if err != nil || len(saved) != 2 {
-		t.Fatalf("new tab was not created exactly once: %d, %v", len(saved), err)
-	}
-	key("second", "M-w")
-	wait("return", "shared-live-answer")
-	// Alt+Q only detaches its own frontend while any others are attached.
+	key("return", "M-w")
+	wait("second", "answer-new-parallel")
+	wait("return", "answer-new-parallel")
+	key("second", "M-t")
+	wait("second", "Main [closed]")
+	key("second", "Up", "Enter")
+	wait("second", "answer-/quit-private")
+	wait("return", "answer-new-parallel")
 	key("second", "M-q")
-	wait("return", "shared-live-answer")
+	wait("return", "answer-new-parallel")
 	key("return", "M-q")
 	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(40 * time.Millisecond) {
 		if _, err := p.run("list-sessions"); err != nil {

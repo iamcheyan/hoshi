@@ -40,28 +40,32 @@ type tabEvent struct {
 }
 
 type tabController struct {
-	mu             sync.Mutex
-	themeMu        sync.Mutex
-	themeVersion   uint64
-	themeName      string
-	workers        sync.WaitGroup
-	closing        bool
-	state          *tabstate.Store
-	root           string
-	args           []string
-	exe            string
-	sessions       map[string]*tabs.Session
-	tasks          map[string]string
-	initializing   map[string]context.CancelFunc
-	messages       map[string]string
-	active         string
-	width, height  int
-	quit, showList bool
-	ctx            context.Context
-	addr, token    string
-	events         chan tabEvent
-	sourceApp      *app
-	startupLog     *startupdiag.Log
+	mu                 sync.Mutex
+	themeMu            sync.Mutex
+	themeVersion       uint64
+	themeName          string
+	workers            sync.WaitGroup
+	closing            bool
+	state              *tabstate.Store
+	root               string
+	args               []string
+	exe                string
+	sessions           map[string]*tabs.Session
+	tasks              map[string]string
+	initializing       map[string]context.CancelFunc
+	messages           map[string]string
+	active             string
+	width, height      int
+	quit, showList     bool
+	ctx                context.Context
+	addr, token        string
+	events             chan tabEvent
+	childActions       []tabs.ChildAction
+	privateTabs        map[string]*privateTab
+	privateGenerations map[string]string
+	privateSerial      uint64
+	sourceApp          *app
+	startupLog         *startupdiag.Log
 }
 
 func tabEnabled() bool {
@@ -193,6 +197,8 @@ done:
 					return nil
 				})
 			}
+			c.failPrivate(id)
+			delete(c.privateGenerations, id)
 			delete(c.sessions, id)
 			if err == nil {
 				// A clean child exit is an explicit exit from that tab. Closed
@@ -254,13 +260,54 @@ func (c *tabController) event(ev tabEvent) {
 	switch ev.Action {
 	case "theme":
 		c.setTabTheme(ev.Status)
-	case "fork":
-		c.create(ev, true)
-	case "new", "close", "diff", "list", "first", "last", "prev", "next":
+	case "fork", "new", "list", "first", "last", "prev", "next":
+		var target string
+		switch ev.Action {
+		case "fork", "new":
+			target = c.create(ev, ev.Action == "fork")
+		case "first", "last", "prev", "next":
+			target = c.relativeTab(ev.Action, ev.ID)
+			if target != "" {
+				c.action("select", target, "", "")
+			}
+		}
+		c.childActions = append(c.childActions, tabs.ChildAction{Source: ev.ID, Action: ev.Action, Target: target})
+	case "close", "diff":
 		c.action(ev.Action, ev.ID, ev.Path, ev.Leaf)
 	default:
 	}
 }
+func (c *tabController) TakeActions() []tabs.ChildAction {
+	actions := c.childActions
+	c.childActions = nil
+	return actions
+}
+
+func (c *tabController) relativeTab(action, from string) string {
+	open, err := c.state.List(false)
+	if err != nil || len(open) == 0 {
+		return ""
+	}
+	index := 0
+	for i, t := range open {
+		if t.ID == from {
+			index = i
+			break
+		}
+	}
+	switch action {
+	case "first":
+		index = 0
+	case "last":
+		index = len(open) - 1
+	case "prev":
+		index = (index + len(open) - 1) % len(open)
+	case "next":
+		index = (index + 1) % len(open)
+	}
+	return open[index].ID
+}
+
 func (c *tabController) Action(action, id string) { c.action(action, id, "", "") }
 func (c *tabController) action(action, id, path, leaf string) {
 	switch action {
@@ -435,7 +482,7 @@ func (c *tabController) takeTask(id string) string {
 	return task
 }
 
-func (c *tabController) create(event tabEvent, fork bool) {
+func (c *tabController) create(event tabEvent, fork bool) string {
 	id, path, leaf := event.ID, event.Path, event.Leaf
 	task := strings.TrimSpace(event.Task)
 	var parent tabstate.Tab
@@ -445,7 +492,7 @@ func (c *tabController) create(event tabEvent, fork bool) {
 	} else {
 		parent, err = c.lookup(id)
 		if err != nil {
-			return
+			return ""
 		}
 	}
 	// Legacy metadata may use an explicit host CLI authorization, but must
@@ -480,7 +527,7 @@ func (c *tabController) create(event tabEvent, fork bool) {
 		}
 	}
 	if err = c.state.Add(&pending); err != nil {
-		return
+		return ""
 	}
 	c.mu.Lock()
 	c.active = pending.ID
@@ -492,6 +539,7 @@ func (c *tabController) create(event tabEvent, fork bool) {
 	}
 	c.mu.Unlock()
 	c.initialize(pending.ID, func(ctx context.Context) error { return c.launchWithContext(ctx, pending.ID, true) })
+	return pending.ID
 }
 func (c *tabController) sessionDir(worktree string) string {
 	for i := 0; i < len(c.args); i++ {
@@ -645,11 +693,17 @@ func (c *tabController) startTabChild(ctx context.Context, t tabstate.Tab, dir s
 	if h < 1 {
 		h = 23
 	}
+	var nonce [32]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return err
+	}
+	generation := hex.EncodeToString(nonce[:])
 	task := c.takeTask(id)
 	began := time.Now()
 	c.startupLog.Event("owner.child.pty.begin")
 	child, err := tabs.Start(c.ctx, c.exe, args, dir, []string{
 		"HOSHI_TAB_CHILD=1", "HOSHI_TAB_ENDPOINT=" + c.addr, "HOSHI_TAB_TOKEN=" + c.token,
+		"HOSHI_TAB_GENERATION=" + generation,
 		"HOSHI_TAB_ID=" + id, "HOSHI_TAB_LEAF=" + t.Leaf, "HOSHI_TAB_TASK=" + task,
 		fmt.Sprintf("HOSHI_TAB_DRAFT=%t", draft), startupLogRunEnv + "=" + c.startupLog.RunName(),
 	}, w, h)
@@ -661,6 +715,10 @@ func (c *tabController) startTabChild(ctx context.Context, t tabstate.Tab, dir s
 		return err
 	}
 	c.startupLog.Number("owner.child.spawned", "pid", child.Cmd.Process.Pid)
+	if c.privateGenerations == nil {
+		c.privateGenerations = make(map[string]string)
+	}
+	c.privateGenerations[id] = generation
 	c.sessions[id] = child
 	return nil
 }
@@ -754,6 +812,10 @@ func serveTabHost(parent context.Context, a *app, args []string, root, dir strin
 	server := &http.Server{ReadHeaderTimeout: 3 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/theme" && r.Method == "GET" && r.Header.Get("Authorization") == "Bearer "+token {
 			c.writeTabTheme(w)
+			return
+		}
+		if r.Method == "POST" && r.URL.Path == "/private" && r.Header.Get("Authorization") == "Bearer "+token {
+			c.exchangePrivate(w, r)
 			return
 		}
 		if r.Method != "POST" || r.URL.Path != "/event" || r.Header.Get("Authorization") != "Bearer "+token {

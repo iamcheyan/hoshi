@@ -154,24 +154,38 @@ func TestStartupDiagnosticsSharedPTY(t *testing.T) {
 	if err := startupLock.Unlock(); err != nil {
 		t.Fatal(err)
 	}
+	// Either frontend may win startup and own the native editor.
 	for _, name := range []string{"first", "second"} {
-		if strings.Contains(diagnosticScreen(p, name, "draft-fixture"), startupLogHint) {
-			t.Fatal("diagnostic path appeared inside the live TUI")
-		}
+		diagnosticScreen(p, name, "Main")
 	}
 	var endpoint tabHostEndpoint
 	if err := json.Unmarshal([]byte(diagnosticFile(t, filepath.Join(diagnosticWorkspaceDir(p), "frontend.json"))), &endpoint); err != nil || endpoint.Token == "" {
 		t.Fatal("failed to read synthetic endpoint metadata", err)
 	}
-	p.mustRun("send-keys", "-t", "first", "i")
-	p.mustRun("send-keys", "-t", "first", "-l", prompt)
-	p.mustRun("send-keys", "-t", "first", "Enter")
-	diagnosticScreen(p, "second", reply)
-	p.mustRun("send-keys", "-t", "first", "M-q")
-	diagnosticScreen(p, "first", "PTY-EXIT=0")
-	p.mustRun("send-keys", "-t", "second", "i")
-	p.mustRun("send-keys", "-t", "second", "-l", "/quit")
-	p.mustRun("send-keys", "-t", "second", "Enter")
+	var native, private string
+	waitForDiagnostics(t, "one native and one private frontend", func() bool {
+		for _, name := range []string{"first", "second"} {
+			screen, _ := p.run("capture-pane", "-p", "-t", name)
+			if strings.Contains(string(screen), startupLogHint) {
+				t.Fatal("diagnostic path appeared inside the live TUI")
+			}
+			if strings.Contains(string(screen), "draft-fixture") {
+				native = name
+			}
+			if strings.Contains(string(screen), "Private draft") {
+				private = name
+			}
+		}
+		return native != "" && private != "" && native != private
+	})
+	p.mustRun("send-keys", "-t", private, "-l", prompt)
+	p.mustRun("send-keys", "-t", private, "Enter")
+	diagnosticScreen(p, native, reply)
+	p.mustRun("send-keys", "-t", private, "M-q")
+	diagnosticScreen(p, private, "PTY-EXIT=0")
+	p.mustRun("send-keys", "-t", native, "i")
+	p.mustRun("send-keys", "-t", native, "-l", "/quit")
+	p.mustRun("send-keys", "-t", native, "Enter")
 	for _, name := range []string{"first", "second"} {
 		if !strings.Contains(diagnosticScreen(p, name, "PTY-EXIT=0"), startupLogHint) {
 			t.Fatal("frontend did not show where to retrieve its logs after exit")
