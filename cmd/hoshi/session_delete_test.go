@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -63,6 +64,9 @@ func TestDeleteSelectedPiPath(t *testing.T) {
 
 func TestDeleteCurrentSessionCacheWarning(t *testing.T) {
 	cwd := chdirProject(t)
+	if runtime.GOOS == "windows" {
+		t.Skip("private POSIX resume cache is disabled on Windows")
+	}
 	cacheRoot := t.TempDir()
 	t.Setenv("XDG_CACHE_HOME", cacheRoot)
 	history := store.Store{PiDir: t.TempDir(), Enabled: true}

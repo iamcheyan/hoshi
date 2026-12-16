@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/iamcheyan/hoshi/internal/chat"
+	"github.com/iamcheyan/hoshi/internal/testutil"
 )
 
 func TestLegacyPreferences(t *testing.T) {
@@ -115,9 +116,7 @@ func TestExportWithHistoryDisabledNeverOverwrites(t *testing.T) {
 		t.Fatal("export changed")
 	}
 	busted := filepath.Join(dir, "absent.md")
-	if err := os.Symlink(busted, filepath.Join(dir, "link.md")); err != nil {
-		t.Fatal(err)
-	}
+	testutil.CheckSymlink(t, os.Symlink(busted, filepath.Join(dir, "link.md")))
 	if err := st.Export(sess, filepath.Join(dir, "link.md")); err == nil {
 		t.Fatal("export followed dangling symlink")
 	}

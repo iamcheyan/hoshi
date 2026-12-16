@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -45,7 +46,7 @@ func TestXAIDeviceLoginAndPermissions(t *testing.T) {
 		t.Fatalf("display %s polls %d", shown, polls)
 	}
 	info, e := os.Stat(xaiTokenPath(state))
-	if e != nil || info.Mode().Perm() != 0600 {
+	if e != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0600 {
 		t.Fatalf("permissions %v %v", info, e)
 	}
 	if e = DeleteXAIToken(state); e != nil {

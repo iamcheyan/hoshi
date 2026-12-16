@@ -61,7 +61,7 @@ func TestFullWriteCreatesParentsOverwritesAndAllowsOutside(t *testing.T) {
 			t.Fatalf("data=%q err=%v", data, err)
 		}
 	}
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	if _, err := callFullTool(context.Background(), "write", map[string]any{"path": "~/nested/test.txt", "content": "home"}); err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +111,7 @@ func TestFullEditOriginalMatchingAndPreservesUntouchedBytes(t *testing.T) {
 		t.Fatalf("unexpected content: %q", data)
 	}
 	st, _ := os.Stat("file")
-	if st.Mode().Perm() != 0750 {
+	if runtime.GOOS != "windows" && st.Mode().Perm() != 0750 {
 		t.Fatalf("mode changed: %v", st.Mode())
 	}
 }

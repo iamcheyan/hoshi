@@ -4,9 +4,12 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/iamcheyan/hoshi/internal/testutil"
 )
 
 func TestRuntimePreferencesMissingPartialAndPermissions(t *testing.T) {
@@ -39,11 +42,11 @@ func TestRuntimePreferencesMissingPartialAndPermissions(t *testing.T) {
 		t.Fatalf("merged preferences = %#v, %v", got, err)
 	}
 	info, err := os.Stat(filepath.Join(st.Root, preferencesName))
-	if err != nil || info.Mode().Perm() != 0600 {
+	if err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0600 {
 		t.Fatalf("preference mode = %v, %v", info, err)
 	}
 	lockInfo, err := os.Stat(filepath.Join(st.Root, ".preferences.lock"))
-	if err != nil || lockInfo.Mode().Perm() != 0600 {
+	if err != nil || runtime.GOOS != "windows" && lockInfo.Mode().Perm() != 0600 {
 		t.Fatalf("lock mode = %v, %v", lockInfo, err)
 	}
 }
@@ -99,9 +102,7 @@ func TestRuntimePreferencesRejectSymlinkAndNonRegularFile(t *testing.T) {
 			if kind == "symlink" {
 				target := filepath.Join(root, "outside")
 				writeTestFile(t, target, `{"provider":"openai"}`)
-				if err := os.Symlink(target, path); err != nil {
-					t.Fatal(err)
-				}
+				testutil.CheckSymlink(t, os.Symlink(target, path))
 			} else if err := os.Mkdir(path, 0700); err != nil {
 				t.Fatal(err)
 			}

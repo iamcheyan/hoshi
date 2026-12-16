@@ -699,6 +699,33 @@ func workspaceRoot() (string, error) {
 	return root, nil
 }
 
+func localFileURL(raw string) (string, bool) {
+	if !strings.HasPrefix(strings.ToLower(raw), "file://") {
+		return "", false
+	}
+	// Accept Windows drive spellings file://C:/... and file:///C:/...
+	// without accepting arbitrary remote hosts.
+	if runtime.GOOS == "windows" {
+		path := filepath.ToSlash(raw[len("file://"):])
+		if filepath.IsAbs(path) && len(filepath.VolumeName(path)) == 2 && path[1] == ':' {
+			path = "/" + path
+		}
+		raw = "file://" + path
+	}
+	uri, err := url.Parse(raw)
+	if err != nil || uri.Scheme != "file" || uri.User != nil || (uri.Host != "" && uri.Host != "localhost") || uri.Path == "" {
+		return "", false
+	}
+	path := filepath.FromSlash(uri.Path)
+	if runtime.GOOS == "windows" && strings.HasPrefix(path, "\\\\") {
+		return "", false
+	}
+	if runtime.GOOS == "windows" && len(path) >= 4 && path[0] == '\\' && path[2] == ':' && path[3] == '\\' {
+		path = path[1:]
+	}
+	return path, true
+}
+
 // resolveToolPath normalizes a user/model path (optional '@', './', '~', or an
 // absolute path) and resolves symlinks. Paths
 // outside the workspace are allowed only when allowOutside is set; a relative
@@ -709,13 +736,10 @@ func resolveToolPath(root, raw string, allowRoot, allowOutside bool) (absPath, d
 	p = strings.TrimPrefix(p, "@")
 	p = strings.TrimSpace(p)
 	if strings.HasPrefix(p, "file://") {
-		uri, parseErr := url.Parse(p)
-		if parseErr != nil || uri.Scheme != "file" || (uri.Host != "" && uri.Host != "localhost") {
+		var ok bool
+		p, ok = localFileURL(p)
+		if !ok {
 			return "", "", errors.New("invalid file URL")
-		}
-		p = filepath.FromSlash(uri.Path)
-		if runtime.GOOS == "windows" && len(p) >= 3 && p[0] == '\\' && p[2] == ':' {
-			p = p[1:]
 		}
 	}
 	if p == "~" {

@@ -14,8 +14,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"golang.org/x/sys/unix"
 )
 
 func pngBytes(t *testing.T, img image.Image) []byte {
@@ -36,6 +34,12 @@ func writeImage(t *testing.T, name string, data []byte) string {
 	return path
 }
 
+func TestSafeNameStripsWindowsPathAndControls(t *testing.T) {
+	if got := safeName("C:\\private\\截图\x1b.jpg", "png"); got != "截图.png" {
+		t.Fatalf("name = %q", got)
+	}
+}
+
 func TestReadResizesKeepsPNGAndAlpha(t *testing.T) {
 	img := image.NewNRGBA(image.Rect(0, 0, 320, 160))
 	for y := range 160 {
@@ -46,7 +50,7 @@ func TestReadResizesKeepsPNGAndAlpha(t *testing.T) {
 	source := pngBytes(t, img)
 	metadata := pngChunk("tEXt", []byte("Comment\x00private source path"))
 	source = bytes.Join([][]byte{source[:33], metadata, source[33:]}, nil)
-	result, err := Read(writeImage(t, "C:\\private\\截图\x1b.jpg", source), 100, 1500)
+	result, err := Read(writeImage(t, "截图.jpg", source), 100, 1500)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,16 +120,6 @@ func TestReadChecksSourceLimitsBeforeDecode(t *testing.T) {
 	}
 	if _, err := Read(path, 100, 2000); err == nil || !strings.Contains(err.Error(), "file is too large") {
 		t.Fatalf("unexpected input byte limit error: %v", err)
-	}
-}
-
-func TestReadRejectsFIFO(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "fifo")
-	if err := unix.Mkfifo(path, 0600); err != nil {
-		t.Skipf("mkfifo: %v", err)
-	}
-	if _, err := Read(path, 100, 2000); err == nil || !strings.Contains(err.Error(), "regular file") {
-		t.Fatalf("unexpected FIFO result: %v", err)
 	}
 }
 

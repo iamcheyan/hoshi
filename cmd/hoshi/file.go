@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -130,7 +129,7 @@ func isImageExt(path string) bool {
 // inlineImageRE matches quoted or unquoted local PNG/JPEG path candidates anywhere
 // in a message, including immediately after CJK/ASCII punctuation (e.g. "。/tmp/a.png"
 // or "图:/tmp/a.png") and paths with shell-escaped spaces (e.g. "/tmp/my\ shot.png").
-var inlineImageRE = regexp.MustCompile(`(?i)(?:'([^'\r\n]+\.(?:png|jpe?g))'|"([^"\r\n]+\.(?:png|jpe?g))"|((?:file://|@)?(?:~\/|\/|\.\.?\/|[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*)(?:\\ |[^\s'"<>()\[\]{}:，。、：；！？（）【】「」『』,;])*\.(?:png|jpe?g)))`)
+var inlineImageRE = regexp.MustCompile(`(?i)(?:'([^'\r\n]+\.(?:png|jpe?g))'|"([^"\r\n]+\.(?:png|jpe?g))"|((?:file://|@)?(?:/?[A-Za-z]:[\\/]|~\/|\/|\.\.?\/|[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*)(?:\\ |[^\s'"<>()\[\]{}:，。、：；！？（）【】「」『』,;])*\.(?:png|jpe?g)))`)
 
 func normalizeLocalImagePath(raw string) (string, bool) {
 	p := strings.TrimSpace(raw)
@@ -142,15 +141,11 @@ func normalizeLocalImagePath(raw string) (string, bool) {
 		return "", false
 	}
 	if strings.HasPrefix(lower, "file://") {
-		u, err := url.Parse(p)
-		if err != nil || u.Path == "" {
+		var ok bool
+		p, ok = localFileURL(p)
+		if !ok {
 			return "", false
 		}
-		unescaped, err := url.PathUnescape(u.Path)
-		if err != nil {
-			unescaped = u.Path
-		}
-		p = unescaped
 	} else {
 		p = strings.TrimPrefix(p, "@")
 		p = strings.ReplaceAll(p, `\ `, " ")

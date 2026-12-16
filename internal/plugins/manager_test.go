@@ -13,6 +13,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/iamcheyan/hoshi/internal/testutil"
 )
 
 func fixture(t *testing.T, id string, extra map[string][]byte) []byte {
@@ -145,9 +147,7 @@ func TestRejectArchivesAndPreserveInstall(t *testing.T) {
 	if err := os.Remove(filepath.Join(p, "page.html")); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(filepath.Join(t.TempDir(), "outside"), filepath.Join(p, "page.html")); err != nil {
-		t.Fatal(err)
-	}
+	testutil.CheckSymlink(t, os.Symlink(filepath.Join(t.TempDir(), "outside"), filepath.Join(p, "page.html")))
 	if err := m.SetEnabled("xerj", true); err == nil {
 		t.Fatal("accepted symlink")
 	}

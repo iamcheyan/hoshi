@@ -68,7 +68,7 @@ func TestTabHarnessChildProcess(t *testing.T) {
 }
 
 func TestTabForkPinsParentHarnessDespiteOtherTabPreferences(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())

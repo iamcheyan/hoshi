@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/iamcheyan/hoshi/internal/chat"
+	"github.com/iamcheyan/hoshi/internal/testutil"
 )
 
 func TestDeleteRejectsWorkingDirectoryAsHistoryRoot(t *testing.T) {
@@ -38,9 +39,7 @@ func TestPersistenceRejectsSymlinkedRootsAndRecords(t *testing.T) {
 		t.Fatal(err)
 	}
 	link := filepath.Join(base, "link")
-	if err := os.Symlink(outside, link); err != nil {
-		t.Fatal(err)
-	}
+	testutil.CheckSymlink(t, os.Symlink(outside, link))
 	for _, root := range []string{link, filepath.Join(link, "history")} {
 		st := Store{Root: root, Enabled: true}
 		if err := st.SaveModel("model"); err == nil {
@@ -56,9 +55,7 @@ func TestPersistenceRejectsSymlinkedRootsAndRecords(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := filepath.Join(st.Root, sess.ID)
-	if err := os.Symlink(outside, filepath.Join(st.Root, legacyID)); err != nil {
-		t.Fatal(err)
-	}
+	testutil.CheckSymlink(t, os.Symlink(outside, filepath.Join(st.Root, legacyID)))
 	if _, err := st.Load(legacyID); err == nil {
 		t.Fatal("loaded a symlinked session")
 	}
@@ -67,9 +64,7 @@ func TestPersistenceRejectsSymlinkedRootsAndRecords(t *testing.T) {
 	}
 	secret := filepath.Join(outside, "unrelated")
 	writeTestFile(t, secret, "outside")
-	if err := os.Symlink(secret, filepath.Join(dir, "turns.jsonl")); err != nil {
-		t.Fatal(err)
-	}
+	testutil.CheckSymlink(t, os.Symlink(secret, filepath.Join(dir, "turns.jsonl")))
 	if err := st.SaveTurn(&sess, Turn{User: "hello"}, nil); err == nil {
 		t.Fatal("wrote symlinked record")
 	}
@@ -85,9 +80,7 @@ func TestPersistenceRejectsSymlinkedRootsAndRecords(t *testing.T) {
 	if got := readTestFile(t, secret); got != "outside" {
 		t.Fatal("delete followed symlink")
 	}
-	if err := os.Symlink(secret, filepath.Join(st.Root, "last-model")); err != nil {
-		t.Fatal(err)
-	}
+	testutil.CheckSymlink(t, os.Symlink(secret, filepath.Join(st.Root, "last-model")))
 	if st.LastModel() != "" || st.SaveModel("model") == nil {
 		t.Fatal("symlink preference was read or written")
 	}
@@ -104,9 +97,7 @@ func TestFailedImageSaveRollsBackEarlierImages(t *testing.T) {
 		t.Fatal(err)
 	}
 	outside := filepath.Join(t.TempDir(), "not-created")
-	if err := os.Symlink(outside, filepath.Join(ad, "0001-02.png")); err != nil {
-		t.Fatal(err)
-	}
+	testutil.CheckSymlink(t, os.Symlink(outside, filepath.Join(ad, "0001-02.png")))
 	images := []chat.Image{
 		{Name: "one.png", Format: "png", Data: []byte("one")},
 		{Name: "two.png", Format: "png", Data: []byte("two")},

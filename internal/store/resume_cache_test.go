@@ -3,12 +3,14 @@ package store
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
 
 func TestResumeProjectionCacheRefreshAndCorruption(t *testing.T) {
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("LOCALAPPDATA", t.TempDir())
 	path := filepath.Join(t.TempDir(), "session.jsonl")
 	header := `{"type":"session","version":3,"id":"test-id","cwd":"/project","timestamp":"2026-01-01T00:00:00Z"}` + "\n"
 	message := `{"type":"message","id":"a","parentId":null,"timestamp":"2026-01-01T00:00:01Z","message":{"role":"user","content":"first"}}` + "\n"
@@ -20,6 +22,12 @@ func TestResumeProjectionCacheRefreshAndCorruption(t *testing.T) {
 		t.Fatalf("bad initial projection: %+v", first)
 	}
 	cache := resumeCachePath(path)
+	if runtime.GOOS == "windows" {
+		if cache != "" {
+			t.Fatal("expected uncached projection on Windows")
+		}
+		return
+	}
 	st, err := os.Stat(cache)
 	if err != nil || st.Mode().Perm() != 0600 {
 		t.Fatalf("cache permissions: %v %v", st, err)

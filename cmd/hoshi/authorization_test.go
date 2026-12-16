@@ -44,7 +44,11 @@ func TestFullAuthorizationOnlyPromptsForWritesOutsideWorkspace(t *testing.T) {
 			t.Fatalf("Pi-style shell execution should not prompt for %s: %v", call.Arguments, err)
 		}
 	}
-	outsideCall := chat.ToolCall{Name: "write", Arguments: `{"path":"` + filepath.Join(outside, "outside.txt") + `","content":"no"}`}
+	args, err := json.Marshal(map[string]string{"path": filepath.Join(outside, "outside.txt"), "content": "no"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	outsideCall := chat.ToolCall{Name: "write", Arguments: string(args)}
 	if err := a.authorizeFullTool(context.Background(), outsideCall); err == nil || !strings.Contains(err.Error(), "no interactive approval") {
 		t.Fatalf("expected fail-closed authorization for outside write: %v", err)
 	}

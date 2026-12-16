@@ -5,6 +5,9 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
+
+	"github.com/iamcheyan/hoshi/internal/fsutil"
 )
 
 func (s *Server) loadOrganization() sessionOrganization {
@@ -46,6 +49,10 @@ func (s *Server) updateOrganization(update func(*sessionOrganization)) error {
 	s.loadOrganizationLocked()
 	next := cloneOrganization(s.organization)
 	update(&next)
+	// Repeated pin/folder requests need no replacement of the same file.
+	if maps.Equal(next.Pinned, s.organization.Pinned) && maps.Equal(next.Folders, s.organization.Folders) && slices.Equal(next.Groups, s.organization.Groups) {
+		return nil
+	}
 	data, err := json.Marshal(next)
 	if err != nil {
 		return err
@@ -65,7 +72,7 @@ func (s *Server) updateOrganization(update func(*sessionOrganization)) error {
 		err = closeErr
 	}
 	if err == nil {
-		err = os.Rename(name, filepath.Join(s.History.Root, "webchat-organization.json"))
+		err = fsutil.Replace(name, filepath.Join(s.History.Root, "webchat-organization.json"))
 	}
 	if err != nil {
 		_ = os.Remove(name)

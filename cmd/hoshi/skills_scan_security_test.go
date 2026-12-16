@@ -11,7 +11,7 @@ import (
 func TestConfinedSkillScanSkipsOutsideBeforeDedup(t *testing.T) {
 	home, workspace := t.TempDir(), t.TempDir()
 	agent := filepath.Join(home, "agent")
-	t.Setenv("HOME", home)
+	setTestHome(t, home)
 	t.Setenv("PI_CODING_AGENT_DIR", agent)
 	t.Setenv("HOSHI_TRUST_PROJECT_SKILLS", "1")
 	put := func(path, description string) {
@@ -33,7 +33,7 @@ func TestConfinedSkillScanSkipsOutsideBeforeDedup(t *testing.T) {
 
 func TestConfinedSkillScanRejectsSymlinkedAncestor(t *testing.T) {
 	home, workspace := t.TempDir(), t.TempDir()
-	t.Setenv("HOME", home)
+	setTestHome(t, home)
 	t.Setenv("PI_CODING_AGENT_DIR", filepath.Join(home, "agent"))
 	t.Setenv("HOSHI_TRUST_PROJECT_SKILLS", "1")
 	outside := t.TempDir()
@@ -55,7 +55,7 @@ func TestConfinedSkillScanRejectsSymlinkedAncestor(t *testing.T) {
 func TestSkillExactExclusion(t *testing.T) {
 	home, workspace := t.TempDir(), t.TempDir()
 	agent := filepath.Join(home, "agent")
-	t.Setenv("HOME", home)
+	setTestHome(t, home)
 	t.Setenv("PI_CODING_AGENT_DIR", agent)
 	t.Setenv("HOSHI_TRUST_PROJECT_SKILLS", "1")
 	for _, name := range []string{"keep", "drop"} {

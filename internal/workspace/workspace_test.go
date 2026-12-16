@@ -6,8 +6,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/iamcheyan/hoshi/internal/testutil"
 )
 
 func command(t *testing.T, dir string, args ...string) string {
@@ -48,6 +51,9 @@ func forkFixture(t *testing.T) (*Manager, Snapshot) {
 // interceptGit runs a script around real Git commands to reproduce races deterministically.
 func interceptGit(t *testing.T, script string) {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("requires executable POSIX shell script on PATH")
+	}
 	realGit, err := exec.LookPath("git")
 	if err != nil {
 		t.Fatal(err)
@@ -229,7 +235,7 @@ func TestSnapshotInheritanceAndParentIsolation(t *testing.T) {
 		t.Fatalf("ignored file inherited: %v", e)
 	}
 	info, e := os.Stat(filepath.Join(s.Path, "base"))
-	if e != nil || info.Mode().Perm()&0111 == 0 {
+	if e != nil || runtime.GOOS != "windows" && info.Mode().Perm()&0111 == 0 {
 		t.Fatalf("executable bit lost: %v", e)
 	}
 	if e = m.Verify(context.Background(), s); e != nil {
@@ -259,11 +265,16 @@ func TestDiffGitPatch(t *testing.T) {
 	if err := os.WriteFile(target, []byte("outside contents"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	for name, dest := range map[string]string{"link": target, "dangling": "missing"} {
-		if err := os.Symlink(dest, filepath.Join(s.Path, name)); err != nil {
-			t.Fatal(err)
-		}
+	wantParts := []string{"GIT binary patch", "+unstaged"}
+	if runtime.GOOS != "windows" {
+		wantParts = append(wantParts, "new file mode 100755")
 	}
+	t.Run("symlink fixtures", func(t *testing.T) {
+		for name, dest := range map[string]string{"link": target, "dangling": "missing"} {
+			testutil.CheckSymlink(t, os.Symlink(dest, filepath.Join(s.Path, name)))
+		}
+		wantParts = append(wantParts, "new file mode 120000", "+"+filepath.ToSlash(target), "+missing")
+	})
 	if err := os.WriteFile(filepath.Join(s.Path, "binary"), []byte("a\x00b"), 0755); err != nil {
 		t.Fatal(err)
 	}
@@ -279,7 +290,7 @@ func TestDiffGitPatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"new file mode 120000", "+" + target, "+missing", "new file mode 100755", "GIT binary patch", "+unstaged"} {
+	for _, want := range wantParts {
 		if !strings.Contains(string(patch), want) {
 			t.Errorf("patch missing %q", want)
 		}
@@ -295,6 +306,9 @@ func TestDiffGitPatch(t *testing.T) {
 }
 
 func TestDiffSkipsFIFO(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires POSIX FIFO")
+	}
 	if _, err := exec.LookPath("mkfifo"); err != nil {
 		t.Skip("mkfifo unavailable")
 	}

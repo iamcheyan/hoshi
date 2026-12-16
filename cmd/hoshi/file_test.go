@@ -79,7 +79,7 @@ func TestFileSnapshotAndDispatch(t *testing.T) {
 		t.Fatalf("requests=%d output=%s", len(backend.requests), out.String())
 	}
 	got := backend.requests[0].Text
-	if strings.Count(got, body) != 2 || strings.Count(got, name) != 2 || strings.Contains(got, "changed") {
+	if strings.Count(got, body) != 2 || strings.Count(got, fmt.Sprintf("%q", name)) != 2 || strings.Contains(got, "changed") {
 		t.Fatalf("payload=%q", got)
 	}
 	for _, data := range [][]byte{{0, 1}, {0xff}} {

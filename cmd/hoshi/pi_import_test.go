@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/iamcheyan/hoshi/internal/store"
+	"github.com/iamcheyan/hoshi/internal/testutil"
 )
 
 func TestPiWebSessionsAreSummariesAndRefresh(t *testing.T) {
@@ -43,8 +44,13 @@ func TestPiWebSessionsAreSummariesAndRefresh(t *testing.T) {
 func TestPiProjectRootAndSearch(t *testing.T) {
 	home := t.TempDir()
 	cwd := "/workspace/test/project"
+	folder := "--workspace-test-project--"
+	if filepath.Separator == '\\' {
+		cwd = "C:/workspace/test/project"
+		folder = "--C--workspace-test-project--"
+	}
 	root := piProjectRoot(home, cwd)
-	if root != filepath.Join(home, ".pi", "agent", "sessions", "--workspace-test-project--") {
+	if root != filepath.Join(home, ".pi", "agent", "sessions", folder) {
 		t.Fatalf("wrong Pi project directory: %s", root)
 	}
 	if err := os.MkdirAll(root, 0700); err != nil {
@@ -101,9 +107,7 @@ func TestNestedPiSessionDiscoveryAndBoundary(t *testing.T) {
 	if err := os.WriteFile(outside, data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(outside, filepath.Join(root, "escape.jsonl")); err != nil {
-		t.Fatal(err)
-	}
+	t.Run("escape symlink", func(t *testing.T) { testutil.CheckSymlink(t, os.Symlink(outside, filepath.Join(root, "escape.jsonl"))) })
 	sessions := listPiSessions(root)
 	if len(sessions) != 1 || !strings.HasPrefix(sessions[0].ID, "pi-nested-") {
 		t.Fatalf("sessions=%+v", sessions)

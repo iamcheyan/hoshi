@@ -130,6 +130,9 @@ func TestDeleteNestedDuplicatePiSession(t *testing.T) {
 
 func TestDeleteReportsCacheCleanupFailure(t *testing.T) {
 	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
+	if runtime.GOOS == "windows" {
+		t.Skip("private POSIX resume cache is disabled on Windows")
+	}
 	cacheRoot := t.TempDir()
 	t.Setenv("XDG_CACHE_HOME", cacheRoot)
 	history := store.Store{Root: t.TempDir(), PiDir: t.TempDir(), Enabled: true}

@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/gofrs/flock"
+	"github.com/iamcheyan/hoshi/internal/fsutil"
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
@@ -86,7 +87,7 @@ func saveMCPOAuth(path string, s mcpOAuthSession) error {
 	if err != nil {
 		return err
 	}
-	return os.Rename(f.Name(), path)
+	return fsutil.Replace(f.Name(), path)
 }
 
 type mcpOAuthSource struct {

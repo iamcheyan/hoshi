@@ -8,6 +8,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+
+	"github.com/iamcheyan/hoshi/internal/fsutil"
 )
 
 const (
@@ -23,12 +25,15 @@ func openDirectory(path string, create bool) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := checkStorePath(abs); err != nil {
+		return nil, err
+	}
 	if create {
 		if err := os.MkdirAll(abs, 0700); err != nil {
 			return nil, err
 		}
 	}
-	return os.Open(abs)
+	return openStoreDir(abs)
 }
 func childDirectory(parent *os.File, name string, create bool) (*os.File, error) {
 	p := filepath.Join(parent.Name(), name)
@@ -37,7 +42,7 @@ func childDirectory(parent *os.File, name string, create bool) (*os.File, error)
 			return nil, err
 		}
 	}
-	return os.Open(p)
+	return openStoreDir(p)
 }
 func privateDirectory(dir *os.File) error { return dir.Chmod(0700) }
 func (s Store) openRoot(write bool) (*os.File, error) {
@@ -61,6 +66,9 @@ func (s Store) openRoot(write bool) (*os.File, error) {
 }
 func openRegular(dir *os.File, name string, mode int) (*os.File, error) {
 	p := filepath.Join(dir.Name(), name)
+	if err := regularAt(dir, name); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
 	flags := os.O_RDONLY
 	if mode == storeWriteAppend {
 		flags = os.O_WRONLY | os.O_CREATE | os.O_APPEND
@@ -110,7 +118,7 @@ func atomicWrite(dir *os.File, name string, data []byte) error {
 	for i := 0; i < 8; i++ {
 		tmp = "." + name + "." + randomText() + ".tmp"
 		if err := writeExclusive(dir, tmp, data); err == nil {
-			err = os.Rename(filepath.Join(dir.Name(), tmp), filepath.Join(dir.Name(), name))
+			err = fsutil.Replace(filepath.Join(dir.Name(), tmp), filepath.Join(dir.Name(), name))
 			if err != nil {
 				_ = removeAt(dir, tmp)
 			}
@@ -120,24 +128,6 @@ func atomicWrite(dir *os.File, name string, data []byte) error {
 	return errors.New("could not create temporary file")
 }
 func randomText() string { var b [8]byte; _, _ = rand.Read(b[:]); return hex.EncodeToString(b[:]) }
-func lockSession(dir *os.File, write bool) (*os.File, error) {
-	return lockPortable(dir, ".lock", write)
-}
-func lockPortable(dir *os.File, name string, write bool) (*os.File, error) {
-	p := filepath.Join(dir.Name(), name)
-	if !write {
-		f, err := os.Open(p)
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
-		}
-		return f, err
-	}
-	f, err := os.OpenFile(p, os.O_RDWR|os.O_CREATE, 0600)
-	if err != nil {
-		return nil, err
-	}
-	return f, nil
-}
 func renameChild(root *os.File, from, to string) error {
 	return os.Rename(filepath.Join(root.Name(), from), filepath.Join(root.Name(), to))
 }

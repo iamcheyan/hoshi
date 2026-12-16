@@ -3,6 +3,7 @@ package tabstate
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 )
@@ -13,7 +14,7 @@ func TestStoreLifecycleAndRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if mode := fileMode(t, filepath.Join(dir, ".hoshi", "tabstate")); mode != 0o700 {
+	if mode := fileMode(t, filepath.Join(dir, ".hoshi", "tabstate")); runtime.GOOS != "windows" && mode != 0o700 {
 		t.Fatalf("state dir mode = %o", mode)
 	}
 

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -141,7 +142,11 @@ func TestNewSessionPersistsOnlyOnState(t *testing.T) {
 	assertMode(t, st.Root, 0700)
 	assertMode(t, filepath.Join(st.Root, sess.ID), 0700)
 	assertMode(t, filepath.Join(st.Root, sess.ID, "state.json"), 0600)
-	assertMode(t, filepath.Join(st.Root, sess.ID, ".lock"), 0600)
+	lock := filepath.Join(st.Root, sess.ID, ".lock")
+	if runtime.GOOS == "windows" {
+		lock = filepath.Join(st.Root, sess.ID+".lock")
+	}
+	assertMode(t, lock, 0600)
 }
 
 func TestSecondTurnReadsExistingJSONL(t *testing.T) {
@@ -171,7 +176,7 @@ func assertMode(t *testing.T, path string, mode os.FileMode) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st.Mode().Perm() != mode {
+	if runtime.GOOS != "windows" && st.Mode().Perm() != mode {
 		t.Fatalf("mode of %s is %o, want %o", path, st.Mode().Perm(), mode)
 	}
 }
