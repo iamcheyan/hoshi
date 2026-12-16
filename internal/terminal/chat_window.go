@@ -1321,18 +1321,18 @@ func (v *ChatWindow) paintOverlayLocked(top, left int, rows []string) {
 // Compose a rectangle into a complete row, keeping wide glyphs intact.
 func composeOverlayRow(original, overlay string, left, width int, background string) string {
 	if overlay == "" {
-		return screenCellSlice(original, 0, width)
+		return screenCellSlice(original, 0, width, background)
 	}
 	start := left - 1
 	end := start + ansi.StringWidth(overlay)
-	return screenCellSlice(original, 0, start) + "\x1b[0m" + background + overlay +
-		"\x1b[0m" + background + screenCellSlice(original, end, width)
+	return screenCellSlice(original, 0, start, background) + "\x1b[0m" + background + overlay +
+		"\x1b[0m" + background + screenCellSlice(original, end, width, background)
 }
 
 // screenCellSlice preserves cell positions, styles and grapheme boundaries.
 // ansi.Cut can include the whole double-width glyph when start points at its
 // second cell, making the returned slice one column too wide.
-func screenCellSlice(row string, start, end int) string {
+func screenCellSlice(row string, start, end int, background string) string {
 	if end <= start {
 		return ""
 	}
@@ -1359,7 +1359,7 @@ func screenCellSlice(row string, start, end int) string {
 		}
 		column += width
 	}
-	out.WriteString("[0m" + themeBackgroundSeq())
+	out.WriteString("\x1b[0m" + background)
 	out.WriteString(strings.Repeat(" ", end-start-filled))
 	return out.String()
 }

@@ -622,7 +622,7 @@ redraw:
 				for i, overlay := range rows {
 					index := top + i - topRows - 1
 					if overlay != "" && index >= 0 && index < len(lines) {
-						lines[index] = composeOverlayRow(lines[index], overlay, left, w, themeBackgroundSeq())
+						lines[index] = composeOverlayRow(lines[index], overlay, left, w, themeBackgroundFor(e.InAltScreen))
 					}
 				}
 			}

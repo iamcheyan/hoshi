@@ -3,7 +3,9 @@ package terminal
 import (
 	"bytes"
 	"fmt"
+	"image/color"
 	"io"
+	"os"
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
@@ -94,42 +96,82 @@ func (f *FullScreen) BackgroundWriter(w io.Writer) io.Writer {
 	if f == nil {
 		return w
 	}
-	return &backgroundWriter{w: w, bg: themeBackground(), dynamic: true}
+	return &backgroundWriter{w: w}
 }
 
 type backgroundWriter struct {
-	w       io.Writer
-	bg      string
-	dynamic bool
+	w io.Writer
 }
 
 func (b *backgroundWriter) Write(p []byte) (int, error) {
-	bg := b.bg
-	if b.dynamic {
-		bg = themeBackground()
-	}
-	if bg == "" || len(p) == 0 {
+	pal := theme.Current()
+	fg, bg := documentColors(pal, true)
+	base := documentSGR(fg, bg)
+	if base == "" || len(p) == 0 {
 		return b.w.Write(p)
 	}
-	out := make([]byte, 0, len(p)+len(bg)*2)
-	out = append(out, bg...)
-	for i := 0; i < len(p); {
-		// A full reset clears the background for any cell printed afterwards,
-		// so re-arm it right after the complete "\x1b[0m" sequence.
-		if bytes.HasPrefix(p[i:], []byte("\x1b[0m")) {
-			out = append(out, "\x1b[0m"...)
-			out = append(out, bg...)
-			i += 4
-			continue
-		}
-		out = append(out, p[i])
-		i++
+	out := make([]byte, 0, len(p)+len(base)*2)
+	out = append(out, base...)
+	if pal.Name == "default" {
+		out = restoreDocumentColors(out, p, fg, bg)
+	} else {
+		out = append(out, bytes.ReplaceAll(p, []byte("\x1b[0m"), []byte("\x1b[0m"+base))...)
 	}
 	_, err := b.w.Write(out)
 	if err != nil {
 		return 0, err
 	}
 	return len(p), nil
+}
+
+// Translate terminal-default color resets back to the document colors. An
+// explicit color later in the same SGR sequence still takes precedence.
+func restoreDocumentColors(out, input []byte, fg, bg string) []byte {
+	parser := ansi.GetParser()
+	defer ansi.PutParser(parser)
+	for {
+		esc := bytes.IndexByte(input, '\x1b')
+		if esc < 0 {
+			return append(out, input...)
+		}
+		out = append(out, input[:esc]...)
+		seq, _, n, _ := ansi.DecodeSequence(input[esc:], ansi.NormalState, parser)
+		out = append(out, seq...)
+		input = input[esc+n:]
+		if !bytes.HasPrefix(seq, []byte("\x1b[")) || parser.Command() != 'm' {
+			continue
+		}
+		params := parser.Params()
+		resetFG, resetBG := len(params) == 0, len(params) == 0
+		for i := 0; i < len(params); i++ {
+			p := params[i].Param(0)
+			switch {
+			case p == 0:
+				resetFG, resetBG = true, true
+			case p == 39:
+				resetFG = true
+			case p == 49:
+				resetBG = true
+			case p >= 30 && p <= 38 || p >= 90 && p <= 97:
+				resetFG = false
+			case p >= 40 && p <= 48 || p >= 100 && p <= 107:
+				resetBG = false
+			}
+			if p == 38 || p == 48 || p == 58 {
+				var c color.Color
+				i += max(0, ansi.ReadStyleColor(params[i:], &c)-1)
+			}
+			for params[i].HasMore() && i+1 < len(params) {
+				i++
+			}
+		}
+		if resetFG && fg != "" {
+			out = append(out, "\x1b["+fg+"m"...)
+		}
+		if resetBG {
+			out = append(out, "\x1b["+bg+"m"...)
+		}
+	}
 }
 
 // Write the completed frame as one terminal update. Terminals without
@@ -204,13 +246,25 @@ func padRow(line string, width int) string {
 	return highlight + line + "\x1b[0m"
 }
 
-func themeBackgroundSeq() string {
-	pal := theme.Current()
-	if bg := pal.Background; bg != "" {
-		if pal.Foreground != "" {
-			bg = pal.Foreground + ";" + bg
-		}
-		return "\x1b[" + bg + "m"
+func themeBackgroundSeq() string { return themeBackgroundFor(true) }
+
+func themeBackgroundFor(fullscreen bool) string {
+	return documentSGR(documentColors(theme.Current(), fullscreen))
+}
+
+func documentColors(pal theme.Theme, fullscreen bool) (fg, bg string) {
+	if pal.Name == "default" && (!fullscreen || os.Getenv("NO_COLOR") != "") {
+		return "", ""
 	}
-	return ""
+	return pal.Foreground, pal.Background
+}
+
+func documentSGR(fg, bg string) string {
+	if bg == "" {
+		return ""
+	}
+	if fg != "" {
+		bg = fg + ";" + bg
+	}
+	return "\x1b[" + bg + "m"
 }

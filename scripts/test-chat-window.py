@@ -172,6 +172,21 @@ class Regression:
     def keys(self, *keys):
         self.tmux("send-keys", "-t", "chat:0.0", *keys)
 
+    def inline_theme(self):
+        self.tmux("set-option", "-w", "-t", "chat:0", "window-active-style", "fg=#151515,bg=#eeeeee")
+        self.wait(lambda s: "New session[n]" in s)
+        self.keys("n")
+        self.keys("i")
+        self.text("INLINE-DRAFT")
+        self.wait(lambda s: "INLINE-DRAFT" in s)
+        self.keys("C-u")
+        self.submit("/theme")
+        self.wait(lambda s: "Color theme" in s and "kanagawa" in s)
+        self.keys("Escape")
+        self.wait(lambda s: "Color theme" not in s)
+        self.check("closing the inline theme picker leaves no black fill", lambda:
+                   "48;2;0;0;0m" not in self.screen(styled=True))
+
     def delete_current(self, server):
         server.release.set()
         self.wait(lambda s: "New session" in s)
@@ -479,6 +494,7 @@ class Regression:
                    and server.requests[1]["model"] == "terminal-next")
 
     def run(self, server):
+        self.tmux("set-option", "-w", "-t", "chat:0", "window-active-style", "fg=#151515,bg=#eeeeee")
         self.wait(lambda s: "New session" in s)
         self.keys("n")
         self.wait(lambda s: HINT in s)
@@ -503,6 +519,8 @@ class Regression:
         self.check("INSERT slash suggestions appear immediately", lambda:
                    self.wait(lambda s: slash_draft(s) and slash_suggestions(s)
                              and not self.in_reader() and "╭" not in s and self.no_menu()))
+        self.check("full-screen draft is white on a light terminal", lambda:
+                   "\x1b[38;2;255;255;255m/re" in self.screen(styled=True))
         self.keys("Escape")
         self.check("Escape dismisses suggestions and preserves INSERT draft", lambda:
                    self.wait(lambda s: slash_draft(s) and not slash_suggestions(s)
@@ -762,6 +780,7 @@ def main():
     parser.add_argument('--reader-controls-only', action='store_true')
     parser.add_argument('--busy-model-only', action='store_true')
     parser.add_argument('--delete-current-only', action='store_true')
+    parser.add_argument('--inline-theme-only', action='store_true')
     args = parser.parse_args()
     binary = args.binary.resolve()
     if not binary.is_file() or not os.access(binary, os.X_OK):
@@ -784,15 +803,20 @@ def main():
                 command = [str(binary), "--no-tabs", "--provider", "openai", "--model", "terminal-fixture",
                            "--endpoint", "http://127.0.0.1:%d/v1/chat/completions" % server.server_port,
                            "--no-tools", "--lang", "en", "--theme", "default", "--thinking", "off"]
+                if args.inline_theme_only:
+                    command.append("--no-fullscreen")
                 launch = shlex.join(["env", "-i", *[k + "=" + v for k, v in env.items()], *command])
                 shell = ("printf 'PRIMARY-SCREEN-SENTINEL\\n'; before=$(stty -g); " + launch
                          + "; result=$?; after=$(stty -g); modes=CHANGED; "
                          "[ \"$before\" = \"$after\" ] && modes=restored; "
                          "printf '\\nHOSHI-EXIT=%s MODES=%s\\n' \"$result\" \"$modes\"; sleep 60")
                 test.tmux("-f", "/dev/null", "new-session", "-d", "-s", "chat", "-x", "100",
-                          "-y", "36", "-c", tmp, shlex.join(["/bin/sh", "-c", shell]))
+                          "-y", "30" if args.inline_theme_only else "36", "-c", tmp,
+                          shlex.join(["/bin/sh", "-c", shell]))
                 print("Binary:", binary, "mtime:", time.ctime(binary.stat().st_mtime), flush=True)
-                if args.delete_current_only:
+                if args.inline_theme_only:
+                    test.inline_theme()
+                elif args.delete_current_only:
                     test.delete_current(server)
                 elif args.busy_model_only:
                     test.busy_model_command(server)

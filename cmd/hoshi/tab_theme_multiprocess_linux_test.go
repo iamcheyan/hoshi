@@ -3,7 +3,9 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
+	"image/color"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +15,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	cvt "charm.land/cvt"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // This exercises independent host and child processes, rather than sharing the
@@ -31,10 +36,18 @@ func TestTabThemeAcrossProcesses(t *testing.T) {
 			return
 		}
 		body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
-		started <- string(body)
-		<-release
+		var request struct {
+			Messages []struct{ Content json.RawMessage }
+		}
+		_ = json.Unmarshal(body, &request)
+		answer := "PALETTE-ANSWER"
+		if n := len(request.Messages); n == 0 || string(request.Messages[n-1].Content) != `"palette-probe"` {
+			started <- string(body)
+			<-release
+			answer = "done"
+		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"id":"fixture","object":"chat.completion","model":"fixture","choices":[{"index":0,"message":{"role":"assistant","content":"done"},"finish_reason":"stop"}]}`)
+		_, _ = fmt.Fprintf(w, `{"id":"fixture","object":"chat.completion","model":"fixture","choices":[{"index":0,"message":{"role":"assistant","content":%q},"finish_reason":"stop"}]}`, answer)
 	}))
 	defer fixture.Close()
 	defer close(release)
@@ -91,7 +104,7 @@ func TestTabThemeAcrossProcesses(t *testing.T) {
 		deadline := time.Now().Add(12 * time.Second)
 		var screen []byte
 		for time.Now().Before(deadline) {
-			screen, _ = run("capture-pane", "-p", "-e")
+			screen, _ = run("capture-pane", "-p", "-e", "-N")
 			if pred(string(screen)) {
 				return string(screen)
 			}
@@ -106,9 +119,62 @@ func TestTabThemeAcrossProcesses(t *testing.T) {
 			t.Fatalf("keys: %v: %s", err, out)
 		}
 	}
-	wait(func(s string) bool { return strings.Contains(s, "fixture") && strings.Contains(s, "Main") })
+	checkDefaultColors := func(capture, active, inactive string) {
+		t.Helper()
+		screen := cvt.NewEmulator(100, 30)
+		_, _ = screen.Write([]byte("\x1b[?7l" + strings.ReplaceAll(strings.TrimSuffix(capture, "\n"), "\n", "\r\n")))
+		black := color.RGBA{A: 255}
+		white := color.RGBA{R: 255, G: 255, B: 255, A: 255}
+		barBG := color.RGBA{R: 48, G: 48, B: 48, A: 255}
+		inactiveFG := color.RGBA{R: 170, G: 170, B: 170, A: 255}
+		checkCell := func(label string, x, y int, fg, bg color.Color) {
+			t.Helper()
+			cell := screen.CellAt(x, y)
+			if cell == nil {
+				t.Errorf("%s at (%d, %d): missing cell", label, x, y)
+				return
+			}
+			if cell.Style.Bg == nil || color.RGBAModel.Convert(cell.Style.Bg) != bg ||
+				(fg != nil && (cell.Style.Fg == nil || color.RGBAModel.Convert(cell.Style.Fg) != fg)) {
+				t.Errorf("%s at (%d, %d): fg=%v bg=%v, want fg=%v bg=%v", label, x, y, cell.Style.Fg, cell.Style.Bg, fg, bg)
+			}
+		}
+		for y, row := range strings.Split(ansi.Strip(capture), "\n") {
+			if y == 0 {
+				for _, tab := range []struct {
+					name   string
+					fg, bg color.Color
+				}{{active, white, black}, {inactive, inactiveFG, barBG}} {
+					before, _, found := strings.Cut(row, tab.name)
+					if !found {
+						t.Fatalf("missing %s in tab bar: %q", tab.name, row)
+					}
+					checkCell(tab.name, ansi.StringWidth(before), y, tab.fg, tab.bg)
+				}
+			}
+			if before, _, found := strings.Cut(row, "PALETTE-ANSWER"); found {
+				checkCell("assistant text", ansi.StringWidth(before), y, white, black)
+				checkCell("assistant row tail", 99, y, nil, black)
+			}
+		}
+		checkCell("tab list control", 0, 0, nil, barBG)
+		checkCell("tab fill", 70, 0, nil, barBG)
+		checkCell("new-tab control", 99, 0, nil, barBG)
+		checkCell("empty document row", 70, 10, nil, black)
+	}
+	wait(func(s string) bool { return strings.Contains(s, "Ask a question") && strings.Contains(s, "Main") })
+	keys("i")
+	keys("-l", "palette-probe")
+	keys("Enter")
+	wait(func(s string) bool { return strings.Contains(s, "PALETTE-ANSWER") })
 	keys("M-n")
-	wait(func(s string) bool { return strings.Contains(s, "New") && strings.Contains(s, "fixture") })
+	checkDefaultColors(wait(func(s string) bool {
+		return strings.Contains(s, "New") && strings.Contains(s, "Ask a question") && !strings.Contains(s, "PALETTE-ANSWER")
+	}), "New", "Main")
+	keys("M-Left")
+	checkDefaultColors(wait(func(s string) bool { return strings.Contains(s, "PALETTE-ANSWER") }), "Main", "New")
+	keys("M-Right")
+	wait(func(s string) bool { return strings.Contains(s, "New") && !strings.Contains(s, "PALETTE-ANSWER") })
 	keys("i")
 	keys("-l", "/theme blue")
 	keys("Enter")
@@ -141,15 +207,15 @@ func TestTabThemeAcrossProcesses(t *testing.T) {
 	keys("Enter")
 	wait(func(s string) bool { return strings.Contains(s, "Color theme: default") })
 	keys("M-Left")
-	wait(func(s string) bool {
+	checkDefaultColors(wait(func(s string) bool {
 		_, body, _ := strings.Cut(s, "\n")
 		return strings.Contains(body, "48;2;32;32;32") && strings.Contains(body, "Generating")
-	})
+	}), "Main", "New")
 	keys("M-Right")
-	wait(func(s string) bool {
+	checkDefaultColors(wait(func(s string) bool {
 		_, body, _ := strings.Cut(s, "\n")
-		return strings.Contains(body, "48;2;32;32;32")
-	})
+		return strings.Contains(body, "48;2;32;32;32") && strings.Contains(body, "Ask a question")
+	}), "New", "Main")
 	keys("i")
 	keys("-l", "/theme blue")
 	keys("Enter")

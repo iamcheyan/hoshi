@@ -658,7 +658,7 @@ func TestScreenCellSliceClipsWideGlyphsWithoutChangingColumns(t *testing.T) {
 		{"x👩‍💻y", 2, 5, " y "},
 		{"short", 8, 11, "   "},
 	} {
-		got := screenCellSlice(tt.row, tt.start, tt.end)
+		got := screenCellSlice(tt.row, tt.start, tt.end, "")
 		if plain := ansi.Strip(got); plain != tt.want || ansi.StringWidth(got) != tt.end-tt.start {
 			t.Errorf("slice(%q,%d,%d)=%q width=%d; want %q", tt.row, tt.start, tt.end, plain, ansi.StringWidth(got), tt.want)
 		}

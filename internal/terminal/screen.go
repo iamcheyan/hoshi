@@ -381,8 +381,9 @@ func (s *screen) clearPopup() error {
 	} else {
 		var b strings.Builder
 		b.WriteString("\x1b7")
+		bg := themeBackgroundFor(s.composer > 0)
 		for row := s.popupTop; row < s.popupTop+s.popupHeight; row++ {
-			fmt.Fprintf(&b, "\x1b[%d;%dH%s%s\x1b[0m", row, s.popupLeft, themeBackgroundSeq(), strings.Repeat(" ", s.popupWidth))
+			fmt.Fprintf(&b, "\x1b[%d;%dH%s%s\x1b[0m", row, s.popupLeft, bg, strings.Repeat(" ", s.popupWidth))
 		}
 		b.WriteString("\x1b8")
 		_, err = io.WriteString(s.out, b.String())
@@ -477,8 +478,9 @@ func (s *screen) drawPopup(_ []string, width, height int) error {
 	var b strings.Builder
 	b.WriteString("\x1b7")
 	if geometryChanged && s.paintOverlay == nil && !frameRestored {
+		bg := themeBackgroundFor(s.composer > 0)
 		for r := s.popupTop; r < s.popupTop+s.popupHeight; r++ {
-			fmt.Fprintf(&b, "\x1b[%d;%dH%s%s\x1b[0m", r, s.popupLeft, themeBackgroundSeq(), strings.Repeat(" ", s.popupWidth))
+			fmt.Fprintf(&b, "\x1b[%d;%dH%s%s\x1b[0m", r, s.popupLeft, bg, strings.Repeat(" ", s.popupWidth))
 		}
 	}
 	newRows := make([]string, popupHeight)
@@ -560,8 +562,9 @@ func (s *screen) drawPopup(_ []string, width, height int) error {
 				tipRows = append(tipRows, "╰"+strings.Repeat("─", tipWidth-2)+"╯")
 				for i, tip := range tipRows {
 					base := newRows[row+i]
-					prefix := screenCellSlice(base, 0, col)
-					suffix := screenCellSlice(base, col+tipWidth, popupWidth)
+					bg := themeBackgroundFor(s.composer > 0)
+					prefix := screenCellSlice(base, 0, col, bg)
+					suffix := screenCellSlice(base, col+tipWidth, popupWidth, bg)
 					newRows[row+i] = prefix + style + tip + "\x1b[0m" + suffix
 				}
 			}

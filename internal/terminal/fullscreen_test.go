@@ -3,9 +3,12 @@ package terminal
 import (
 	"bytes"
 	"fmt"
+	"image/color"
+	"io"
 	"strings"
 	"testing"
 
+	cvt "charm.land/cvt"
 	"github.com/iamcheyan/hoshi/internal/theme"
 )
 
@@ -66,6 +69,44 @@ func TestBackgroundWriterKeepsFillAfterResets(t *testing.T) {
 	}
 	if strings.Contains(got, "\x1b[0m[0m") {
 		t.Fatalf("reset sequence corrupted: %q", got)
+	}
+}
+
+func TestDefaultFullscreenResetsRestoreDocumentColors(t *testing.T) {
+	t.Setenv("NO_COLOR", "")
+	previous := theme.Current()
+	t.Cleanup(func() { theme.SetTheme(previous) })
+	theme.SetTheme(theme.Default())
+	screen := cvt.NewEmulator(20, 2)
+	screen.SetDefaultForegroundColor(color.RGBA{R: 21, G: 21, B: 21, A: 255})
+	screen.SetDefaultBackgroundColor(color.RGBA{R: 238, G: 238, B: 238, A: 255})
+	w := (&FullScreen{}).BackgroundWriter(screen)
+	input := "A\x1b[31;44mB\x1b[mC\x1b[31;44mD\x1b[49mE\x1b[39mF\x1b[1;39;49mG\x1b[0;38;2;39;49;0mH\x1b[48;2;39;49;0mI"
+	if n, err := io.WriteString(w, input); err != nil || n != len(input) {
+		t.Fatalf("write = %d, %v", n, err)
+	}
+	white := color.RGBA{R: 255, G: 255, B: 255, A: 255}
+	black := color.RGBA{A: 255}
+	custom := color.RGBA{R: 39, G: 49, A: 255}
+	for _, want := range []struct {
+		col    int
+		fg, bg color.Color
+	}{{0, white, black}, {2, white, black}, {4, screen.CellAt(3, 0).Style.Fg, black},
+		{5, white, black}, {6, white, black}, {7, custom, black}, {8, custom, custom}} {
+		cell := screen.CellAt(want.col, 0)
+		if cell.Style.Fg == nil || cell.Style.Bg == nil || color.RGBAModel.Convert(cell.Style.Fg) != color.RGBAModel.Convert(want.fg) || color.RGBAModel.Convert(cell.Style.Bg) != color.RGBAModel.Convert(want.bg) {
+			t.Errorf("%s: fg=%v bg=%v, want fg=%v bg=%v", cell.Content, cell.Style.Fg, cell.Style.Bg, want.fg, want.bg)
+		}
+	}
+}
+
+func TestDefaultFullscreenBackgroundRespectsNoColor(t *testing.T) {
+	previous := theme.Current()
+	t.Cleanup(func() { theme.SetTheme(previous) })
+	theme.SetTheme(theme.Default())
+	t.Setenv("NO_COLOR", "1")
+	if got := themeBackgroundSeq(); got != "" {
+		t.Fatalf("full-screen colors with NO_COLOR: %q", got)
 	}
 }
 

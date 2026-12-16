@@ -21,7 +21,7 @@ An unrecognized theme name selects `default`. This applies to the startup flag, 
 
 ## Available themes
 
-- **default** uses Hoshi's original magenta prompt, cyan tool names, and gray secondary text. The status bar uses the terminal background.
+- **default** uses white text on a black full-screen background, with Hoshi's original magenta prompt, cyan tool names, and gray secondary text. The status bar shares the full-screen background.
 - **blue** adapts Vim's built-in `blue` scheme with a deep blue background, cyan links, and yellow status text.
 - **kanagawa** uses an ink-dark background, warm white text, blue and violet accents, and dark green and red diff backgrounds. It uses 24-bit terminal color. [Kanagawa.nvim Wave palette](https://github.com/rebelot/kanagawa.nvim/blob/master/lua/kanagawa/colors.lua)
 
@@ -57,7 +57,7 @@ To add a theme, define its roles in `internal/theme` and register its name. Colo
 
 The tab bar follows a compact Neovim bufferline layout: a list button at the left, an icon and title for each open tab, a close button on the active or hovered tab, and a padded `+` button at the right. Hover reveal needs two spare columns; in a crowded bar, select the tab to close it rather than shifting other hit targets under the pointer. Closing hides a tab; its session remains available from the list. Titles longer than 21 display cells use middle `...` truncation, preserving both ends of Unicode names. No bold text or separators are added.
 
-The bar shows titles without lifecycle suffixes. The tab list shows full status and messages, including running, initializing, and failed sessions. Selected-tab colors have their own roles, so changing menu selection colors does not change the tab bar. In `blue`, the selected tab uses cyan text on deep blue; inactive tabs, unused space, and the two controls use Neovim's blue tabline background.
+The bar shows titles without lifecycle suffixes. The tab list shows full status and messages, including running, initializing, and failed sessions. Selected-tab colors have their own roles, so changing menu selection colors does not change the tab bar. In `default`, the active tab shares the document's white text (`#FFFFFF`) and black background (`#000000`). Inactive tabs use gray text (`#AAAAAA`) on the same dark gray (`#303030`) as the fill and controls. In `blue`, the selected tab uses cyan text on deep blue; inactive tabs, unused space, and the two controls use Neovim's blue tabline background.
 
 ## Reading-mode selection
 

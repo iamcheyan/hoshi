@@ -87,8 +87,14 @@ type Theme struct {
 	TabControlBG  string
 }
 
-// Default reproduces Hoshi's original palette.
+// Default keeps Hoshi's original accents on a black document surface.
 func Default() Theme {
+	const (
+		documentFG = "38;2;255;255;255"
+		documentBG = "48;2;0;0;0"
+		tabBarFG   = "38;2;170;170;170"
+		tabBarBG   = "48;2;48;48;48"
+	)
 	return Theme{
 		Name:   "default",
 		Prompt: "1;35", UserMessage: "38;5;153", Accent: "1;35", Info: "36", Muted: "90",
@@ -97,16 +103,17 @@ func Default() Theme {
 		MarkdownMuted: "38;5;248", MarkdownMarker: "38;5;141", MarkdownHeading: "38;5;221",
 		MarkdownLink: "38;5;111", MarkdownCode: "38;5;114", MarkdownString: "38;5;186",
 		DiffAdded: "32", DiffRemoved: "31", DiffContext: "90",
+		Foreground: documentFG, Background: documentBG,
 		CursorFG: "30", CursorBG: "47", VisualFG: "30", VisualBG: "47",
 		SearchHighlight: "30;48;2;255;215;0",
 		OverlayFG:       "37", BadgeFG: "30", BadgeBG: "102",
 		MenuFG: "37", MenuBG: "48;2;24;24;24", MenuSelectedFG: "30", MenuSelectedBG: "47",
 		FocusBG: "48;2;48;48;48", ComposerBG: "48;2;32;32;32", ComposerFocusBG: "48;2;60;60;60", NoticeFG: "38;2;230;236;230", NoticeBG: "48;2;48;64;52",
 		ScrollbarTrackBG: "48;2;18;18;18", ScrollbarThumbBG: "48;2;255;255;0",
-		TabInactiveFG: "38;2;196;198;205", TabInactiveBG: "48;2;44;46;51",
-		TabActiveFG: "38;2;224;226;234", TabActiveBG: "48;2;84;86;91",
-		TabFillFG: "38;2;196;198;205", TabFillBG: "",
-		TabControlFG: "38;2;224;226;234", TabControlBG: "",
+		TabInactiveFG: tabBarFG, TabInactiveBG: tabBarBG,
+		TabActiveFG: documentFG, TabActiveBG: documentBG,
+		TabFillFG: tabBarFG, TabFillBG: tabBarBG,
+		TabControlFG: "38;2;224;226;234", TabControlBG: tabBarBG,
 	}
 }
 

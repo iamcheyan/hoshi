@@ -328,7 +328,7 @@ func (e *Editor) selectItemsInline(title string, items []Choice, options, search
 			if !menu.Standalone && (command != previousCommand || previousCommandPosition != [2]int{row, w}) {
 				var frame strings.Builder
 				fmt.Fprintf(&frame, "\x1b7\x1b[%d;1H", row)
-				writeVisibleRow(&frame, ansi.Truncate(command, max(0, w-1), "…"), w, themeBackgroundSeq())
+				writeVisibleRow(&frame, ansi.Truncate(command, max(0, w-1), "…"), w, themeBackgroundFor(e.InAltScreen))
 				frame.WriteString("\x1b8")
 				if err := writeSynchronizedFrame(e.out, frame.String()); err != nil {
 					return err
