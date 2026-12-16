@@ -168,6 +168,10 @@ func TestBarCloseRegionHidesOnly(t *testing.T) {
 	h.bar()
 	close := h.closeHits[0]
 	feed(h, fmt.Sprintf("\x1b[<0;%d;1M", close.end))
+	if h.closeID != close.id || len(c.actions) != 0 {
+		t.Fatalf("close click prompt=%q actions=%v", h.closeID, c.actions)
+	}
+	feed(h, "1")
 	if len(c.actions) != 1 || c.actions[0] != [2]string{"close", close.id} {
 		t.Fatalf("close click actions=%v", c.actions)
 	}

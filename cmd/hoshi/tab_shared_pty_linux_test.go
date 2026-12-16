@@ -158,7 +158,7 @@ func TestSharedTabFrontendsPTY(t *testing.T) {
 	// The attached frontend gets the live owner's model and session without
 	// having to repeat its flags or run first-time setup.
 	start("second", 68)
-	wait("second", "Private draft")
+	wait("second", "Read-only ·")
 	request := func() string {
 		t.Helper()
 		select {
@@ -198,7 +198,7 @@ func TestSharedTabFrontendsPTY(t *testing.T) {
 		t.Fatalf("wrong parallel requests: %q, %q", a, b)
 	}
 	key("second", "M-Left")
-	wait("second", "Private draft · running")
+	wait("second", "Read-only ·")
 	release <- struct{}{}
 	release <- struct{}{}
 	wait("first", "answer-main-parallel")
@@ -208,43 +208,45 @@ func TestSharedTabFrontendsPTY(t *testing.T) {
 	raw("second", "\x1b[200~/quit-private")
 	wait("first", "native-only")
 	raw("second", "\x1b[201~")
-	wait("second", "/quit-private")
-	for name, absent := range map[string]string{"first": "/quit-private", "second": "native-only"} {
-		screen := p.mustRun("capture-pane", "-p", "-t", name)
-		if strings.Contains(screen, absent) {
-			t.Fatalf("%s leaked the other draft", name)
-		}
-	}
 	key("second", "Enter", "Enter")
-	wait("second", "Queued for this tab")
+	wait("second", "Read-only ·")
+	if strings.Contains(p.mustRun("capture-pane", "-p", "-t", "first"), "/quit-private") {
+		t.Fatal("observer paste reached writer")
+	}
 	key("first", "Enter")
 	if got := request(); got != "native-only" {
 		t.Fatalf("native request = %q", got)
 	}
 	release <- struct{}{}
-	if got := request(); got != "/quit-private" {
-		t.Fatalf("private request = %q", got)
-	}
+	wait("second", "answer-native-only")
 	p.mustRun("kill-session", "-t", "=first")
+	wait("second", "available to take over")
+	key("second", "i")
+	key("second", "-l", "takeover")
+	key("second", "Enter")
+	if got := request(); got != "takeover" {
+		t.Fatalf("takeover request = %q", got)
+	}
 	start("return", 100)
-	wait("return", "Private draft · running")
+	wait("return", "Read-only ·")
 	p.mustRun("resize-window", "-t", "second", "-x", "53", "-y", "24")
 	release <- struct{}{}
-	wait("second", "answer-/quit-private")
-	wait("return", "answer-/quit-private")
-	wait("second", "Private draft · Sent")
+	wait("second", "answer-takeover")
+	wait("return", "answer-takeover")
 	select {
 	case got := <-requests:
 		t.Fatalf("unexpected repeat: %q", got)
 	default:
 	}
 	key("return", "M-w")
-	wait("second", "answer-new-parallel")
+	wait("second", "answer-takeover")
 	wait("return", "answer-new-parallel")
+	key("second", "M-w")
+	wait("second", "answer-new-parallel")
 	key("second", "M-t")
 	wait("second", "Main [closed]")
 	key("second", "Up", "Enter")
-	wait("second", "answer-/quit-private")
+	wait("second", "answer-takeover")
 	wait("return", "answer-new-parallel")
 	key("second", "M-q")
 	wait("return", "answer-new-parallel")

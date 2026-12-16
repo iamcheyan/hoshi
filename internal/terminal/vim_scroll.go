@@ -1,10 +1,12 @@
 package terminal
 
 import (
-	"github.com/charmbracelet/x/ansi"
-	"github.com/rivo/uniseg"
 	"strings"
 	"unicode"
+	"unicode/utf8"
+
+	"github.com/charmbracelet/x/ansi"
+	"github.com/rivo/uniseg"
 )
 
 // vimScroll handles viewport motions on rendered screen rows.
@@ -114,76 +116,98 @@ func (v *transcriptView) basicMotion(action string) {
 		v.preferred = 0
 		return
 	}
-	type point struct{ row, col, kind int }
+	if v.row < 0 || v.row >= len(v.rows) {
+		return
+	}
+	type point struct{ col, kind int }
 	var points []point
-	for row, line := range v.rows {
-		g := uniseg.NewGraphemes(ansi.Strip(line))
+	row := v.row
+	// Keep only the current row's points, reusing the buffer if a motion
+	// crosses a row boundary.
+	loadRow := func() {
+		points = points[:0]
+		g := uniseg.NewGraphemes(ansi.Strip(v.rows[row]))
 		col := 0
 		for g.Next() {
-			r := []rune(g.Str())[0]
+			r, _ := utf8.DecodeRuneInString(g.Str())
 			kind := 2
 			if unicode.IsSpace(r) {
 				kind = 0
 			} else if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' {
 				kind = 1
 			}
-			points = append(points, point{row, col, kind})
+			points = append(points, point{col, kind})
 			col += g.Width()
 		}
-		points = append(points, point{row, col, 0})
+		// The end of each row separates words even without trailing spaces.
+		points = append(points, point{col, 0})
 	}
-	if len(points) == 0 {
-		return
-	}
+	loadRow()
 	i := 0
 	for j, p := range points {
-		if p.row < v.row || p.row == v.row && p.col <= v.column {
-			i = j
-		} else {
+		if p.col > v.column {
 			break
 		}
+		i = j
+	}
+	next := func() bool {
+		if i+1 < len(points) {
+			i++
+		} else if row+1 < len(v.rows) {
+			row++
+			loadRow()
+			i = 0
+		} else {
+			return false
+		}
+		return true
+	}
+	prev := func() bool {
+		if i > 0 {
+			i--
+		} else if row > 0 {
+			row--
+			loadRow()
+			i = len(points) - 1
+		} else {
+			return false
+		}
+		return true
 	}
 	switch action {
 	case "^":
 		for j, p := range points {
-			if p.row == v.row && p.kind != 0 {
+			if p.kind != 0 {
 				i = j
 				break
 			}
 		}
 	case "w":
-		kind := points[i].kind
-		if kind != 0 {
-			for i < len(points)-1 && points[i].kind == kind {
+		if kind := points[i].kind; kind != 0 {
+			// A nonblank run cannot cross the end-of-row separator.
+			for points[i].kind == kind {
 				i++
 			}
 		}
-		for i < len(points)-1 && points[i].kind == 0 {
-			i++
+		for points[i].kind == 0 && next() {
 		}
 	case "b":
-		if i > 0 {
-			i--
-		}
-		for i > 0 && points[i].kind == 0 {
-			i--
+		prev()
+		for points[i].kind == 0 && prev() {
 		}
 		kind := points[i].kind
 		for i > 0 && points[i-1].kind == kind {
 			i--
 		}
 	case "e":
-		if i < len(points)-1 {
-			i++
-		}
-		for i < len(points)-1 && points[i].kind == 0 {
-			i++
+		next()
+		for points[i].kind == 0 && next() {
 		}
 		kind := points[i].kind
-		for i < len(points)-1 && points[i+1].kind == kind {
+		for i+1 < len(points) && points[i+1].kind == kind {
 			i++
 		}
 	}
-	v.row, v.column, v.preferred = points[i].row, points[i].col, points[i].col
+	v.row, v.column, v.preferred = row, points[i].col, points[i].col
 	v.viewportDetached = false
 }

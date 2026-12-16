@@ -2,6 +2,8 @@ package main
 
 import (
 	"errors"
+	"strings"
+	"time"
 
 	"github.com/iamcheyan/hoshi/internal/store"
 )
@@ -35,4 +37,29 @@ func (a *app) setWebServiceEnabled(enabled bool) error {
 	}
 	a.cfg.WebEnabled = enabled
 	return nil
+}
+
+// restartWebService waits for the old listener to close before launching a replacement.
+func (a *app) restartWebService() error {
+	if !a.cfg.History || !a.history.Enabled {
+		return errors.New("web chat requires conversation history")
+	}
+	if strings.TrimSpace(a.session.Model) == "" {
+		return errors.New("web service requires a configured model")
+	}
+	state, err := readWebServiceState(a.cfg)
+	if err != nil {
+		return err
+	}
+	if err := stopDetachedWebService(a.cfg); err != nil {
+		return err
+	}
+	deadline := time.Now().Add(7 * time.Second)
+	for isOwnedWebService(state) {
+		if time.Now().After(deadline) {
+			return errors.New("web service did not stop in time")
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	return a.setWebServiceEnabled(true)
 }

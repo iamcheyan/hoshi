@@ -39,9 +39,14 @@ type ListRequester interface {
 	TakeList() bool
 }
 
+// CloseRequester forwards a child-originated close request to the host.
+type CloseRequester interface {
+	TakeClose() string
+}
+
 type View struct {
 	ID, Name, Status, Message string
-	Open                      bool
+	Open, Fork                bool
 	Session                   *Session
 }
 
@@ -56,6 +61,8 @@ type host struct {
 	views                         []View
 	active                        string
 	list                          bool
+	closeID                       string
+	closeIndex                    int
 	listIndex, listOffset, scroll int
 	messageKey                    string
 	pending                       []byte
@@ -192,6 +199,12 @@ func (h *host) tick() bool {
 	if h.controller.Tick() {
 		return true
 	}
+	if c, ok := h.controller.(CloseRequester); ok {
+		if id := c.TakeClose(); id != "" {
+			h.views, h.active = h.controller.Views()
+			h.requestClose(id)
+		}
+	}
 	if c, ok := h.controller.(ListRequester); ok && c.TakeList() {
 		h.views, h.active = h.controller.Views()
 		h.openList()
@@ -232,7 +245,30 @@ func (h *host) sendTo(session *Session, b []byte) {
 	}
 	_ = session.WriteInput(b)
 }
+func (h *host) requestClose(id string) {
+	for _, v := range h.views {
+		if v.ID != id || !v.Open {
+			continue
+		}
+		if v.Status == "running" || v.Status == "waiting" || v.Status == "initializing" {
+			h.list = false
+			h.closeID, h.closeIndex = id, 2
+		} else {
+			h.controller.Action("close", id)
+			h.views, h.active = h.controller.Views()
+			if h.width > 0 {
+				h.bar()
+			}
+		}
+		return
+	}
+}
+
 func (h *host) action(action, id string) {
+	if action == "close" {
+		h.requestClose(id)
+		return
+	}
 	h.controller.Action(action, id)
 	h.views, h.active = h.controller.Views()
 	if h.width > 0 {
@@ -337,7 +373,7 @@ func (h *host) consume(flush bool) {
 		if string(seq) == bracketedPasteStart {
 			h.paste = true
 			h.pasteSession = nil
-			if !h.list && h.inputNotice == "" {
+			if !h.list && h.closeID == "" && h.inputNotice == "" {
 				if v := h.selected(); v != nil && v.Message == "" {
 					h.pasteSession = v.Session
 				}
@@ -376,6 +412,30 @@ func (h *host) bufferPaste(chunk []byte, complete bool) {
 
 func (h *host) handle(b []byte) {
 	s := string(b)
+	if h.closeID != "" {
+		switch s {
+		case "\x1b", "\x03":
+			h.closeID = ""
+		case "\x1b[A", "k":
+			h.closeIndex = (h.closeIndex + 2) % 3
+		case "\x1b[B", "j":
+			h.closeIndex = (h.closeIndex + 1) % 3
+		case "1", "2", "3":
+			h.closeIndex = int(s[0] - '1')
+			fallthrough
+		case "\r", "\n":
+			id, choice := h.closeID, h.closeIndex
+			h.closeID = ""
+			switch choice {
+			case 0:
+				h.controller.Action("close", id)
+			case 1:
+				h.controller.Action("close-stop", id)
+			}
+			h.views, h.active = h.controller.Views()
+		}
+		return
+	}
 	if h.inputNotice != "" {
 		switch s {
 		case "\x1b":
@@ -723,11 +783,18 @@ func (h *host) bar() string {
 	closeVisible := func(v View) bool {
 		return v.ID == h.active || (hoverClose && v.ID == h.hovered)
 	}
-	tabFixed := func(v View) int {
-		if closeVisible(v) {
-			return 8
+	tabPrefix := func(v View) string {
+		if v.Fork {
+			return " 󰘬 fork "
 		}
-		return 6
+		return " 󰈙 "
+	}
+	tabFixed := func(v View) int {
+		fixed := ansi.StringWidth(tabPrefix(v)) + 3
+		if closeVisible(v) {
+			fixed += 2
+		}
+		return fixed
 	}
 	total := 0
 	if len(open) > 0 {
@@ -750,7 +817,7 @@ func (h *host) bar() string {
 		v := open[i]
 		fixed := tabFixed(v)
 		name := middleTabName(label(v), min(21, max(0, available-fixed)))
-		text := " 󰈙 " + name + "  "
+		text := tabPrefix(v) + name + "  "
 		if closeVisible(v) {
 			text += " "
 		}
@@ -801,6 +868,15 @@ func (h *host) draw(out io.Writer) error {
 		message, status, key = v.Message, v.Status, v.ID+"\x00"+v.Message
 	}
 	switch {
+	case h.closeID != "":
+		lines := []string{"Close running tab:", "1. Continue in background", "2. Stop and close", "3. Cancel"}
+		for y := 1; y < h.height && y <= len(lines); y++ {
+			role := t.Muted
+			if y > 1 && y-2 == h.closeIndex {
+				role = t.MenuSelectedFG + ";" + t.MenuSelectedBG
+			}
+			rows[y] = paint(role, ansi.Truncate(lines[y-1], h.width, "…"))
+		}
 	case h.list && h.inputNotice == "":
 		h.clampListOffset()
 		for y := 1; y < h.height && h.listOffset+y-1 < len(h.views); y++ {

@@ -55,6 +55,9 @@ func feed(h *host, s string) { h.pending = append(h.pending, []byte(s)...); h.co
 func TestShortcutsAndSwitching(t *testing.T) {
 	for key, action := range map[string]string{"n": "new", "f": "fork", "w": "close", "d": "diff", "q": "quit", "s": "stop", "r": "retry"} {
 		h, c := testHost()
+		if key == "w" {
+			c.views[0].Status = "idle"
+		}
 		feed(h, "\x1b"+key)
 		if len(c.actions) != 1 || c.actions[0] != [2]string{action, "one"} {
 			t.Fatalf("%s: %v", key, c.actions)

@@ -35,7 +35,7 @@ type screen struct {
 	busySuffix                                    string
 	promptOnSubmit                                bool
 	transcriptOutput                              bool
-	composerFocus                                 bool
+	composerFocus, alwaysControl                  bool
 	passiveCursor, steadyCursor                   bool
 	suggestions                                   []Completion
 	selected                                      int
@@ -98,7 +98,7 @@ func (s *screen) BodyBottomRow() int {
 
 // composerControl reserves room for a text button without covering draft cells.
 func (s *screen) composerControl(width int) string {
-	if s.composer <= 0 || width < 24 {
+	if s.composer <= 0 || width < 24 || (!s.composerFocus && !s.alwaysControl) {
 		return ""
 	}
 	if s.expanded {

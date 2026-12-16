@@ -61,6 +61,7 @@ type Server struct {
 	indexLastScan                time.Time
 	indexFailed                  bool
 	indexHoshi, indexPi          []store.Session
+	indexPaths                   map[string]string
 }
 type sessionView struct {
 	Workspace string     `json:"workspace"`
@@ -188,6 +189,45 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, out)
 }
 
+// lockConversation resolves aliases before locking, then reads the exact
+// conversation again in case another writer finished during lookup.
+func (s *Server) lockConversation(w http.ResponseWriter, id string) (store.Session, func()) {
+	session, err := s.loadSession(id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "Conversation not found")
+		return store.Session{}, nil
+	}
+	value, _ := s.locks.LoadOrStore(session.ID, &sync.Mutex{})
+	lock := value.(*sync.Mutex)
+	if !lock.TryLock() {
+		writeError(w, http.StatusConflict, store.ErrSessionBusy.Error())
+		return store.Session{}, nil
+	}
+	release, err := s.History.TrySessionTurn(session)
+	if err != nil {
+		lock.Unlock()
+		if errors.Is(err, store.ErrSessionBusy) {
+			writeError(w, http.StatusConflict, err.Error())
+		} else {
+			writeError(w, http.StatusInternalServerError, "Could not lock conversation")
+		}
+		return store.Session{}, nil
+	}
+	unlock := func() { release(); lock.Unlock() }
+	resolved := session.ID
+	if session.Pi != nil {
+		session, err = store.OpenPiPath(session.Pi.Path())
+	} else {
+		session, err = s.History.Load(resolved)
+	}
+	if err != nil || session.ID != resolved || session.ExternalPi {
+		unlock()
+		writeError(w, http.StatusNotFound, "Conversation not found")
+		return store.Session{}, nil
+	}
+	return session, unlock
+}
+
 func (s *Server) updateSession(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if strings.HasPrefix(id, "pi-") {
@@ -203,11 +243,11 @@ func (s *Server) updateSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "Invalid session update")
 		return
 	}
-	session, err := s.loadSession(id)
-	if err != nil {
-		writeError(w, 404, "Conversation not found")
+	session, unlock := s.lockConversation(w, id)
+	if unlock == nil {
 		return
 	}
+	defer unlock()
 	if req.Name != nil {
 		name := strings.TrimSpace(*req.Name)
 		if name == "" || len([]rune(name)) > 200 || strings.IndexFunc(name, func(r rune) bool { return r < 32 }) >= 0 {
@@ -246,14 +286,12 @@ func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "Pi Agent sessions are read-only")
 		return
 	}
-	value, _ := s.locks.LoadOrStore(id, &sync.Mutex{})
-	lock := value.(*sync.Mutex)
-	if !lock.TryLock() {
-		writeError(w, http.StatusConflict, "Conversation is busy; stop generation and try again")
+	session, unlock := s.lockConversation(w, id)
+	if unlock == nil {
 		return
 	}
-	defer lock.Unlock()
-	err := s.deleteConversation(id)
+	defer unlock()
+	err := s.deleteConversation(id, session)
 	var cacheWarning *store.DeleteCacheError
 	if err != nil && !errors.As(err, &cacheWarning) {
 		if errors.Is(err, errAmbiguousSession) {
@@ -512,19 +550,15 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
-	value, _ := s.locks.LoadOrStore(id, &sync.Mutex{})
-	lock := value.(*sync.Mutex)
-	lock.Lock()
-	defer lock.Unlock()
+	session, unlock := s.lockConversation(w, id)
+	if unlock == nil {
+		return
+	}
+	defer unlock()
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	s.active.Store(id, cancel)
 	defer s.active.Delete(id)
-	session, err := s.loadSession(id)
-	if err != nil {
-		writeError(w, 404, "Conversation not found")
-		return
-	}
 	if session.Pi != nil && !store.IsHoshiPiSession(session.Pi) {
 		writeError(w, 403, "Pi sessions are read-only")
 		return
@@ -777,15 +811,11 @@ func (s *Server) changeModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
-	value, _ := s.locks.LoadOrStore(id, &sync.Mutex{})
-	lock := value.(*sync.Mutex)
-	lock.Lock()
-	defer lock.Unlock()
-	session, err := s.loadSession(id)
-	if err != nil {
-		writeError(w, http.StatusNotFound, "Conversation not found")
+	session, unlock := s.lockConversation(w, id)
+	if unlock == nil {
 		return
 	}
+	defer unlock()
 	session.Model = request.Model
 	if err := s.History.State(&session); err != nil {
 		writeError(w, http.StatusInternalServerError, "Could not update conversation")

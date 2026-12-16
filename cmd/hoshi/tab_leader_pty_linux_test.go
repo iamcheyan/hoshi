@@ -144,7 +144,7 @@ func TestTabLeaderMenuPTY(t *testing.T) {
 	p.waitText("Color theme: blue")
 	p.waitText("leader-draft-text")
 	list, err := p.state.List(false)
-	if err != nil || len(list) != 2 || list[1].Worktree != "" || list[1].SessionPath != "" || list[1].Status != tabstate.StatusIdle {
+	if err != nil || len(list) != 2 || list[1].Worktree != p.work || list[1].SessionPath != "" || list[1].Status != tabstate.StatusIdle {
 		t.Fatalf("menu commands changed the blank tab: %+v, %v", list, err)
 	}
 	if files, err := filepath.Glob(filepath.Join(p.work, "hoshi-*.html")); err != nil || len(files) != 0 {

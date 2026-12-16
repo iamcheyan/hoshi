@@ -11,7 +11,7 @@ import (
 
 func TestComposerButtonHitTargetAndKeyboardFallback(t *testing.T) {
 	a := bottomAnchor{active: true, width: 80, height: 24, lines: 2, composer: 3}
-	s := screen{anchor: &a, composer: 3, manualScroll: true}
+	s := screen{anchor: &a, composer: 3, composerFocus: true, manualScroll: true}
 	for _, event := range []struct {
 		k    key
 		text string
@@ -52,7 +52,7 @@ func TestComposerButtonDoesNotCoverDraftOrPlaceholder(t *testing.T) {
 			t.Run(fmt.Sprintf("color=%t/len=%d", color, len(text)), func(t *testing.T) {
 				var out bytes.Buffer
 				a := bottomAnchor{active: true, width: 80, height: 24}
-				s := screen{out: &out, fd: -1, anchor: &a, composer: 1, color: color, placeholder: strings.Repeat("placeholder ", 20)}
+				s := screen{out: &out, fd: -1, anchor: &a, composer: 1, composerFocus: true, color: color, placeholder: strings.Repeat("placeholder ", 20)}
 				cells := cellsFor(text)
 				if err := s.redraw(prompt, cells, len(cells), nil); err != nil {
 					t.Fatal(err)
@@ -77,6 +77,22 @@ func TestComposerButtonDoesNotCoverDraftOrPlaceholder(t *testing.T) {
 					t.Fatal("expanded button label was not updated")
 				}
 			})
+		}
+	}
+}
+
+func TestComposerControlOnlyVisibleWhileEditing(t *testing.T) {
+	var out bytes.Buffer
+	a := bottomAnchor{active: true, width: 80, height: 24}
+	s := screen{out: &out, fd: -1, anchor: &a, composer: 1}
+	for _, focused := range []bool{false, true, false} {
+		s.composerFocus = focused
+		if err := s.redraw(prompt, nil, 0, nil); err != nil {
+			t.Fatal(err)
+		}
+		shown := strings.Contains(ansi.Strip(s.composerRows[0]), "[Expand]")
+		if shown != focused {
+			t.Fatalf("focused=%t: composer row %q", focused, s.composerRows[0])
 		}
 	}
 }

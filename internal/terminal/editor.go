@@ -798,7 +798,7 @@ func (e *Editor) read(initial []Part, paste func() (chat.Image, error), onError 
 	chord := false
 	browse := !textOnly && interactive && e.BrowserPolicy != nil && e.Transcript != nil
 	modal := browse && e.ModalEditing
-	s.composerFocus = interactive && e.ModalEditing && !modal
+	s.composerFocus = interactive && (!e.ModalEditing || !modal)
 	var suggestions []Completion
 	selected := 0
 	preferredColumn := -1

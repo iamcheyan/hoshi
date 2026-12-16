@@ -1,15 +1,10 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
-	"os"
-	"strings"
-	"time"
 
 	"github.com/iamcheyan/hoshi/internal/tabs"
 	"github.com/iamcheyan/hoshi/internal/terminal"
@@ -34,23 +29,8 @@ type privateTab struct {
 	transcript string
 }
 
-func (c *tabController) SubmitPrompt(id string, session *tabs.Session, text string) (<-chan error, error) {
-	if len(text) > tabs.MaxPrivatePrompt || strings.TrimSpace(text) == "" {
-		return nil, errors.New("Invalid private prompt")
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if session == nil || c.sessions[id] != session {
-		return nil, errors.New("Tab is not ready; draft kept")
-	}
-	box := c.privateBox(id)
-	if len(box.queue) >= 16 {
-		return nil, errors.New("Tab queue is full; draft kept")
-	}
-	c.privateSerial++
-	job := privatePrompt{ID: c.privateSerial, Text: text, done: make(chan error, 1)}
-	box.queue = append(box.queue, job)
-	return job.done, nil
+func (c *tabController) SubmitPrompt(_ string, _ *tabs.Session, _ string) (<-chan error, error) {
+	return nil, errors.New("Read-only observer: input is only accepted from the owner window")
 }
 
 // privateBox is called with c.mu held.
@@ -120,53 +100,8 @@ type privateResult struct {
 	failed bool
 }
 
-func (a *app) startPrivatePrompts(ctx context.Context) (<-chan privatePrompt, chan<- privateResult) {
-	generation := os.Getenv("HOSHI_TAB_GENERATION")
-	if !tabEnabled() || generation == "" {
-		return nil, nil
-	}
-	inbox := make(chan privatePrompt, 1)
-	results := make(chan privateResult, 1)
-	window := a.chatWindow
-	go func() {
-		ticker := time.NewTicker(150 * time.Millisecond)
-		defer ticker.Stop()
-		client := &http.Client{Timeout: time.Second}
-		var received uint64
-		var result privateResult
-		for {
-			select {
-			case result = <-results:
-			default:
-			}
-			exchange := privateExchange{Result: result.id, Failed: result.failed}
-			if window != nil {
-				exchange.Transcript = window.SharedTranscript(96, maxTabTranscript)
-			}
-			body, _ := json.Marshal(exchange)
-			req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+os.Getenv("HOSHI_TAB_ENDPOINT")+"/private", bytes.NewReader(body))
-			if err != nil {
-				return
-			}
-			req.Header.Set("Authorization", "Bearer "+os.Getenv("HOSHI_TAB_TOKEN"))
-			req.Header.Set("X-Hoshi-Tab", os.Getenv("HOSHI_TAB_ID"))
-			req.Header.Set("X-Hoshi-Generation", generation)
-			if resp, err := client.Do(req); err == nil {
-				var next privatePrompt
-				if resp.StatusCode == http.StatusOK && json.NewDecoder(io.LimitReader(resp.Body, 6*tabs.MaxPrivatePrompt+1024)).Decode(&next) == nil && next.ID > received {
-					inbox <- next
-					received = next.ID
-				}
-				resp.Body.Close()
-			}
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-			}
-		}
-	}()
-	return inbox, results
+func (a *app) startPrivatePrompts(context.Context) (<-chan privatePrompt, chan<- privateResult) {
+	return nil, nil
 }
 
 func (a *app) dispatchPrivate(prompt privatePrompt) (keepRunning bool) {

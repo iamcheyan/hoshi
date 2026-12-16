@@ -82,6 +82,39 @@ func (in *input) hasPending() bool {
 	return len(in.pending) > 0
 }
 
+// consumeBufferedWheelRun consumes only complete, identical SGR wheel reports
+// already in the reader. It never waits for a split escape sequence or decodes
+// (and then has to requeue) a keyboard, paste, or other mouse event.
+func (in *input) consumeBufferedWheelRun(k key, position string, limit int) int {
+	if limit <= 0 || position == "" {
+		return 0
+	}
+	var prefix string
+	switch k {
+	case keyWheelUp:
+		prefix = "\x1b[<64;"
+	case keyWheelDown:
+		prefix = "\x1b[<65;"
+	default:
+		return 0
+	}
+	packet := prefix + position + "M"
+	if in.r.Buffered() < len(packet) || in.hasPending() {
+		return 0
+	}
+	// Peek at most Buffered bytes so neither Peek nor Discard can read the fd.
+	buffered, _ := in.r.Peek(in.r.Buffered())
+	n := 0
+	for n < limit && len(buffered) >= len(packet) && string(buffered[:len(packet)]) == packet {
+		n++
+		buffered = buffered[len(packet):]
+	}
+	if n > 0 {
+		_, _ = in.r.Discard(n * len(packet))
+	}
+	return n
+}
+
 func (in *input) discardPending() {
 	in.mu.Lock()
 	in.pending = nil

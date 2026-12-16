@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -87,6 +86,11 @@ func (s *Server) voiceTurn(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "录音为空或超过大小限制")
 		return
 	}
+	session, unlock := s.lockConversation(w, r.PathValue("id"))
+	if unlock == nil {
+		return
+	}
+	defer unlock()
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Minute)
 	defer cancel()
 	transcript, err := s.ASR.Transcribe(ctx, audioData, mime)
@@ -101,16 +105,6 @@ func (s *Server) voiceTurn(w http.ResponseWriter, r *http.Request) {
 	}
 	if transcript == "" {
 		writeError(w, http.StatusUnprocessableEntity, "没有识别到语音内容")
-		return
-	}
-	id := r.PathValue("id")
-	lockValue, _ := s.locks.LoadOrStore(id, &sync.Mutex{})
-	lock := lockValue.(*sync.Mutex)
-	lock.Lock()
-	defer lock.Unlock()
-	session, err := s.loadSession(id)
-	if err != nil {
-		writeError(w, http.StatusNotFound, "会话不存在")
 		return
 	}
 	if session.Model == "" {

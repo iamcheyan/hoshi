@@ -120,19 +120,15 @@ func (p *replyPreview) feed(chunk string) {
 	if p.size != nil {
 		width, height = p.size()
 	}
-	source := tailPreviewText(p.text.String(), width, height)
 	if p.paint != nil {
-		source = p.text.String()
-	}
-	rows := previewRows(p.render(source), width, height)
-	if p.paint != nil {
-		rows = previewRows(p.render(source), width, max(height, len(source)+1))
-	}
-	if p.paint != nil {
+		source := p.text.String()
+		rows := previewRows(p.render(source), width, max(height, len(source)+1))
 		p.paint(rows)
 		p.rows, p.last = len(rows), now
 		return
 	}
+	source := tailPreviewText(p.text.String(), width, height)
+	rows := previewRows(p.render(source), width, height)
 	// Never repaint multiple terminal rows while streaming. User scrolling,
 	// resize, spinner or tool output can invalidate the cached cursor origin;
 	// a multi-row diff then leaks partial/duplicate preview into scrollback.

@@ -63,7 +63,7 @@ func (a *app) commandCatalog(tabs, xerj, skills bool) []slashCommand {
 		{"/index", a.tr("工作区检索", "Workspace search", "ワークスペース検索") + " [" + indexState + "]", []string{"enable", "disable", "status", "build", "clear"}},
 		{"/mcp", a.tr("查看 MCP 服务器", "List MCP servers", "MCP サーバーを表示"), nil},
 		{"/plugins", a.tr("安装、启用或停用插件", "Install, enable or disable plugins", "プラグインの導入・有効化・無効化"), nil},
-		{"/web", a.tr("本地网页聊天服务", "Local web chat service", "ローカルWebチャット"), []string{"start", "stop", "status"}},
+		{"/web", a.tr("本地网页聊天服务", "Local web chat service", "ローカルWebチャット"), []string{"start", "stop", "restart", "status"}},
 		{"/update", a.tr("检查并安装最新版本", "Check for and install the latest release", "最新版を確認・インストール"), nil},
 		{"/clear", a.tr("清屏，保留会话", "Clear screen, keep session", "画面を消去して会話を保持"), nil},
 		{"/history", a.tr("搜索会话", "Search sessions", "会話を検索"), nil},
@@ -398,12 +398,13 @@ func (a *app) commandOptions(command string, args []string) ([]string, bool) {
 		}
 		return []string{modes[idx]}, true
 	case "/web":
-		modes := []string{"start", "stop", "status"}
+		modes := []string{"start", "stop", "restart", "status"}
 		idx, err := a.editor.SelectSetting(a.webServiceStatus(), []string{
 			"start · " + a.tr("开启", "Start", "開始"),
 			"stop · " + a.tr("关闭", "Stop", "停止"),
+			"restart · " + a.tr("重新启动", "Restart", "再起動"),
 			"status · " + a.tr("查看状态", "Status", "状態を確認"),
-		}, 2)
+		}, 3)
 		if err != nil || idx < 0 || idx >= len(modes) {
 			return nil, false
 		}
@@ -610,6 +611,13 @@ func (a *app) editMessage(initial string) {
 }
 
 func (a *app) compactContext() {
+	unlock, lockErr := a.history.TrySessionTurn(a.session)
+	if lockErr != nil {
+		a.problem(lockErr)
+		a.requestFailed = true
+		return
+	}
+	defer unlock()
 	if a.session.Pi != nil {
 		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 		defer cancel()

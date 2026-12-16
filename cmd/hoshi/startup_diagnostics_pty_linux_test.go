@@ -163,24 +163,28 @@ func TestStartupDiagnosticsSharedPTY(t *testing.T) {
 		t.Fatal("failed to read synthetic endpoint metadata", err)
 	}
 	var native, private string
-	waitForDiagnostics(t, "one native and one private frontend", func() bool {
+	waitForDiagnostics(t, "one writer and one read-only frontend", func() bool {
 		for _, name := range []string{"first", "second"} {
 			screen, _ := p.run("capture-pane", "-p", "-t", name)
 			if strings.Contains(string(screen), startupLogHint) {
 				t.Fatal("diagnostic path appeared inside the live TUI")
 			}
-			if strings.Contains(string(screen), "draft-fixture") {
-				native = name
-			}
-			if strings.Contains(string(screen), "Private draft") {
+			if strings.Contains(string(screen), "Read-only ·") {
 				private = name
+			} else if strings.Contains(string(screen), "draft-fixture") {
+				native = name
 			}
 		}
 		return native != "" && private != "" && native != private
 	})
-	p.mustRun("send-keys", "-t", private, "-l", prompt)
-	p.mustRun("send-keys", "-t", private, "Enter")
+	p.mustRun("send-keys", "-t", private, "-l", "observer-blocked")
+	p.mustRun("send-keys", "-t", native, "i")
+	p.mustRun("send-keys", "-t", native, "-l", prompt)
+	p.mustRun("send-keys", "-t", native, "Enter")
 	diagnosticScreen(p, native, reply)
+	if strings.Contains(diagnosticScreen(p, private, reply), "observer-blocked") {
+		t.Fatal("observer input reached the shared PTY")
+	}
 	p.mustRun("send-keys", "-t", private, "M-q")
 	diagnosticScreen(p, private, "PTY-EXIT=0")
 	p.mustRun("send-keys", "-t", native, "i")

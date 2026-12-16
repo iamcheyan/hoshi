@@ -47,6 +47,13 @@ func (s *Server) refreshSessionIndexLocked() {
 			}
 			if err == nil {
 				s.indexHoshi = hoshi
+				paths := make(map[string]string, len(hoshi))
+				for _, item := range hoshi {
+					if item.ID != "" && item.ListPath != "" {
+						paths[item.ID] = item.ListPath
+					}
+				}
+				s.indexPaths = paths
 			}
 			s.indexFailed = err != nil
 			s.indexLastScan = time.Now()
@@ -62,6 +69,7 @@ func (s *Server) removeFromSessionIndex(id string) {
 	s.indexMu.Lock()
 	defer s.indexMu.Unlock()
 	filtered := s.indexHoshi[:0]
+	delete(s.indexPaths, id)
 	for _, session := range s.indexHoshi {
 		if session.ID != id {
 			filtered = append(filtered, session)
@@ -79,6 +87,30 @@ func (s *Server) invalidateSessionIndex() {
 	if s.indexStarted {
 		s.refreshSessionIndexLocked()
 	}
+}
+
+func (s *Server) sessionPath(id string) string {
+	s.indexMu.Lock()
+	defer s.indexMu.Unlock()
+	return s.indexPaths[id]
+}
+
+func (s *Server) rememberSessionPath(id, path string) {
+	if id == "" || path == "" {
+		return
+	}
+	s.indexMu.Lock()
+	if s.indexPaths == nil {
+		s.indexPaths = make(map[string]string)
+	}
+	s.indexPaths[id] = path
+	s.indexMu.Unlock()
+}
+
+func (s *Server) forgetSessionPath(id string) {
+	s.indexMu.Lock()
+	delete(s.indexPaths, id)
+	s.indexMu.Unlock()
 }
 
 func (s *Server) sessionIndexSnapshot(refresh string) ([]store.Session, []store.Session, string) {

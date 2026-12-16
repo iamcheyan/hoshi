@@ -119,6 +119,47 @@ func sharedTestFrame(t *testing.T, conn net.Conn, want byte) []byte {
 	}
 }
 
+func TestSharedBackgroundWorkSurvivesLastFrontend(t *testing.T) {
+	for _, mode := range []string{"quit", "disconnect", "child exit"} {
+		t.Run(mode, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				view, _ := sharedTestTab(t, "background", 1)
+				view.Open, view.Status = false, "running"
+				start := time.Now()
+				c := &fakeController{views: []View{view}}
+				c.tick = func() bool {
+					if time.Since(start) >= 12*time.Second {
+						c.views[0].Status = "idle"
+					}
+					return mode == "child exit"
+				}
+				attach, stopped := sharedTestServer(t, c)
+				conn := attach()
+				if mode == "quit" {
+					sharedTestInput(t, conn, []byte("\x1bq"))
+				} else if mode == "disconnect" {
+					_ = conn.Close()
+				}
+				synctest.Wait()
+				time.Sleep(11 * time.Second)
+				synctest.Wait()
+				select {
+				case <-stopped:
+					t.Fatal("owner stopped while background work was running")
+				default:
+				}
+				time.Sleep(6 * time.Second)
+				synctest.Wait()
+				select {
+				case <-stopped:
+				default:
+					t.Fatal("owner did not stop after background work completed")
+				}
+			})
+		})
+	}
+}
+
 func TestSharedStopsAfterLastFrontendDetaches(t *testing.T) {
 	for _, test := range []string{"terminal closed", "input overflow during tick"} {
 		t.Run(test, func(t *testing.T) {
@@ -240,7 +281,12 @@ func TestSharedOversizedPasteIsReportedLocally(t *testing.T) {
 			}
 		}
 		sharedTestInput(t, second, []byte("other"))
-		expectInput("other")
+		synctest.Wait()
+		select {
+		case got := <-writes:
+			t.Fatalf("observer wrote to the owner's tab: %q", got)
+		default:
+		}
 		sharedTestInput(t, first, []byte("\x1b"))
 		time.Sleep(40 * time.Millisecond)
 		synctest.Wait()

@@ -520,18 +520,29 @@ func run(args []string, in *os.File, out, stderr io.Writer) (exitCode int) {
 				break
 			}
 		}
+		var piEndpoint string
 		hasPiProvider := false
 		if state.Model != nil {
-			_, hasPiProvider = chat.PiProviderEndpoint(state.Model.Provider)
+			piEndpoint, hasPiProvider = chat.PiProviderEndpoint(state.Model.Provider)
 		}
 		if state.Model != nil && opt.Provider == "" && opt.Endpoint == "" && state.Model.Provider != piProviderForSettings(a.cfg) &&
-			(state.Model.Provider == "bedrock" || state.Model.Provider == chat.NPUProvider || state.Model.Provider == chat.CodexProvider || state.Model.Provider == chat.XAIProvider || hasPiProvider) {
+			(state.Model.Provider == "bedrock" || state.Model.Provider == "amazon-bedrock" || state.Model.Provider == chat.NPUProvider || state.Model.Provider == chat.CodexProvider || state.Model.Provider == chat.XAIProvider || hasPiProvider) {
 			providerOptions := opt
 			providerOptions.Provider = state.Model.Provider
+			switch state.Model.Provider {
+			case "amazon-bedrock":
+				providerOptions.Provider = "bedrock"
+			case "bedrock", chat.NPUProvider, chat.CodexProvider, chat.XAIProvider:
+			default:
+				providerOptions.Provider, providerOptions.Endpoint = "openai", piEndpoint
+			}
 			restored, restoreErr := store.Load(providerOptions)
 			if restoreErr != nil {
 				fmt.Fprintln(stderr, clean(restoreErr.Error()))
 				return 1
+			}
+			if restored.Provider == "openai" && hasPiProvider {
+				restored.PiProvider = state.Model.Provider
 			}
 			a.cfg = restored
 			switch restored.Provider {
@@ -1532,6 +1543,14 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 			a.problem(a.editor.EchoSubmission(parts))
 		}
 	}
+	unlockSession, lockErr := a.history.TrySessionTurn(a.session)
+	if lockErr != nil {
+		a.draft = parts
+		a.requestFailed = true
+		a.problem(lockErr)
+		return true
+	}
+	defer unlockSession()
 	for _, img := range inlineImages {
 		a.imageStatus(fmt.Sprintf(
 			a.tr("已附加图片：%s (%d×%d · %.1f KiB)", "Attached image: %s (%d×%d · %.1f KiB)", "画像を添付：%s (%d×%d · %.1f KiB)"),
@@ -3432,12 +3451,17 @@ func (a *app) command(msg string) bool {
 			a.line(a.webServiceStatus())
 			break
 		}
-		if len(args) != 1 || args[0] != "start" && args[0] != "stop" && args[0] != "on" && args[0] != "off" {
-			a.line("Usage: /web [start|stop|status]")
+		if len(args) != 1 || args[0] != "start" && args[0] != "stop" && args[0] != "restart" && args[0] != "on" && args[0] != "off" {
+			a.line("Usage: /web [start|stop|restart|status]")
 			break
 		}
-		enabled := args[0] == "start" || args[0] == "on"
-		if err := a.setWebServiceEnabled(enabled); err != nil {
+		var err error
+		if args[0] == "restart" {
+			err = a.restartWebService()
+		} else {
+			err = a.setWebServiceEnabled(args[0] == "start" || args[0] == "on")
+		}
+		if err != nil {
 			a.problem(err)
 			break
 		}

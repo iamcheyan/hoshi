@@ -57,6 +57,7 @@ type tabController struct {
 	active             string
 	width, height      int
 	quit, showList     bool
+	closeID            string
 	ctx                context.Context
 	addr, token        string
 	events             chan tabEvent
@@ -139,10 +140,30 @@ func (c *tabController) Views() ([]tabs.View, string) {
 	defer c.mu.Unlock()
 	out := make([]tabs.View, 0, len(ts))
 	for _, t := range ts {
-		out = append(out, tabs.View{ID: t.ID, Name: t.Name, Status: string(t.Status), Open: t.Open, Session: c.sessions[t.ID], Message: c.messages[t.ID]})
+		out = append(out, tabs.View{ID: t.ID, Name: t.Name, Status: string(t.Status), Open: t.Open, Fork: t.Fork, Session: c.sessions[t.ID], Message: c.messages[t.ID]})
 	}
 	return out, c.active
 }
+func (c *tabController) HasBackgroundWork() bool {
+	ts, err := c.state.List(true)
+	if err != nil {
+		// An unreadable state must not silently terminate potentially active work.
+		return true
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, t := range ts {
+		// Restoring a transcript without a submitted task must remain cancellable.
+		if t.Status == tabstate.StatusInitializing && t.SessionPath != "" && c.tasks[t.ID] == "" {
+			continue
+		}
+		if (t.Status == tabstate.StatusInitializing || t.Status == tabstate.StatusRunning || t.Status == tabstate.StatusWaiting) && (c.sessions[t.ID] != nil || c.initializing[t.ID] != nil) {
+			return true
+		}
+	}
+	return false
+}
+
 func (c *tabController) Resize(w, h int) {
 	c.mu.Lock()
 	c.width, c.height = w, h
@@ -161,6 +182,13 @@ func (c *tabController) TakeList() bool {
 	v := c.showList
 	c.showList = false
 	return v
+}
+func (c *tabController) TakeClose() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	id := c.closeID
+	c.closeID = ""
+	return id
 }
 func (c *tabController) Tick() bool {
 	for {
@@ -272,7 +300,11 @@ func (c *tabController) event(ev tabEvent) {
 			}
 		}
 		c.childActions = append(c.childActions, tabs.ChildAction{Source: ev.ID, Action: ev.Action, Target: target})
-	case "close", "diff":
+	case "close":
+		c.mu.Lock()
+		c.closeID = ev.ID
+		c.mu.Unlock()
+	case "diff":
 		c.action(ev.Action, ev.ID, ev.Path, ev.Leaf)
 	default:
 	}
@@ -367,6 +399,9 @@ func (c *tabController) action(action, id, path, leaf string) {
 		c.mu.Lock()
 		delete(c.messages, id)
 		c.mu.Unlock()
+	case "close-stop":
+		c.action("close", id, "", "")
+		c.action("stop", id, "", "")
 	case "close":
 		_ = c.state.Close(id)
 		ts, _ := c.state.List(false)
@@ -384,7 +419,6 @@ func (c *tabController) action(action, id, path, leaf string) {
 		s := c.sessions[id]
 		if cancel := c.initializing[id]; cancel != nil {
 			cancel()
-			s = nil
 		}
 		c.mu.Unlock()
 		if s != nil {
@@ -515,7 +549,14 @@ func (c *tabController) create(event tabEvent, fork bool) string {
 			path, leaf = parent.ParentSession, parent.ParentLeaf
 		}
 	}
+	if !fork {
+		path, leaf = "", ""
+	}
 	pending := tabstate.Tab{Name: "New", ParentTab: id, ParentSession: path, ParentLeaf: leaf, DraftSource: sourceDir, Settings: parent.Settings, Fork: fork, Status: tabstate.StatusInitializing}
+	if !fork {
+		// New sessions use the parent's checkout; only explicit forks snapshot it.
+		pending.Worktree = sourceDir
+	}
 	if fork {
 		pending.Name = "Fork"
 		if !historical {
@@ -556,7 +597,7 @@ func (c *tabController) sessionDir(worktree string) string {
 func hoshiSessionDirForTab(dir string) string { return pisession.DefaultDir(dir, "") }
 func tabKey(s string) string                  { h := sha256.Sum256([]byte(s)); return hex.EncodeToString(h[:]) }
 func tabPrivateBase() string {
-	if d := os.Getenv("XDG_STATE_HOME"); d != "" {
+	if d := os.Getenv("XDG_STATE_HOME"); filepath.IsAbs(d) {
 		return filepath.Join(d, "hoshi", "tabs")
 	}
 	h, _ := os.UserHomeDir()

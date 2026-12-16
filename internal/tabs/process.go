@@ -39,6 +39,7 @@ type Session struct {
 	renderCache string
 	renderValid bool
 	renderDirty bool
+	renderWake  chan<- struct{}
 	clipboardMu sync.Mutex
 	clipboard   []byte
 }
@@ -172,9 +173,7 @@ func (s *Session) readLoop() {
 			if _, writeErr := s.Screen.Write(buf[:n]); writeErr != nil {
 				return
 			}
-			s.renderMu.Lock()
-			s.renderDirty = true
-			s.renderMu.Unlock()
+			s.invalidateRender()
 		}
 		if err != nil {
 			return
@@ -200,10 +199,24 @@ func (s *Session) Resize(width, height int) error {
 		return err
 	}
 	s.Screen.Resize(width, height)
-	s.renderMu.Lock()
-	s.renderDirty = true
-	s.renderMu.Unlock()
+	s.invalidateRender()
 	return nil
+}
+
+func (s *Session) invalidateRender() {
+	s.renderMu.Lock()
+	defer s.renderMu.Unlock()
+	s.renderDirty = true
+	select {
+	case s.renderWake <- struct{}{}:
+	default:
+	}
+}
+
+func (s *Session) watchRender(wake chan<- struct{}) {
+	s.renderMu.Lock()
+	s.renderWake = wake
+	s.renderMu.Unlock()
 }
 
 func (s *Session) WriteInput(data []byte) error {

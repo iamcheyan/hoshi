@@ -103,6 +103,17 @@ func (v *transcriptView) scrollViewport(lines, visible int) {
 	}
 }
 
+// wheelRunLimit bounds additional same-direction packets. Leave packets after
+// the reader's exit boundary for the next input owner.
+func (v *transcriptView) wheelRunLimit(k key, visible int, exitAtLatest bool) int {
+	const maxExtra = 24
+	if k != keyWheelDown || !exitAtLatest {
+		return maxExtra
+	}
+	remaining := max(0, len(v.rows)-visible) - v.top
+	return min(maxExtra, max(0, (remaining-1)/3))
+}
+
 // enableReaderMouse scopes mouse reporting to interactive input in the primary
 // screen. A nested reader shares the outer editor's reporting session.
 func (e *Editor) enableReaderMouse() func() {
@@ -1023,11 +1034,18 @@ redraw:
 			if k == keyWheelDown {
 				lines = 3
 			}
+			// Following the latest rows can remove the live-output hint and
+			// change the viewport height. Don't skip those intermediate frames.
+			exitAtLatest := !fullscreenReading && !e.ModalEditing
+			if v.newRowsBelow == 0 {
+				limit := v.wheelRunLimit(k, visible, exitAtLatest)
+				lines *= 1 + e.input.consumeBufferedWheelRun(k, text, limit)
+			}
 			v.scrollViewport(lines, visible)
 			v.followLatest = false
 			if k == keyWheelDown && v.atLatest(visible) {
 				v.followLatest = true
-				if !fullscreenReading && !e.ModalEditing {
+				if exitAtLatest {
 					return nil
 				}
 			}

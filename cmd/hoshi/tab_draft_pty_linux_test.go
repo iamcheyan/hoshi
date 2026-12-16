@@ -167,7 +167,7 @@ func TestDraftTabPTYRetriesFirstSubmission(t *testing.T) {
 	defer backend.Close()
 	p := newDraftTabPTY(t, backend.URL)
 	dir, work, sessions := p.dir, p.work, p.sessions
-	write, git, refs, worktrees := p.write, p.git, p.refs, p.worktrees
+	write, refs, worktrees := p.write, p.refs, p.worktrees
 	originalRefs, originalWorktrees := refs(), worktrees()
 	write(filepath.Join(work, ".git", "info", "exclude"), "attachment.txt\nimage.png\ninline.png\n")
 	attachment := filepath.Join(work, "attachment.txt")
@@ -221,8 +221,8 @@ func TestDraftTabPTYRetriesFirstSubmission(t *testing.T) {
 	waitScreen("file, image and paste in composer", func(screen string) bool {
 		return strings.Contains(screen, "attachment.txt") && strings.Contains(screen, "image.png") && strings.Contains(screen, "Pasted #")
 	})
-	// Fail after the worktree has been created, when the host publishes the
-	// session. The same snapshot and the editor's original parts must survive.
+	// Fail when the host publishes the new session. The shared checkout and
+	// the editor's original parts must survive.
 	if err := os.Rename(sessions, sessions+".saved"); err != nil {
 		t.Fatal(err)
 	}
@@ -307,11 +307,8 @@ func TestDraftTabPTYRetriesFirstSubmission(t *testing.T) {
 	if err != nil || opened.Cwd != active.Worktree {
 		t.Fatalf("new session cwd differs from %q: %q, %v", active.Worktree, opened.Cwd, err)
 	}
-	if got := git(active.Worktree, "branch", "--show-current"); got != active.Branch {
-		t.Fatalf("draft checkout branch = %q, want %q", got, active.Branch)
-	}
-	if strings.Count(refs(), "hoshi/fork-") != 1 || strings.Count(worktrees(), "\nworktree ") != 1 {
-		t.Fatal("materialization created more than one Git checkout or branch")
+	if active.Worktree != work || active.Branch != "" || active.Snapshot != "" || refs() != originalRefs || worktrees() != originalWorktrees {
+		t.Fatal("new session changed the shared checkout or created a branch")
 	}
 	select {
 	case <-requests:

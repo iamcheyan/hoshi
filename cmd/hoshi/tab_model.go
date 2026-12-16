@@ -78,19 +78,35 @@ func tabApp(base *app, t tabstate.Tab, source store.Session) (*app, error) {
 		}
 	}
 
-	cfg, err := store.Load(store.Options{Provider: provider, Model: model})
+	// Pi provider IDs may describe an OpenAI-compatible endpoint rather than
+	// a backend that store.Load accepts directly.
+	loadOpts := store.Options{Provider: provider, Model: model}
+	switch provider {
+	case chat.CodexProvider, chat.XAIProvider, chat.NPUProvider, "bedrock", "openai":
+	case "amazon-bedrock":
+		loadOpts.Provider = "bedrock"
+	default:
+		if endpoint, ok := chat.PiProviderEndpoint(provider); ok {
+			loadOpts.Provider = "openai"
+			loadOpts.Endpoint = endpoint
+		}
+	}
+	cfg, err := store.Load(loadOpts)
 	if err != nil {
 		return nil, err
 	}
+	if loadOpts.Endpoint != "" {
+		cfg.PiProvider = provider
+	}
 	child.cfg = cfg
-	switch provider {
+	switch cfg.Provider {
 	case chat.CodexProvider:
 		child.backend = chat.NewStoredCodex(cfg.StateDir, cfg.ResponseTimeout)
 	case chat.XAIProvider:
 		child.backend = chat.NewStoredXAI(cfg.StateDir, cfg.ResponseTimeout)
 	case chat.NPUProvider:
 		child.backend = chat.NewNPU(cfg.NPUModelDir, cfg.NPUPython, cfg.Stream)
-	case "bedrock", "amazon-bedrock":
+	case "bedrock":
 		child.backend = chat.NewBedrock(cfg.Region, cfg.Profile)
 	default:
 		if cfg.Provider != "openai" || cfg.Endpoint == "" {

@@ -50,17 +50,12 @@ type FrontendController interface {
 
 type ChildAction struct{ Source, Action, Target string }
 
-// PrivateComposer is implemented by workspace hosts with a structured,
-// non-PTY submission path for secondary windows.
-type PrivateComposer interface {
-	SubmitPrompt(id string, session *Session, text string) (<-chan error, error)
-	Transcript(id string, session *Session) string
-}
-
 type frontendController struct {
 	Controller
+	frontend              *frontend
 	active                string
 	initialized, detached bool
+	hidden                map[string]bool
 }
 
 func (c *frontendController) Views() ([]View, string) {
@@ -69,6 +64,14 @@ func (c *frontendController) Views() ([]View, string) {
 }
 
 func (c *frontendController) reconcile(views []View, fallback string) ([]View, string) {
+	if len(c.hidden) > 0 {
+		views = append([]View(nil), views...)
+		for i := range views {
+			if c.hidden[views[i].ID] {
+				views[i].Open = false
+			}
+		}
+	}
 	if !c.initialized {
 		c.active, c.initialized = fallback, true
 	}
@@ -87,6 +90,19 @@ func (c *frontendController) reconcile(views []View, fallback string) ([]View, s
 	return views, c.active
 }
 
+func (c *frontendController) releaseIfHidden(session *Session, leaving string) {
+	if c.frontend == nil || session == nil || c.frontend.shared.native[session] != c.frontend {
+		return
+	}
+	views, _ := c.Views()
+	for _, v := range views {
+		if v.Open && v.Session == session && (v.ID != leaving || v.ID == c.active) {
+			return
+		}
+	}
+	delete(c.frontend.shared.native, session)
+}
+
 func (c *frontendController) Action(action, id string) {
 	if action == "quit" {
 		c.detached = true
@@ -94,12 +110,60 @@ func (c *frontendController) Action(action, id string) {
 	if c.detached {
 		return
 	}
+	previousID := c.active
+	var previous, target *Session
+	if action == "select" || action == "close" || action == "close-stop" {
+		for _, v := range c.ControllerViews() {
+			if action != "select" && v.ID == id {
+				target = v.Session
+			}
+			if v.ID == c.active {
+				previous = v.Session
+			}
+		}
+	}
+	if action == "close" || action == "close-stop" {
+		if c.hidden == nil {
+			c.hidden = make(map[string]bool)
+		}
+		c.hidden[id] = true
+		if action == "close-stop" {
+			c.Controller.Action("stop", id)
+		}
+		views, _ := c.Views()
+		for _, v := range views {
+			if v.Open {
+				c.active = v.ID
+				break
+			}
+		}
+		c.releaseIfHidden(target, id)
+		c.releaseIfHidden(previous, previousID)
+		return
+	}
+	if action == "select" {
+		delete(c.hidden, id)
+	}
 	c.Controller.Action(action, id)
 	if action == "select" {
 		c.active = id
+		if c.frontend != nil {
+			for _, v := range c.ControllerViews() {
+				if v.ID == id {
+					c.frontend.claim(v.Session)
+					break
+				}
+			}
+		}
+		c.releaseIfHidden(previous, previousID)
 	} else if action == "new" || action == "fork" {
 		_, c.active = c.Controller.Views()
 	}
+}
+
+func (c *frontendController) ControllerViews() []View {
+	views, _ := c.Controller.Views()
+	return views
 }
 
 type frontendFrame struct {
@@ -120,7 +184,6 @@ type frontend struct {
 	done       chan struct{}
 	writes     []tabInput
 	shared     *Shared
-	drafts     map[string]*privateDraft
 }
 
 type tabInput struct {
@@ -207,8 +270,23 @@ func (s *Shared) serveFrontend(ctx context.Context, conn net.Conn, events chan<-
 	post(frontendFrame{kind: frameEnd})
 }
 
-// Run starts serving authenticated frontends. An explicit quit from the last
-// frontend stops the owner. On terminal loss, wait for reconnects before stopping.
+// hasBackgroundWork keeps the owner alive while any session has active work.
+// Tick continues to process child exits and status events while no frontend is attached.
+func hasBackgroundWork(controller Controller) bool {
+	if c, ok := controller.(interface{ HasBackgroundWork() bool }); ok {
+		return c.HasBackgroundWork()
+	}
+	views, _ := controller.Views()
+	for _, view := range views {
+		if view.Status == "initializing" || view.Status == "running" || view.Status == "waiting" {
+			return true
+		}
+	}
+	return false
+}
+
+// Run starts serving authenticated frontends. Detached background work keeps the
+// owner alive until it finishes; terminal loss otherwise gets a reconnect grace period.
 func (s *Shared) Run(ctx context.Context, controller Controller) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -231,6 +309,13 @@ func (s *Shared) Run(ctx context.Context, controller Controller) error {
 	defer func() {
 		for _, queue := range inputs {
 			close(queue.data)
+		}
+	}()
+	wake := make(chan struct{}, 1)
+	watched := make(map[*Session]bool)
+	defer func() {
+		for session := range watched {
+			session.watchRender(nil)
 		}
 	}()
 	ticker := time.NewTicker(40 * time.Millisecond)
@@ -262,6 +347,10 @@ func (s *Shared) Run(ctx context.Context, controller Controller) error {
 			s.StartupLog.Event("owner.stop.accept_failed")
 			return err
 		case <-idle.C:
+			if hasBackgroundWork(controller) {
+				idle.Reset(5 * time.Second)
+				break
+			}
 			s.StartupLog.Event("owner.stop.idle_timeout")
 			return nil
 		case event := <-events:
@@ -275,8 +364,8 @@ func (s *Shared) Run(ctx context.Context, controller Controller) error {
 			case frameAttach:
 				size, _ := decodeSize(event.data)
 				peer.controller.Controller = controller
+				peer.controller.frontend = peer
 				peer.shared = s
-				peer.drafts = make(map[string]*privateDraft)
 				peer.host = host{controller: &peer.controller, writeInput: peer.appendInput, privateView: peer.privateView}
 				s.peers[peer] = struct{}{}
 				s.StartupLog.Number("owner.frontend.attached", "count", s.FrontendCount())
@@ -300,11 +389,29 @@ func (s *Shared) Run(ctx context.Context, controller Controller) error {
 				peer.host.pendingAt = time.Now()
 				peer.consume(false)
 				if flushInput(peer) && peer.controller.detached {
-					if s.FrontendCount() == 1 {
+					if s.FrontendCount() == 1 && !hasBackgroundWork(controller) {
 						s.StartupLog.Event("owner.stop.last_frontend_quit")
 						return nil
 					}
 					s.detach(peer, nil)
+				}
+			}
+		case <-wake:
+			// Capture dirty sessions before drawing so all viewers see the same update.
+			changed := make(map[*Session]bool)
+			for peer := range s.peers {
+				if v := peer.host.selected(); v != nil && v.Session != nil {
+					v.Session.renderMu.Lock()
+					changed[v.Session] = v.Session.renderDirty
+					v.Session.renderMu.Unlock()
+				}
+			}
+			for peer := range s.peers {
+				if v := peer.host.selected(); v != nil && changed[v.Session] {
+					peer.host.skipClipboard = peer != s.focused
+					if err := peer.host.draw(peer); err != nil {
+						s.detach(peer, []byte("tabs: terminal is not keeping up with screen updates"))
+					}
 				}
 			}
 		case now := <-ticker.C:
@@ -314,7 +421,7 @@ func (s *Shared) Run(ctx context.Context, controller Controller) error {
 					flushInput(peer)
 				}
 			}
-			if controller.Tick() {
+			if controller.Tick() && !hasBackgroundWork(controller) {
 				s.StartupLog.Event("owner.stop.controller_quit")
 				return nil
 			}
@@ -340,6 +447,16 @@ func (s *Shared) Run(ctx context.Context, controller Controller) error {
 			live := make(map[*Session]struct{}, len(views))
 			for _, v := range views {
 				live[v.Session] = struct{}{}
+				if v.Session != nil && !watched[v.Session] {
+					v.Session.watchRender(wake)
+					watched[v.Session] = true
+				}
+			}
+			for session := range watched {
+				if _, ok := live[session]; !ok {
+					session.watchRender(nil)
+					delete(watched, session)
+				}
 			}
 			for session := range s.native {
 				if _, ok := live[session]; !ok {
@@ -360,13 +477,19 @@ func (s *Shared) Run(ctx context.Context, controller Controller) error {
 			}
 			requested, ok := controller.(ListRequester)
 			openList := ok && requested.TakeList()
+			closeID := ""
+			if requested, ok := controller.(CloseRequester); ok {
+				closeID = requested.TakeClose()
+			}
 			for peer := range s.peers {
 				peer.host.views, peer.host.active = peer.controller.reconcile(views, active)
-				peer.pollDrafts()
 				peer.host.skipClipboard = peer != s.focused
 				peer.host.allowClipboard = peer.ownsTab
 				if openList && peer == s.focused {
 					peer.host.openList()
+				}
+				if closeID != "" && peer.ownsTab(closeID) {
+					peer.host.requestClose(closeID)
 				}
 				if err := peer.host.draw(peer); err != nil {
 					s.detach(peer, []byte("tabs: terminal is not keeping up with screen updates"))

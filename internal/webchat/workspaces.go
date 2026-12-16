@@ -89,6 +89,14 @@ func (s *Server) findSession(id string, rejectAmbiguous bool) (store.Session, er
 	if !s.History.Enabled || id == "" {
 		return store.Session{}, os.ErrNotExist
 	}
+	if !rejectAmbiguous {
+		if cached := s.sessionPath(id); cached != "" {
+			if session, err := store.OpenPiPath(cached); err == nil && !session.ExternalPi && session.ID == id {
+				return session, nil
+			}
+			s.forgetSessionPath(id)
+		}
+	}
 	dirs, err := s.sessionDirs()
 	if err != nil {
 		return store.Session{}, err
@@ -117,6 +125,7 @@ func (s *Server) findSession(id string, rejectAmbiguous bool) (store.Session, er
 			}
 			if !session.ExternalPi && session.ID == id {
 				if !rejectAmbiguous {
+					s.rememberSessionPath(id, path)
 					return session, nil
 				}
 				if found.ID != "" {
@@ -132,7 +141,7 @@ func (s *Server) findSession(id string, rejectAmbiguous bool) (store.Session, er
 	return store.Session{}, os.ErrNotExist
 }
 
-func (s *Server) deleteConversation(id string) error {
+func (s *Server) deleteConversation(id string, locked store.Session) error {
 	session, err := s.findSession(id, true)
 	if err != nil {
 		return err
@@ -142,6 +151,9 @@ func (s *Server) deleteConversation(id string) error {
 	}
 	history := s.History
 	if history.PiDir != "" {
+		if session.Pi.Path() != locked.Pi.Path() {
+			return errAmbiguousSession
+		}
 		history.PiDir = filepath.Dir(session.Pi.Path())
 	}
 	return history.DeleteExact(session)

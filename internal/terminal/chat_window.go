@@ -56,6 +56,54 @@ type chatEntry struct {
 	diff     *ToolCard
 	status   bool
 	user     bool
+
+	// Committed text and its role are immutable. These caches are owned by v.mu.
+	blankChecked, blankText   bool
+	styledValid               bool
+	promptColor, messageColor string
+	styledText                string
+	wrappedWidth              int
+	wrappedRows               []string
+}
+
+func (e *chatEntry) isBlankText() bool {
+	if !e.blankChecked {
+		e.blankText = strings.TrimSpace(ansi.Strip(e.text)) == ""
+		e.blankChecked = true
+	}
+	return e.blankText
+}
+
+func (e *chatEntry) wrapped(width int) []string {
+	text := e.text
+	if e.user {
+		pal := theme.Current()
+		if !e.styledValid || e.promptColor != pal.Prompt || e.messageColor != pal.UserMessage {
+			plain := ansi.Strip(text)
+			prefix := ""
+			if strings.HasPrefix(plain, PromptPrefix) {
+				prefix = PromptPrefix
+				if pal.Prompt != "" {
+					prefix = "\x1b[" + pal.Prompt + "m" + prefix + "\x1b[0m"
+				}
+				plain = strings.TrimPrefix(plain, PromptPrefix)
+			}
+			if pal.UserMessage != "" {
+				e.styledText = prefix + "\x1b[" + pal.UserMessage + "m" + plain + "\x1b[0m"
+			} else {
+				e.styledText = prefix + plain
+			}
+			e.styledValid = true
+			e.promptColor, e.messageColor = pal.Prompt, pal.UserMessage
+			e.wrappedRows = nil
+		}
+		text = e.styledText
+	}
+	if e.wrappedRows == nil || e.wrappedWidth != width {
+		e.wrappedRows = wrapTranscriptText(text, width)
+		e.wrappedWidth = width
+	}
+	return e.wrappedRows
 }
 
 type toolGroup struct {
@@ -747,11 +795,12 @@ func (v *ChatWindow) documentWithOptionsLocked(width int, starts *[]int, focused
 		rows = append(rows[:summaryRow], append(wrapped, rows[summaryRow+summaryHeight:]...)...)
 		summaryHeight = len(wrapped)
 	}
-	for _, entry := range v.entries {
+	for i := range v.entries {
+		entry := &v.entries[i]
 		if starts != nil {
 			*starts = append(*starts, len(rows))
 		}
-		if entry.status != previousStatus && len(rows) > 0 && strings.TrimSpace(ansi.Strip(rows[len(rows)-1])) != "" && (entry.status || entry.activity != nil || entry.group != nil || entry.diff != nil || strings.TrimSpace(ansi.Strip(entry.text)) != "") {
+		if entry.status != previousStatus && len(rows) > 0 && strings.TrimSpace(ansi.Strip(rows[len(rows)-1])) != "" && (entry.status || entry.activity != nil || entry.group != nil || entry.diff != nil || !entry.isBlankText()) {
 			rows = append(rows, "")
 		}
 		previousStatus = entry.status
@@ -779,7 +828,7 @@ func (v *ChatWindow) documentWithOptionsLocked(width int, starts *[]int, focused
 			previousActivity = true
 			continue
 		}
-		if strings.TrimSpace(ansi.Strip(entry.text)) != "" || !focused {
+		if !focused || !entry.isBlankText() {
 			collapsed = false
 			summaryRow = -1
 		}
@@ -793,34 +842,16 @@ func (v *ChatWindow) documentWithOptionsLocked(width int, starts *[]int, focused
 			continue
 		}
 		if entry.diff != nil {
-			headers[len(rows)] = entry
+			headers[len(rows)] = *entry
 			rows = append(rows, renderEditPreview(entry.diff, width, v.AnimateTools)...)
 			continue
 		}
 		if entry.group != nil {
-			headers[len(rows)] = entry
+			headers[len(rows)] = *entry
 			rows = append(rows, v.renderToolGroupLocked(entry.group, width)...)
 			continue
 		}
-		text := entry.text
-		if entry.user {
-			plain := ansi.Strip(text)
-			prefix := ""
-			if strings.HasPrefix(plain, PromptPrefix) {
-				if color := theme.Current().Prompt; color != "" {
-					prefix = "\x1b[" + color + "m" + PromptPrefix + "\x1b[0m"
-				} else {
-					prefix = PromptPrefix
-				}
-				plain = strings.TrimPrefix(plain, PromptPrefix)
-			}
-			if color := theme.Current().UserMessage; color != "" {
-				text = prefix + "\x1b[" + color + "m" + plain + "\x1b[0m"
-			} else {
-				text = prefix + plain
-			}
-		}
-		rows = append(rows, wrapTranscriptText(text, width)...)
+		rows = append(rows, entry.wrapped(width)...)
 	}
 	if starts != nil {
 		*starts = append(*starts, len(rows))

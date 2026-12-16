@@ -1,13 +1,13 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -112,6 +112,35 @@ func runAttachedFrontend(ctx context.Context, conn net.Conn, in, out *os.File, d
 	return err
 }
 
+func newTabStartupLog(dir string) (*os.File, func(), error) {
+	// Root.OpenFile shares deletion on Windows, so cleanup can remove the
+	// capture even while the detached owner has its output handles open.
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	name := ".startup-" + rand.Text()
+	file, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		_ = root.Close()
+		return nil, nil, err
+	}
+	return file, func() {
+		_ = root.Remove(name)
+		_ = root.Close()
+	}, nil
+}
+
+func readTabStartupLog(path string) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	b, _ := io.ReadAll(io.LimitReader(f, 16<<10))
+	return strings.TrimSpace(string(b))
+}
+
 func openTabFrontend(ctx context.Context, root, dir string, args []string, out *os.File, diag *startupdiag.Log) (_ net.Conn, err error) {
 	path := filepath.Join(dir, "frontend.json")
 	began := time.Now()
@@ -161,7 +190,13 @@ func openTabFrontend(ctx context.Context, root, dir string, args []string, out *
 		return nil, errors.New("timed out starting the Hoshi workspace")
 	}
 	var done <-chan error
-	var output bytes.Buffer
+	var logPath string
+	var cleanupLog func()
+	defer func() {
+		if cleanupLog != nil {
+			cleanupLog()
+		}
+	}()
 	var ownerPID int
 	var ownerWait time.Time
 	ticker := time.NewTicker(40 * time.Millisecond)
@@ -191,12 +226,21 @@ func openTabFrontend(ctx context.Context, root, dir string, args []string, out *
 					diag.Result("frontend.owner_executable", spawn, err)
 					return nil, err
 				}
+				// A real file is inherited directly, with no Go pipe or copier
+				// tied to this frontend's lifetime.
+				logFile, cleanup, err := newTabStartupLog(dir)
+				if err != nil {
+					diag.Result("frontend.owner_capture", spawn, err)
+					return nil, err
+				}
+				logPath, cleanupLog = logFile.Name(), cleanup
 				cmd := exec.Command(exe, append([]string{tabHostCommand}, args...)...)
 				cmd.Dir = root
 				cmd.Env = append(cmd.Environ(), startupLogRunEnv+"="+diag.RunName())
-				cmd.Stdout, cmd.Stderr = &output, &output
+				cmd.Stdout, cmd.Stderr = logFile, logFile
 				detachTabHostProcess(cmd)
 				err = cmd.Start()
+				_ = logFile.Close()
 				diag.Result("frontend.owner_spawn", spawn, err)
 				if err != nil {
 					return nil, err
@@ -214,10 +258,16 @@ func openTabFrontend(ctx context.Context, root, dir string, args []string, out *
 		case err := <-done:
 			diag.ProcessExit("frontend.owner_early_exit", ownerPID, err)
 			if err != nil {
-				return nil, fmt.Errorf("Hoshi workspace startup failed: %s", strings.TrimSpace(output.String()))
+				detail := readTabStartupLog(logPath)
+				if detail == "" {
+					detail = err.Error()
+				}
+				return nil, fmt.Errorf("Hoshi workspace startup failed: %s", detail)
 			}
 			// An owner that lost the startup race exits successfully. Attach
 			// to the winner, or start again when the lifetime lock is free.
+			cleanupLog()
+			cleanupLog = nil
 			done = nil
 			ownerWait = time.Time{}
 		case <-ticker.C:
