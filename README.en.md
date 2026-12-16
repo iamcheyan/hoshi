@@ -61,6 +61,12 @@ hoshi --name "Reading Notes" @notes.md "Summarize chapter 3"
 On first launch without a configured model, an interactive selection menu appears.
 Type `/model` at any time to switch models.
 
+### Collecting startup diagnostics
+
+Put `--debug-startup` before other options, for example `hoshi --debug-startup --provider openai --model qwen2.5:1.5b`. Reproduce the issue and quit normally or let startup fail. Hoshi prints `Hoshi startup logs:` and the directory path after restoring the terminal. If the terminal is closed, look for the matching `diagnostics/run-*` directory by time in the Hoshi state directory. The usual location is `~/.local/state/hoshi` (`.local\state\hoshi` under your Windows user directory), or `hoshi` under an absolute `XDG_STATE_HOME`. Existing installations may use the legacy `hanashi` state directory.
+
+Attach the `.log` files from that run to your report. The frontend, newly started workspace owner, and tab children write separate files with startup timing, connection waits, locks, failure categories, and exits. When attaching to an existing owner, the new directory contains the frontend log and the owner keeps its original settings. Logs use private permissions and contain fixed event names and statistics. They exclude prompts, conversations, environment values, credentials, raw errors, and private paths. Hoshi continues starting if logs cannot be created or written.
+
 ## Features
 
 | | |

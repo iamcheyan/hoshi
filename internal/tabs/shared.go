@@ -8,11 +8,15 @@ import (
 	"net"
 	"sync"
 	"time"
+
+	"github.com/iamcheyan/hoshi/internal/startupdiag"
 )
 
 // Shared runs the tab controller once and maintains a separate terminal renderer
 // for each connection. Only the workspace owner calls the controller methods.
 type Shared struct {
+	StartupLog *startupdiag.Log
+
 	listener net.Listener
 	token    string
 	peers    map[*frontend]struct{}
@@ -163,6 +167,7 @@ func (s *Shared) Run(ctx context.Context, controller Controller) error {
 	defer s.listener.Close()
 	events := make(chan frontendEvent)
 	acceptError := make(chan error, 1)
+	s.StartupLog.Event("owner.frontends.serving")
 	go func() {
 		for {
 			conn, err := s.listener.Accept()
@@ -203,10 +208,13 @@ func (s *Shared) Run(ctx context.Context, controller Controller) error {
 		hadFrontends := s.FrontendCount() > 0
 		select {
 		case <-ctx.Done():
+			s.StartupLog.Event("owner.stop.canceled")
 			return nil
 		case err := <-acceptError:
+			s.StartupLog.Event("owner.stop.accept_failed")
 			return err
 		case <-idle.C:
+			s.StartupLog.Event("owner.stop.idle_timeout")
 			return nil
 		case event := <-events:
 			peer := event.peer
@@ -221,6 +229,7 @@ func (s *Shared) Run(ctx context.Context, controller Controller) error {
 				peer.controller.Controller = controller
 				peer.host = host{controller: &peer.controller, writeInput: peer.appendInput}
 				s.peers[peer] = struct{}{}
+				s.StartupLog.Number("owner.frontend.attached", "count", s.FrontendCount())
 				s.resize(peer, size, controller)
 				peer.out <- frontendFrame{kind: frameReady}
 				if s.focused == nil {
@@ -239,6 +248,7 @@ func (s *Shared) Run(ctx context.Context, controller Controller) error {
 				peer.consume(false)
 				if flushInput(peer) && peer.controller.detached {
 					if s.FrontendCount() == 1 {
+						s.StartupLog.Event("owner.stop.last_frontend_quit")
 						return nil
 					}
 					s.detach(peer, nil)
@@ -252,6 +262,7 @@ func (s *Shared) Run(ctx context.Context, controller Controller) error {
 				}
 			}
 			if controller.Tick() {
+				s.StartupLog.Event("owner.stop.controller_quit")
 				return nil
 			}
 			if s.FrontendCount() == 0 {
@@ -307,6 +318,7 @@ func (s *Shared) detach(peer *frontend, message []byte) {
 		return
 	}
 	delete(s.peers, peer)
+	s.StartupLog.Number("owner.frontend.detached", "count", s.FrontendCount())
 	if s.focused == peer {
 		s.focused = nil
 	}

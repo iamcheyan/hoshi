@@ -22,6 +22,7 @@ import (
 
 	"github.com/iamcheyan/hoshi/internal/chat"
 	"github.com/iamcheyan/hoshi/internal/images"
+	"github.com/iamcheyan/hoshi/internal/startupdiag"
 	"github.com/iamcheyan/hoshi/internal/store"
 	"github.com/iamcheyan/hoshi/internal/terminal"
 	"github.com/iamcheyan/hoshi/internal/theme"
@@ -33,7 +34,8 @@ var version = "dev"
 
 func main() { os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)) }
 
-func run(args []string, in *os.File, out, stderr io.Writer) int {
+func run(args []string, in *os.File, out, stderr io.Writer) (exitCode int) {
+	started := time.Now()
 	detachedTabHost := len(args) > 0 && args[0] == tabHostCommand
 	if detachedTabHost {
 		args = args[1:]
@@ -72,7 +74,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	}
 	var opt store.Options
 	var startup startupOptions
-	var showVersion, clipboard, current bool
+	var showVersion, clipboard, current, debugStartup bool
 	var saveImages, stream, toolsFlag, noFullscreen, noTabs bool
 	var prompt, stdinFlag string
 	flags := flag.NewFlagSet("hoshi", flag.ContinueOnError)
@@ -88,6 +90,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	flags.StringVar(&opt.Thinking, "thinking", "", "model thinking: auto, on, or off")
 	flags.StringVar(&opt.Style, "style", "", "response style: brief, normal, detailed, or chat-only")
 	flags.StringVar(&opt.Theme, "theme", "", "color theme: "+strings.Join(theme.Names(), ", ")+" (unknown names use default)")
+	flags.BoolVar(&debugStartup, "debug-startup", false, "write private startup logs to diagnostics/ in the Hoshi state directory and show the path on exit (see README)")
 	flags.BoolVar(&noTabs, "no-tabs", false, "use the single-session interface without workspace tabs")
 	flags.BoolVar(&noFullscreen, "no-fullscreen", false, "keep the inline transcript instead of the full-screen interface")
 	flags.StringVar(&opt.Harness, "harness", "", "harness mode: chat, readonly (default), or full")
@@ -115,6 +118,20 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		flags.PrintDefaults()
 	}
 	positionals, err := parseStartupFlags(flags, args)
+	var diag *startupdiag.Log
+	if debugStartup {
+		role := "frontend"
+		switch {
+		case detachedTabHost:
+			role = "owner"
+		case os.Getenv("HOSHI_TAB_CHILD") == "1":
+			role = "child"
+		}
+		diag = openStartupLog(role, started)
+		defer func() { finishStartupLog(diag, exitCode, role == "frontend", stderr) }()
+		diag.Number("process.start", "pid", os.Getpid())
+		diag.Result("cli.parse", started, err)
+	}
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -146,17 +163,24 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	if startup.noSession {
 		startup.latest, startup.resume, startup.session, startup.fork = false, false, "", ""
 	}
-	if err := startup.validate(positionals, prompt, stdinFlag, current || manageModels || clipboard); err != nil {
+	phase := time.Now()
+	err = startup.validate(positionals, prompt, stdinFlag, current || manageModels || clipboard)
+	diag.Result("cli.validate", phase, err)
+	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 2
 	}
+	phase = time.Now()
 	cfg, err := store.Load(opt)
+	diag.Result("config.load", phase, err)
 	if err != nil {
 		fmt.Fprintln(stderr, clean(err.Error()))
 		return 1
 	}
 	if startup.sessionDir != "" && !startup.noSession {
+		phase = time.Now()
 		startup.sessionDir, err = startupHistoryDir(startup.sessionDir)
+		diag.Result("session.directory", phase, err)
 		if err != nil {
 			fmt.Fprintln(stderr, clean(err.Error()))
 			return 2
@@ -210,7 +234,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		!manageModels && !current && !startup.list && !startup.selectsSession() && startup.name == "" && len(positionals) == 0 &&
 		!noTabs && !noFullscreen && h.Enabled && cfg.Fullscreen
 	if workspaceTabs && !detachedTabHost {
-		if attached, err := attachTabHost(in, outputFile); attached {
+		if attached, err := attachTabHost(in, outputFile, diag); attached {
 			if err != nil {
 				fmt.Fprintln(stderr, clean(err.Error()))
 				return 1
@@ -241,11 +265,14 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		for _, provider := range detected {
 			services = append(services, provider.Name)
 		}
+		diag.Event("setup.open")
 		idx, err := editor.SelectSetup(ui.tr("首次使用 · 选择模型服务", "First use · Choose a model service", "初回設定 · モデルサービスを選択"), services)
 
 		if err != nil || idx < 0 {
+			diag.Event("setup.dismissed")
 			return 0
 		}
+		diag.Event("setup.selected")
 		if idx == 2 {
 			logged, _, statusErr := chat.CodexTokenStatus(cfg.StateDir)
 			if statusErr != nil {
@@ -382,18 +409,24 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	if !cfg.ReadOutside {
 		workspace = a.cwd()
 	}
+	phase = time.Now()
 	_, skillWarnings := scanSkillsInRoot(a.cwd(), workspace)
+	diag.Result("skills.scan", phase, nil)
+	diag.Number("skills.scanned", "warnings", len(skillWarnings))
 	for _, warning := range skillWarnings {
 		fmt.Fprintln(stderr, "Skills: "+clean(warning))
 	}
 	initialID := a.session.ID
 	if workspaceTabs && !firstSetup && model != "" {
+		phase = time.Now()
 		cwd, hostErr := os.Getwd()
 		if hostErr != nil {
+			diag.Result("workspace.cwd", phase, hostErr)
 			fmt.Fprintln(stderr, clean(hostErr.Error()))
 			return 1
 		}
 		hostArgs, hostErr := normalizeTabArgs(args, cwd)
+		diag.Result("workspace.arguments", phase, hostErr)
 		if hostErr != nil {
 			fmt.Fprintln(stderr, clean(hostErr.Error()))
 			return 1
@@ -402,9 +435,9 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 			hostArgs = append(hostArgs, "--session-dir", h.PiDir)
 		}
 		if detachedTabHost {
-			hostErr = runDetachedTabHost(a, hostArgs)
+			hostErr = runDetachedTabHost(a, hostArgs, diag)
 		} else {
-			hostErr = runTabHost(hostArgs, in, outputFile)
+			hostErr = runTabHost(hostArgs, in, outputFile, diag)
 		}
 		if hostErr != nil {
 			fmt.Fprintln(stderr, clean(hostErr.Error()))
@@ -413,6 +446,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		return 0
 	}
 	if detachedTabHost {
+		diag.Event("owner.workspace_ineligible")
 		fmt.Fprintln(stderr, "workspace tabs require a model, history, and fullscreen mode")
 		return 1
 	}
@@ -429,7 +463,10 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 			return 0
 		}
 	}
+	diag.Event("session.select.begin")
+	phase = time.Now()
 	selected, err := startup.selectSession(a, model, opt.Model != "")
+	diag.Result("session.select", phase, err)
 	if err != nil {
 		fmt.Fprintln(stderr, clean(err.Error()))
 		return 1
@@ -560,14 +597,18 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		a.cfg.System = startup.system
 	}
 	for _, extra := range startup.appendSystem {
+		phase = time.Now()
 		text, err := startupSystemText(extra)
+		diag.Result("startup.system_override", phase, err)
 		if err != nil {
 			fmt.Fprintln(stderr, clean(err.Error()))
 			return 2
 		}
 		a.cfg.System = appendSystemInstruction(a.cfg.System, text)
 	}
+	phase = time.Now()
 	inputs, err := startupInput(a, in, prompt, stdinFlag, positionals)
+	diag.Result("startup.input", phase, err)
 	if err != nil {
 		fmt.Fprintln(stderr, clean(err.Error()))
 		return 2
@@ -723,7 +764,10 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	}()
 	if interactive && a.replySize != nil && cfg.Fullscreen {
 		fs := &terminal.FullScreen{Out: out}
-		if err := fs.Enter(); err != nil {
+		phase = time.Now()
+		err := fs.Enter()
+		diag.Result("terminal.fullscreen", phase, err)
+		if err != nil {
 			fmt.Fprintln(stderr, clean(err.Error()))
 			return 1
 		}
@@ -800,6 +844,9 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	}
 	if interactive && a.session.ID != initialID && len(a.session.Turns) > 0 {
 		a.showRestoredSession()
+	}
+	if interactive {
+		diag.Result("ui.ready", started, nil)
 	}
 	if interactive && len(tabTask) != 0 {
 		inputs = append(inputs, tabTask)

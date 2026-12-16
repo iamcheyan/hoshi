@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/gofrs/flock"
+	"github.com/iamcheyan/hoshi/internal/startupdiag"
 	"github.com/iamcheyan/hoshi/internal/tabs"
 )
 
@@ -61,121 +62,198 @@ func connectTabFrontend(ctx context.Context, endpointPath string, out *os.File) 
 
 // Attach before model setup so a working directory with a live owner can be
 // opened without repeating the first frontend's startup arguments.
-func attachTabHost(in, out *os.File) (bool, error) {
+func attachTabHost(in, out *os.File, diag *startupdiag.Log) (bool, error) {
+	began := time.Now()
 	_, dir, err := tabWorkspace()
 	if err != nil {
+		diag.Result("frontend.workspace", began, err)
 		return false, nil
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	conn, err := connectTabFrontend(ctx, filepath.Join(dir, "frontend.json"), out)
+	diag.Result("frontend.attach_existing", began, err)
 	if err != nil {
 		return false, nil
 	}
-	defer conn.Close()
-	return true, tabs.RunFrontend(ctx, conn, in, out)
+	return true, runAttachedFrontend(ctx, conn, in, out, diag)
 }
 
-func runTabHost(args []string, in, out *os.File) error {
+func runTabHost(args []string, in, out *os.File, diag *startupdiag.Log) error {
+	began := time.Now()
 	root, dir, err := tabWorkspace()
-	if err != nil {
-		return err
+	if err == nil {
+		err = os.MkdirAll(dir, 0700)
 	}
-	if err := os.MkdirAll(dir, 0700); err != nil {
+	diag.Result("frontend.workspace", began, err)
+	if err != nil {
 		return err
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	startup, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	conn, err := openTabFrontend(startup, root, dir, args, out)
+	conn, err := openTabFrontend(startup, root, dir, args, out, diag)
 	if err != nil {
 		return err
 	}
-	defer conn.Close()
-	return tabs.RunFrontend(ctx, conn, in, out)
+	return runAttachedFrontend(ctx, conn, in, out, diag)
 }
 
-func openTabFrontend(ctx context.Context, root, dir string, args []string, out *os.File) (net.Conn, error) {
+func runAttachedFrontend(ctx context.Context, conn net.Conn, in, out *os.File, diag *startupdiag.Log) error {
+	defer conn.Close()
+	began := time.Now()
+	diag.Event("frontend.run.begin")
+	err := tabs.RunFrontend(ctx, conn, in, out)
+	if ctx.Err() != nil {
+		diag.Event("frontend.run.canceled")
+	}
+	diag.Result("frontend.run.end", began, err)
+	return err
+}
+
+func openTabFrontend(ctx context.Context, root, dir string, args []string, out *os.File, diag *startupdiag.Log) (_ net.Conn, err error) {
 	path := filepath.Join(dir, "frontend.json")
-	connect := func() (net.Conn, error) { return connectTabFrontend(ctx, path, out) }
+	began := time.Now()
+	diag.Event("frontend.connect.begin")
+	var attempts int
+	var lastErr error
+	var lastAttempt time.Time
+	connect := func() (net.Conn, error) {
+		attempts++
+		lastAttempt = time.Now()
+		conn, err := connectTabFrontend(ctx, path, out)
+		lastErr = err
+		return conn, err
+	}
+	defer func() {
+		diag.Number("frontend.connect.attempts", "count", attempts)
+		if err != nil && lastErr != nil {
+			diag.Result("frontend.connect.last_attempt", lastAttempt, lastErr)
+		}
+		if err != nil && ctx.Err() != nil {
+			diag.Result("frontend.connect.end", began, ctx.Err())
+		} else {
+			diag.Result("frontend.connect.end", began, err)
+		}
+	}()
 	if conn, err := connect(); err == nil {
 		return conn, nil
 	}
 	// Serialize startup attempts separately from the lifetime lock. The owner
 	// acquires its own lock and keeps it through controller and PTY cleanup.
 	startup := flock.New(filepath.Join(dir, "startup.lock"))
-	defer startup.Close()
+	lockBegan := time.Now()
+	diag.Event("frontend.startup_lock.wait")
 	locked, err := startup.TryLockContext(ctx, 40*time.Millisecond)
+	lockAcquired := time.Now()
+	defer func() {
+		if closeErr := startup.Close(); locked {
+			diag.Result("frontend.startup_lock.release", lockAcquired, closeErr)
+		}
+	}()
+	diag.Result("frontend.startup_lock", lockBegan, err)
 	if err != nil {
 		return nil, err
 	}
 	if !locked {
+		diag.Event("frontend.startup_lock.unavailable")
 		return nil, errors.New("timed out starting the Hoshi workspace")
 	}
 	var done <-chan error
 	var output bytes.Buffer
-	var started bool
+	var ownerPID int
+	var ownerWait time.Time
 	ticker := time.NewTicker(40 * time.Millisecond)
 	defer ticker.Stop()
 	for {
 		if conn, err := connect(); err == nil {
 			return conn, nil
 		}
-		if !started {
+		if done == nil {
+			if ownerWait.IsZero() {
+				ownerWait = time.Now()
+				diag.Event("frontend.owner_lock.wait")
+			}
 			owner := flock.New(filepath.Join(dir, "owner.lock"))
 			available, err := owner.TryLock()
 			_ = owner.Close()
+			if err != nil || available {
+				diag.Result("frontend.owner_lock.probe", ownerWait, err)
+			}
 			if err != nil {
 				return nil, err
 			}
 			if available {
+				spawn := time.Now()
 				exe, err := os.Executable()
 				if err != nil {
+					diag.Result("frontend.owner_executable", spawn, err)
 					return nil, err
 				}
 				cmd := exec.Command(exe, append([]string{tabHostCommand}, args...)...)
 				cmd.Dir = root
+				cmd.Env = append(cmd.Environ(), startupLogRunEnv+"="+diag.RunName())
 				cmd.Stdout, cmd.Stderr = &output, &output
 				detachTabHostProcess(cmd)
-				if err := cmd.Start(); err != nil {
+				err = cmd.Start()
+				diag.Result("frontend.owner_spawn", spawn, err)
+				if err != nil {
 					return nil, err
 				}
+				ownerPID = cmd.Process.Pid
+				diag.Number("frontend.owner_spawned", "pid", ownerPID)
 				result := make(chan error, 1)
 				go func() { result <- cmd.Wait() }()
-				done, started = result, true
+				done = result
 			}
 		}
 		select {
 		case <-ctx.Done():
 			return nil, errors.New("timed out connecting to the Hoshi workspace owner")
 		case err := <-done:
+			diag.ProcessExit("frontend.owner_early_exit", ownerPID, err)
 			if err != nil {
 				return nil, fmt.Errorf("Hoshi workspace startup failed: %s", strings.TrimSpace(output.String()))
 			}
 			// An owner that lost the startup race exits successfully. Attach
 			// to the winner, or start again when the lifetime lock is free.
-			done, started = nil, false
+			done = nil
+			ownerWait = time.Time{}
 		case <-ticker.C:
 		}
 	}
 }
 
-func runDetachedTabHost(a *app, args []string) error {
+func runDetachedTabHost(a *app, args []string, diag *startupdiag.Log) error {
+	began := time.Now()
 	root, dir, err := tabWorkspace()
+	if err == nil {
+		err = os.MkdirAll(dir, 0700)
+	}
+	diag.Result("owner.workspace", began, err)
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return err
-	}
 	owner := flock.New(filepath.Join(dir, "owner.lock"))
-	defer owner.Close()
+	lockBegan := time.Now()
 	locked, err := owner.TryLock()
-	if err != nil || !locked {
+	defer func() {
+		if closeErr := owner.Close(); locked {
+			diag.Result("owner.lifetime_lock.release", lockBegan, closeErr)
+		}
+	}()
+	diag.Result("owner.lifetime_lock", lockBegan, err)
+	if err != nil {
 		return err
 	}
+	if !locked {
+		diag.Event("owner.lifetime_lock.busy")
+		return nil
+	}
+	began = time.Now()
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	diag.Result("owner.frontend_listener", began, err)
 	if err != nil {
 		return err
 	}
@@ -186,15 +264,21 @@ func runDetachedTabHost(a *app, args []string) error {
 	}
 	endpoint := tabHostEndpoint{tabFrontendProtocol, listener.Addr().String(), hex.EncodeToString(secret[:])}
 	shared := tabs.NewShared(listener, endpoint.Token)
+	shared.StartupLog = diag
 	defer shared.Close()
+	began = time.Now()
 	path, err := publishTabEndpoint(dir, endpoint)
+	diag.Result("owner.endpoint.publish", began, err)
 	if err != nil {
 		return err
 	}
 	defer os.Remove(path)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	return serveTabHost(ctx, a, args, root, dir, shared)
+	began = time.Now()
+	err = serveTabHost(ctx, a, args, root, dir, shared, diag)
+	diag.Result("owner.serve.end", began, err)
+	return err
 }
 
 func publishTabEndpoint(dir string, endpoint tabHostEndpoint) (string, error) {

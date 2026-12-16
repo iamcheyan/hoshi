@@ -17,6 +17,7 @@ import (
 	"time"
 
 	pisession "github.com/iamcheyan/hoshi/internal/session"
+	"github.com/iamcheyan/hoshi/internal/startupdiag"
 	"github.com/iamcheyan/hoshi/internal/store"
 	"github.com/iamcheyan/hoshi/internal/tabs"
 	"github.com/iamcheyan/hoshi/internal/tabstate"
@@ -60,6 +61,7 @@ type tabController struct {
 	addr, token    string
 	events         chan tabEvent
 	sourceApp      *app
+	startupLog     *startupdiag.Log
 }
 
 func tabEnabled() bool {
@@ -173,6 +175,9 @@ done:
 		case err, ok := <-s.Done:
 			if !ok {
 				err = s.ExitError()
+			}
+			if c.startupLog != nil {
+				c.startupLog.ProcessExit("owner.child.exit", s.Cmd.Process.Pid, err)
 			}
 			if err != nil || ok {
 				if err != nil {
@@ -358,10 +363,12 @@ func (c *tabController) initialize(id string, run func(context.Context) error) {
 		c.mu.Unlock()
 		return
 	}
+	began := time.Now()
 	if err := c.state.Update(id, func(t *tabstate.Tab) error {
 		t.Status, t.LastError = tabstate.StatusInitializing, ""
 		return nil
 	}); err != nil {
+		c.startupLog.Result("owner.child.mark_initializing", began, err)
 		c.messages[id] = err.Error()
 		c.mu.Unlock()
 		return
@@ -373,7 +380,9 @@ func (c *tabController) initialize(id string, run func(context.Context) error) {
 	go func() {
 		defer c.workers.Done()
 		defer cancel()
+		c.startupLog.Event("owner.child.initialize.begin")
 		err := run(ctx)
+		c.startupLog.Result("owner.child.initialize.end", began, err)
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		delete(c.initializing, id)
@@ -611,17 +620,21 @@ func (c *tabController) startTabChild(ctx context.Context, t tabstate.Tab, dir s
 		h = 23
 	}
 	task := c.takeTask(id)
+	began := time.Now()
+	c.startupLog.Event("owner.child.pty.begin")
 	child, err := tabs.Start(c.ctx, c.exe, args, dir, []string{
 		"HOSHI_TAB_CHILD=1", "HOSHI_TAB_ENDPOINT=" + c.addr, "HOSHI_TAB_TOKEN=" + c.token,
 		"HOSHI_TAB_ID=" + id, "HOSHI_TAB_LEAF=" + t.Leaf, "HOSHI_TAB_TASK=" + task,
-		fmt.Sprintf("HOSHI_TAB_DRAFT=%t", draft),
+		fmt.Sprintf("HOSHI_TAB_DRAFT=%t", draft), startupLogRunEnv + "=" + c.startupLog.RunName(),
 	}, w, h)
+	c.startupLog.Result("owner.child.pty.end", began, err)
 	if err != nil {
 		if task != "" {
 			c.tasks[id] = task
 		}
 		return err
 	}
+	c.startupLog.Number("owner.child.spawned", "pid", child.Cmd.Process.Pid)
 	c.sessions[id] = child
 	return nil
 }
@@ -679,20 +692,27 @@ func (c *tabController) diff(id string) {
 	c.mu.Unlock()
 }
 
-func serveTabHost(parent context.Context, a *app, args []string, root, dir string, shared *tabs.Shared) error {
+func serveTabHost(parent context.Context, a *app, args []string, root, dir string, shared *tabs.Shared, diag *startupdiag.Log) error {
+	began := time.Now()
 	state, err := tabstate.Open(root, dir)
 	if err != nil {
+		diag.Result("owner.state.open", began, err)
 		return err
 	}
 	saved, err := state.Load()
+	diag.Result("owner.state.load", began, err)
 	if err != nil {
 		return err
 	}
+	diag.Number("owner.state.loaded", "tabs", len(saved.Tabs))
+	began = time.Now()
 	exe, err := os.Executable()
 	if err != nil {
+		diag.Result("owner.child.executable", began, err)
 		return err
 	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	diag.Result("owner.child.listener", began, err)
 	if err != nil {
 		return err
 	}
@@ -704,7 +724,7 @@ func serveTabHost(parent context.Context, a *app, args []string, root, dir strin
 	token := hex.EncodeToString(tokenBytes)
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
-	c := &tabController{state: state, root: root, args: args, exe: exe, sessions: map[string]*tabs.Session{}, initializing: map[string]context.CancelFunc{}, messages: map[string]string{}, active: saved.ActiveTab, width: 80, height: 23, ctx: ctx, addr: listener.Addr().String(), token: token, events: make(chan tabEvent, 128), sourceApp: a}
+	c := &tabController{state: state, root: root, args: args, exe: exe, sessions: map[string]*tabs.Session{}, initializing: map[string]context.CancelFunc{}, messages: map[string]string{}, active: saved.ActiveTab, width: 80, height: 23, ctx: ctx, addr: listener.Addr().String(), token: token, events: make(chan tabEvent, 128), sourceApp: a, startupLog: diag}
 	server := &http.Server{ReadHeaderTimeout: 3 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/theme" && r.Method == "GET" && r.Header.Get("Authorization") == "Bearer "+token {
 			c.writeTabTheme(w)
@@ -754,7 +774,10 @@ func serveTabHost(parent context.Context, a *app, args []string, root, dir strin
 			Name: "Main", Worktree: root, Status: tabstate.StatusInitializing,
 			Settings: tabstate.Settings{Provider: piProviderForSettings(a.cfg), Model: a.session.Model, Harness: a.harnessMode()},
 		}
-		if err = state.Add(&t); err != nil {
+		began = time.Now()
+		err = state.Add(&t)
+		diag.Result("owner.state.add_main", began, err)
+		if err != nil {
 			return err
 		}
 		c.active = t.ID
@@ -779,6 +802,8 @@ func serveTabHost(parent context.Context, a *app, args []string, root, dir strin
 		}
 	}
 	defer func() {
+		began := time.Now()
+		diag.Event("owner.cleanup.begin")
 		c.mu.Lock()
 		c.closing = true
 		c.mu.Unlock()
@@ -792,7 +817,9 @@ func serveTabHost(parent context.Context, a *app, args []string, root, dir strin
 		c.mu.Unlock()
 		for _, s := range ss {
 			_ = s.Close()
+			diag.ProcessExit("owner.child.exit", s.Cmd.Process.Pid, s.ExitError())
 		}
+		diag.Result("owner.cleanup.end", began, nil)
 	}()
 	return shared.Run(ctx, sharedTabController{c, shared})
 }

@@ -102,6 +102,12 @@ hoshi --name "读书笔记" @notes.md "概括第三章"
 首次启动时若未设置模型，自动进入交互式选择菜单。
 聊天中随时输入 `/model` 切换模型。
 
+### 收集启动诊断日志
+
+将 `--debug-startup` 放在其他选项前，例如 `hoshi --debug-startup --provider openai --model qwen2.5:1.5b`。复现问题后正常退出，或等待启动报错。Hoshi 会在终端恢复后显示 `Hoshi startup logs:` 和目录路径。若终端已关闭，可在 Hoshi 状态目录的 `diagnostics/run-*` 中按时间查找本次目录。状态目录通常为 `~/.local/state/hoshi`（Windows 上为用户目录下的 `.local\state\hoshi`），设置绝对路径 `XDG_STATE_HOME` 时使用其下的 `hoshi`，已有旧数据的安装也可能使用 `hanashi`。
+
+反馈问题时可附上本次目录中的 `.log` 文件。前端、新启动的共享 owner 和标签子进程各写一个文件，记录启动阶段、耗时、连接等待、锁、失败类别和退出。连接到运行中的 owner 时，本次目录记录前端，已有 owner 沿用它启动时的设置。日志使用当前用户私有权限，只记录固定事件和统计信息。提示词、会话内容、环境变量、凭据、原始错误及私人路径均不会写入日志。日志无法创建或写入时，Hoshi 仍会继续启动。
+
 ## 功能
 
 | | |
