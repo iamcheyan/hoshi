@@ -97,18 +97,16 @@ func (e *Editor) confirm(ctx context.Context, label, prompt, challenge string) (
 			}
 			if escape != "" {
 				escape += string(b)
-				switch escape {
-				case "\x1b[":
+				switch challengeEscape(escape) {
+				case "pending":
 					continue
-				case "\x1b[5", "\x1b[6":
-					continue
-				case "\x1b[A":
+				case "up":
 					selected = max(0, s.selected-1)
-				case "\x1b[B":
+				case "down":
 					selected = min(len(lines)-1, s.selected+1)
-				case "\x1b[5~":
+				case "pageup":
 					selected = max(0, s.selected-max(1, s.popupContentHeight-1))
-				case "\x1b[6~":
+				case "pagedown":
 					selected = min(len(lines)-1, s.selected+max(1, s.popupContentHeight-1))
 				default:
 					return false, nil
@@ -152,6 +150,24 @@ func (e *Editor) confirm(ctx context.Context, label, prompt, challenge string) (
 				return false, nil
 			}
 		}
+	}
+}
+
+// Challenge input permits only navigation sequences; everything else denies.
+func challengeEscape(seq string) string {
+	switch seq {
+	case "\x1b[", "\x1b[5", "\x1b[6":
+		return "pending"
+	case "\x1b[A":
+		return "up"
+	case "\x1b[B":
+		return "down"
+	case "\x1b[5~":
+		return "pageup"
+	case "\x1b[6~":
+		return "pagedown"
+	default:
+		return "deny"
 	}
 }
 

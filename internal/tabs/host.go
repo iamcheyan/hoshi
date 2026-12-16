@@ -666,6 +666,11 @@ func (h *host) handle(b []byte) {
 		}
 		return
 	}
+	if s == "\x1b" {
+		if v := h.selected(); v != nil && v.Session != nil && v.Session.EncodeEscape {
+			b = []byte("\x1b[27u")
+		}
+	}
 	h.send(b)
 }
 func (h *host) clampListOffset() {

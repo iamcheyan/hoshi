@@ -755,6 +755,7 @@ func (c *tabController) startTabChild(ctx context.Context, t tabstate.Tab, dir s
 		}
 		return err
 	}
+	child.EncodeEscape = true
 	c.startupLog.Number("owner.child.spawned", "pid", child.Cmd.Process.Pid)
 	if c.privateGenerations == nil {
 		c.privateGenerations = make(map[string]string)

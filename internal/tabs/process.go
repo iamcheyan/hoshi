@@ -42,6 +42,9 @@ type Session struct {
 	renderWake  chan<- struct{}
 	clipboardMu sync.Mutex
 	clipboard   []byte
+
+	// EncodeEscape opts in for children known to understand CSI 27 u.
+	EncodeEscape bool
 }
 
 func Start(parent context.Context, executable string, args []string, cwd string, env []string, width, height int) (*Session, error) {

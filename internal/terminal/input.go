@@ -275,7 +275,9 @@ func (in *input) escape() (key, string, error) {
 				}
 			}
 		case 'u':
-			if params.String() == "13;2" {
+			if c == '[' && params.String() == "27" {
+				k = 0x1b
+			} else if params.String() == "13;2" {
 				k = keyNewline
 			} else if params.String() == "13;3" {
 				k = keyFollowUp
