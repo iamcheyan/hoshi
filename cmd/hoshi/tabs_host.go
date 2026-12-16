@@ -256,7 +256,7 @@ func (c *tabController) event(ev tabEvent) {
 		c.setTabTheme(ev.Status)
 	case "fork":
 		c.create(ev, true)
-	case "new", "close", "diff", "list":
+	case "new", "close", "diff", "list", "first", "last", "prev", "next":
 		c.action(ev.Action, ev.ID, ev.Path, ev.Leaf)
 	default:
 	}
@@ -264,6 +264,32 @@ func (c *tabController) event(ev tabEvent) {
 func (c *tabController) Action(action, id string) { c.action(action, id, "", "") }
 func (c *tabController) action(action, id, path, leaf string) {
 	switch action {
+	case "first", "last", "prev", "next":
+		open, err := c.state.List(false)
+		if err != nil || len(open) == 0 {
+			return
+		}
+		c.mu.Lock()
+		active := c.active
+		c.mu.Unlock()
+		index := 0
+		for i := range open {
+			if open[i].ID == active {
+				index = i
+				break
+			}
+		}
+		switch action {
+		case "first":
+			index = 0
+		case "last":
+			index = len(open) - 1
+		case "prev":
+			index = (index + len(open) - 1) % len(open)
+		case "next":
+			index = (index + 1) % len(open)
+		}
+		c.action("select", open[index].ID, "", "")
 	case "select":
 		if err := c.state.Reopen(id); err != nil {
 			c.setMessage(id, err.Error())

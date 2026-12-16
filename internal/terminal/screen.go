@@ -381,7 +381,10 @@ func (s *screen) clearPopup() error {
 	} else {
 		var b strings.Builder
 		b.WriteString("\x1b7")
-		bg := themeBackgroundFor(s.composer > 0)
+		bg := ""
+		if s.color {
+			bg = themeBackgroundFor(s.composer > 0)
+		}
 		for row := s.popupTop; row < s.popupTop+s.popupHeight; row++ {
 			fmt.Fprintf(&b, "\x1b[%d;%dH%s%s\x1b[0m", row, s.popupLeft, bg, strings.Repeat(" ", s.popupWidth))
 		}
@@ -478,7 +481,10 @@ func (s *screen) drawPopup(_ []string, width, height int) error {
 	var b strings.Builder
 	b.WriteString("\x1b7")
 	if geometryChanged && s.paintOverlay == nil && !frameRestored {
-		bg := themeBackgroundFor(s.composer > 0)
+		bg := ""
+		if s.color {
+			bg = themeBackgroundFor(s.composer > 0)
+		}
 		for r := s.popupTop; r < s.popupTop+s.popupHeight; r++ {
 			fmt.Fprintf(&b, "\x1b[%d;%dH%s%s\x1b[0m", r, s.popupLeft, bg, strings.Repeat(" ", s.popupWidth))
 		}
@@ -496,18 +502,25 @@ func (s *screen) drawPopup(_ []string, width, height int) error {
 			idx = 0
 		}
 		text := ""
+		style, bg := border, pal.MenuBG
+		if idx == s.selected {
+			style, bg = selectedStyle, selectedBG
+		}
 		if idx < len(s.suggestions) {
-			mark := "  "
+			item := s.suggestions[idx]
+			mark := " "
 			if idx == s.selected {
-				mark = "› "
+				mark = "›"
 			}
-			text = truncatePlain(mark+singleLine(s.suggestions[idx].Label), popupWidth-4)
+			if item.Disabled {
+				mark += "×"
+				style = "\x1b[" + pal.Muted + ";" + bg + "m"
+			} else {
+				mark += " "
+			}
+			text = truncatePlain(mark+singleLine(item.Label), popupWidth-4)
 		}
 		fill := popupWidth - 2 - visibleWidth(text)
-		style := border
-		if idx == s.selected {
-			style = selectedStyle
-		}
 		newRows[i+1] = style + "│" + text + strings.Repeat(" ", max(0, fill)) + border + "│\x1b[0m"
 	}
 	if len(s.suggestions) > contentHeight {
@@ -568,6 +581,11 @@ func (s *screen) drawPopup(_ []string, width, height int) error {
 					newRows[row+i] = prefix + style + tip + "\x1b[0m" + suffix
 				}
 			}
+		}
+	}
+	if !s.color {
+		for i := range newRows {
+			newRows[i] = ansi.Strip(newRows[i])
 		}
 	}
 	if s.paintOverlay != nil {

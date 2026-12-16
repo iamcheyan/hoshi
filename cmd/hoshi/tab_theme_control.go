@@ -100,6 +100,7 @@ func (r *tabThemeReceiver) apply(a *app) bool {
 		return false
 	}
 	r.applied = snap.Version
+	a.cfg.Theme = snap.Name
 	if theme.Current().Name == snap.Name {
 		return false
 	}

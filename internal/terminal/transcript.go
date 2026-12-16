@@ -403,11 +403,9 @@ func (e *Editor) browseTranscriptUntil(fd int, pause <-chan BusyPause, stop <-ch
 	var exportNotice string
 	var scrollbarActive, scrollbarDragging bool
 	var scrollbarGrab int
-	readerMenu := e.OpenCommandMenu
+	menu := leaderState{open: e.OpenCommandMenu && e.hasLeaderMenu()}
 	e.OpenCommandMenu = false
-	readerQuery := ""
-	readerSelected := 0
-	readerPopup := screen{out: e.out, fd: fd, color: e.Color, popupRight: true, popupTitle: " SPC · Commands "}
+	readerPopup := screen{out: io.Discard, fd: fd, color: e.Color, popupRight: true}
 	var pendingMotion string
 	readOnlyComposer := stop == nil && resizeComposer == nil && e.ReadOnlyComposer != ""
 	composerFocused := false
@@ -600,22 +598,8 @@ redraw:
 			lines[bodyRows-1] = truncatePlain(prefix+singleLine(e.ReadOnlyComposer), max(0, w-1))
 		}
 		lines = append(lines, footer...)
-		if readerMenu && e.Suggest != nil {
-			lang := "en"
-			if e.MenuLanguage != nil {
-				lang = e.MenuLanguage()
-			}
-			readerPopup.suggestions = leaderMenu(e.Suggest("/"), readerQuery, lang)
-			readerPopup.popupTitle = " SPC · " + leaderText(lang, "Commands", "命令", "コマンド") + " "
-			if readerQuery != "" {
-				readerPopup.popupTitle = " SPC " + readerQuery + " · " + leaderText(lang, "Commands", "命令", "コマンド") + " "
-			}
-			if stop != nil {
-				readerPopup.popupTitle = " " + leaderText(lang, "Commands during generation", "生成期间命令", "生成中のコマンド") + " "
-			}
-			readerSelected = min(readerSelected, max(0, len(readerPopup.suggestions)-1))
-			readerPopup.selected = readerSelected
-			readerPopup.out = io.Discard
+		if menu.open {
+			menu.prepare(e, &readerPopup, stop != nil)
 			// The final row diff restores the old footprint automatically.
 			readerPopup.restoreRegion = func(_, _, _, _ int) {}
 			readerPopup.paintOverlay = func(top, left int, rows []string) {
@@ -780,7 +764,7 @@ redraw:
 			interrupt()
 			continue
 		}
-		if e.LiveTranscript && k == 15 && !readerMenu && !v.searchEditing {
+		if e.LiveTranscript && k == 15 && !menu.open && !v.searchEditing {
 			e.ReadOnlyToolsExpanded = !e.ReadOnlyToolsExpanded
 			rows := e.transcriptRows(width)
 			if !slices.Equal(rows, v.rows) {
@@ -790,7 +774,7 @@ redraw:
 			previous = nil
 			continue
 		}
-		if readOnlyComposer && !readerMenu && !v.searchEditing {
+		if readOnlyComposer && !menu.open && !v.searchEditing {
 			if composerFocused && k != 4 {
 				if k == 0x1b {
 					composerFocused = false
@@ -827,36 +811,9 @@ redraw:
 			previous = nil
 			continue
 		}
-		if readerMenu {
-			choice := -1
-			switch k {
-			case 0x1b, 8, 127, 3:
-				if readerQuery != "" && k != 3 {
-					readerQuery = ""
-				} else {
-					readerMenu = false
-				}
-				readerSelected = 0
-			case keyUp:
-				readerSelected = max(0, readerSelected-1)
-			case keyDown:
-				readerSelected = min(max(0, len(readerPopup.suggestions)-1), readerSelected+1)
-			case '\r', '\n':
-				choice = readerSelected
-			case keyText:
-				choice = leaderKey(readerPopup.suggestions, text)
-			}
-			if choice >= 0 && choice < len(readerPopup.suggestions) {
-				value := strings.TrimSpace(readerPopup.suggestions[choice].Value)
-				if readerQuery == "" && !strings.HasPrefix(value, "/") {
-					readerQuery, readerSelected = value, 0
-				} else if stop != nil && e.BusyCommand != nil {
-					e.BusyCommand(value)
-					readerMenu = false
-					if value == "/model" {
-						return nil
-					}
-				} else if stop == nil {
+		if menu.open {
+			if value := menu.handle(k, text, readerPopup.suggestions); value != "" {
+				if stop == nil {
 					if value == "/quit" {
 						e.QuitRequested = true
 						return io.EOF
@@ -864,17 +821,21 @@ redraw:
 					e.ReaderCommand = value
 					return nil
 				}
+				if e.BusyCommand != nil {
+					e.BusyCommand(value)
+					if value == "/model" {
+						return nil
+					}
+				}
 			}
-			if !readerMenu {
+			if !menu.open {
 				readerPopup.popupHeight, readerPopup.popupScroll = 0, 0
 				readerPopup.popupRows = nil
 			}
 			continue
 		}
-		if k == keyText && text == " " && e.Suggest != nil {
-			readerMenu = true
-			readerQuery = ""
-			readerSelected = 0
+		if k == keyText && text == " " && e.hasLeaderMenu() {
+			menu.open = true
 			continue
 		}
 		if handled := v.vimScroll(k, text, visible, &pendingMotion); handled {

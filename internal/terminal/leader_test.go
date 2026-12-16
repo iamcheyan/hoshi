@@ -12,7 +12,7 @@ import (
 func TestLeaderPopupNarrowWidth(t *testing.T) {
 	for _, width := range []int{18, 24, 40, 80} {
 		var out bytes.Buffer
-		s := screen{out: &out, fd: -1, popupRight: true, popupTitle: " SPC · Commands ", suggestions: leaderItems([]Completion{{Value: "/model", Label: "/model 模型"}, {Value: "/quit", Label: "/quit 退出"}}, "")}
+		s := screen{out: &out, fd: -1, popupRight: true, popupTitle: " SPC · Commands ", suggestions: leaderMenu([]Completion{{Value: "/model", Label: "/model 模型", Disabled: true}, {Value: "/quit", Label: "/quit 退出"}}, "", "zh")}
 		if err := s.drawPopup(nil, width, 20); err != nil {
 			t.Fatal(err)
 		}
@@ -21,6 +21,25 @@ func TestLeaderPopupNarrowWidth(t *testing.T) {
 				t.Fatalf("width %d popup %d row width %d: %q", width, s.popupWidth, w, row)
 			}
 		}
+	}
+}
+
+func TestLeaderPopupNoColor(t *testing.T) {
+	var out bytes.Buffer
+	s := screen{out: &out, fd: -1, popupRight: true, suggestions: []Completion{
+		{Value: "/resume", Label: "r  Resume", Disabled: true},
+		{Value: "/new", Label: "n  New"},
+	}}
+	if err := s.drawPopup(nil, 80, 20); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range s.popupRows {
+		if row != ansi.Strip(row) {
+			t.Fatalf("popup contains styling in no-color mode: %q", row)
+		}
+	}
+	if !strings.Contains(out.String(), "×r") {
+		t.Fatal("disabled command is not visibly marked")
 	}
 }
 
@@ -37,8 +56,8 @@ func TestLeaderShowsLocalizedDescription(t *testing.T) {
 func TestLeaderKeysUniqueAndAllCommandsAccessible(t *testing.T) {
 	var all []Completion
 	for _, g := range leaderGroups {
-		for _, n := range g.commands {
-			all = append(all, Completion{Value: "/" + n, Label: "/" + n + " description"})
+		for _, b := range g.bindings {
+			all = append(all, Completion{Value: "/" + b.name, Label: "/" + b.name + " description"})
 		}
 	}
 	for _, s := range leaderShortcuts {
@@ -51,16 +70,13 @@ func TestLeaderKeysUniqueAndAllCommandsAccessible(t *testing.T) {
 		}
 	}
 	for _, g := range leaderGroups {
-		keys := map[byte]bool{}
-		for _, c := range leaderItems(all, g.key) {
-			if len(c.Label) < 3 || keys[c.Label[0]] {
-				t.Fatalf("duplicate key in %s: %s", g.key, c.Label)
+		items := leaderMenu(all, g.key, "en")
+		for _, b := range g.bindings {
+			idx := leaderKey(items, b.key)
+			if idx < 0 || items[idx].Value != "/"+b.name {
+				t.Fatalf("wrong command for %q in %q: %v", b.key, g.key, items)
 			}
-			keys[c.Label[0]] = true
-			seen[c.Value] = true
-			if leaderKey(leaderItems(all, g.key), c.Label[:1]) < 0 {
-				t.Fatal(c)
-			}
+			seen[items[idx].Value] = true
 		}
 	}
 	for _, c := range all {

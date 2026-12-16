@@ -27,7 +27,7 @@ func TestLeaderGroupsAndKeys(t *testing.T) {
 	if idx < 0 || groups[idx].Value != "/model " || leaderKey(groups, "q") < 0 {
 		t.Fatalf("menu: %#v", groups)
 	}
-	quit := leaderItems(items, "q")
+	quit := leaderMenu(items, "q", "en")
 	if leaderKey(quit, "q") != 0 {
 		t.Fatalf("quit: %#v", quit)
 	}

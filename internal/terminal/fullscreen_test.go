@@ -328,7 +328,7 @@ func TestCompletionRestoresOnlyFootprintOnResizeAndClose(t *testing.T) {
 
 func TestCompletionScrollbarTracksSelectionAndPreservesSGRReset(t *testing.T) {
 	var out bytes.Buffer
-	s := screen{out: &out, composer: 1}
+	s := screen{out: &out, composer: 1, color: true}
 	for i := 0; i < 30; i++ {
 		s.suggestions = append(s.suggestions, Completion{Label: fmt.Sprintf("/cmd-%d", i)})
 	}
@@ -361,7 +361,7 @@ func TestCompletionScrollbarTracksSelectionAndPreservesSGRReset(t *testing.T) {
 
 func TestCompletionPopupUsesRoundedWhiteBorder(t *testing.T) {
 	var out bytes.Buffer
-	s := screen{out: &out, composer: 1}
+	s := screen{out: &out, composer: 1, color: true}
 	s.suggestions = []Completion{{Label: "/one"}, {Label: "/two"}}
 	if err := s.drawPopup(nil, 80, 24); err != nil {
 		t.Fatal(err)

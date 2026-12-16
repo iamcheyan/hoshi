@@ -32,9 +32,9 @@ func (e *Editor) Welcome(page WelcomePage) (byte, int, error) {
 	e.input.fd, e.input.alt = fd, false
 	fmt.Fprint(e.out, "\x1b[?1049h\x1b[?25l")
 	defer fmt.Fprint(e.out, "\x1b[0m\x1b[?1049l\x1b[5 q\x1b[?25h")
-	menuOpen, menuGroup, menuSelected := false, "", 0
+	var menu leaderState
 	sessionSelected := -1
-	popup := screen{out: io.Discard, fd: fd, color: e.Color, popupRight: true, popupTitle: " SPC · Commands "}
+	popup := screen{out: io.Discard, fd: fd, color: e.Color, popupRight: true}
 	var previous []string
 	previousWidth := 0
 	var cursorVisible bool
@@ -54,22 +54,14 @@ func (e *Editor) Welcome(page WelcomePage) (byte, int, error) {
 				}
 			}
 		}
-		var menuItems []Completion
-		if menuOpen && e.Suggest != nil {
-			menuItems = leaderItems(e.Suggest("/"), menuGroup)
-			menuSelected = min(menuSelected, max(0, len(menuItems)-1))
-			popup.suggestions = menuItems
-			popup.selected = menuSelected
-			popup.popupTitle = " SPC · Commands "
-			if menuGroup != "" {
-				popup.popupTitle = " SPC " + menuGroup + " · Commands "
-			}
+		if menu.open {
+			menu.prepare(e, &popup, false)
 			if err := popup.drawPopup(nil, w, h); err != nil {
 				return 0, -1, err
 			}
 		}
 		var frame strings.Builder
-		showCursor := !menuOpen && cursorRow > 0
+		showCursor := !menu.open && cursorRow > 0
 		if !showCursor && cursorVisible {
 			frame.WriteString("\x1b[?25l")
 		}
@@ -90,58 +82,16 @@ func (e *Editor) Welcome(page WelcomePage) (byte, int, error) {
 		if err != nil {
 			return 0, -1, err
 		}
-		if k == 3 {
-			menuOpen, menuGroup, menuSelected = false, "", 0
-			continue
-		}
 		if k == 4 {
 			return 'q', -1, nil
 		}
-		if menuOpen {
-			switch k {
-			case 27:
-				menuOpen, menuGroup, menuSelected = false, "", 0
+		if menu.open {
+			if command := menu.handle(k, text, popup.suggestions); command != "" {
+				e.ReaderCommand = command
+				return 'c', -1, nil
+			}
+			if !menu.open {
 				popup.popupHeight, popup.popupScroll = 0, 0
-				continue
-			case keyUp:
-				menuSelected = max(0, menuSelected-1)
-				continue
-			case keyDown:
-				menuSelected = min(max(0, len(menuItems)-1), menuSelected+1)
-				continue
-			case keyPageUp:
-				menuSelected = max(0, menuSelected-8)
-				continue
-			case keyPageDown:
-				menuSelected = min(max(0, len(menuItems)-1), menuSelected+8)
-				continue
-			case 8, 127:
-				if menuGroup != "" {
-					menuGroup, menuSelected = "", 0
-				} else {
-					menuOpen = false
-					popup.popupHeight, popup.popupScroll = 0, 0
-				}
-				continue
-			case '\r', '\n':
-				if menuSelected >= 0 && menuSelected < len(menuItems) {
-					if menuGroup == "" {
-						menuGroup, menuSelected = menuItems[menuSelected].Value, 0
-						continue
-					}
-					e.ReaderCommand = strings.TrimSpace(menuItems[menuSelected].Value)
-					return 'c', -1, nil
-				}
-			case keyText:
-				if selected := leaderKey(menuItems, text); selected >= 0 {
-					if menuGroup == "" {
-						menuGroup, menuSelected = menuItems[selected].Value, 0
-						continue
-					}
-					command := strings.TrimSpace(menuItems[selected].Value)
-					e.ReaderCommand = command
-					return 'c', -1, nil
-				}
 			}
 			continue
 		}
@@ -176,8 +126,8 @@ func (e *Editor) Welcome(page WelcomePage) (byte, int, error) {
 			c += 'a' - 'A'
 		}
 		switch {
-		case c == ' ' && e.Suggest != nil:
-			menuOpen, menuGroup, menuSelected = true, "", 0
+		case c == ' ' && e.hasLeaderMenu():
+			menu.open = true
 			continue
 		case strings.ContainsRune("nsuq", rune(c)):
 			return c, -1, nil

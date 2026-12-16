@@ -16,6 +16,10 @@ func TestLeaderPTYCommands(t *testing.T) {
 		{"direct", "  ", "/model"},
 		{"back", " d\x7fn", "/new"},
 		{"arrows", " \r", "/model"},
+		{"model alias", " m", "/model"},
+		{"theme", " ut", "/theme"},
+		{"theme via legacy group", " vt", "/theme"},
+		{"tabs", " \t\t", "/tabs"},
 		{"login", " a", "/login"},
 		{"web", " w", "/web"},
 	} {
@@ -30,7 +34,7 @@ func TestLeaderPTYCommands(t *testing.T) {
 			e.BrowserPolicy = &policy
 			e.Transcript = func(int) string { return "conversation" }
 			e.Suggest = func(string) []Completion {
-				return []Completion{{Value: "/history ", Label: "/history History"}, {Value: "/session ", Label: "/session Info"}, {Value: "/new ", Label: "/new New"}, {Value: "/model ", Label: "/model Model"}, {Value: "/web ", Label: "/web Web chat"}, {Value: "/login ", Label: "/login Sign in"}, {Value: "/quit ", Label: "/quit Quit"}}
+				return []Completion{{Value: "/history ", Label: "/history History"}, {Value: "/session ", Label: "/session Info"}, {Value: "/new ", Label: "/new New"}, {Value: "/model ", Label: "/model Model"}, {Value: "/web ", Label: "/web Web chat"}, {Value: "/login ", Label: "/login Sign in"}, {Value: "/quit ", Label: "/quit Quit"}, {Value: "/theme ", Label: "/theme Theme"}, {Value: "/tabs ", Label: "/tabs List tabs"}}
 			}
 			done := make(chan string, 1)
 			go func() { p, err := e.Read(nil, nil, nil); done <- fmt.Sprint(p, " ", err) }()
@@ -52,8 +56,8 @@ func TestLeaderPTYCommands(t *testing.T) {
 
 func TestLeaderStableKeysAndFallback(t *testing.T) {
 	all := []Completion{{Value: "/history", Label: "/history History"}, {Value: "/name", Label: "/name Name"}, {Value: "/rename", Label: "/rename Rename"}}
-	full := leaderItems(all, "d")
-	partial := leaderItems(all[1:], "d")
+	full := leaderMenu(all, "d", "en")
+	partial := leaderMenu(all[1:], "d", "en")
 	for _, c := range partial {
 		for _, f := range full {
 			if c.Value == f.Value && c.Label != f.Label {

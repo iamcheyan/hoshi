@@ -46,8 +46,9 @@ type FilePart struct{ Name, Text string }
 
 // Completion is an editor replacement and its menu label.
 type Completion struct {
-	Value string
-	Label string
+	Value    string
+	Label    string
+	Disabled bool
 }
 
 // Editor owns input buffering and in-memory text history between reads. Use it
@@ -98,6 +99,8 @@ type Editor struct {
 	Complete func(current string) (replacement string, candidates []string)
 	// Suggest supplies live slash-command suggestions below the input.
 	Suggest func(current string) []Completion
+	// LeaderSuggestions includes unavailable commands so the menu keeps its layout.
+	LeaderSuggestions func() []Completion
 	// OnHotkey optionally handles Ctrl+O (15) tool output and Ctrl+T (20) live mode cycling
 	// without clearing the current draft.
 	OnHotkey func(key byte) (status string, handled bool)

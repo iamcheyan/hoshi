@@ -83,7 +83,7 @@ func TestCommandMenuContainsOneRuleOptionsAndKeyHints(t *testing.T) {
 func TestPickerPopupHighlightsDetailsWithoutControls(t *testing.T) {
 	var out strings.Builder
 	anchor := bottomAnchor{active: true, width: 80, height: 24, lines: 1, composer: 1}
-	s := screen{out: &out, fd: -1, anchor: &anchor, composer: 1,
+	s := screen{out: &out, fd: -1, anchor: &anchor, composer: 1, color: true,
 		suggestions: []Completion{{Label: "model (provider)"}, {Label: "other"}},
 		popupDetail: "Context 262144 · output 8192"}
 	if err := s.drawPopup(nil, 80, 24); err != nil {
@@ -136,7 +136,7 @@ func TestPopupTooltipAlignmentAndTheme(t *testing.T) {
 		for _, width := range []int{32, 45, 80} {
 			var out strings.Builder
 			a := bottomAnchor{active: true, width: width, height: 24, lines: 1, composer: 1}
-			s := screen{out: &out, fd: -1, anchor: &a, composer: 1, suggestions: []Completion{{Label: "selected"}, {Label: strings.Repeat("中文", 30)}, {Label: strings.Repeat("日本語", 20)}, {Label: strings.Repeat("界", 50)}}, popupDetail: "GPT-6 Luna · コンテキスト 200000 tokens · 最大出力 32768"}
+			s := screen{out: &out, fd: -1, anchor: &a, composer: 1, color: true, suggestions: []Completion{{Label: "selected"}, {Label: strings.Repeat("中文", 30)}, {Label: strings.Repeat("日本語", 20)}, {Label: strings.Repeat("界", 50)}}, popupDetail: "GPT-6 Luna · コンテキスト 200000 tokens · 最大出力 32768"}
 			if err := s.drawPopup(nil, width, 24); err != nil {
 				t.Fatal(err)
 			}

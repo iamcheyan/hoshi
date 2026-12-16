@@ -28,6 +28,10 @@ type slashCommand struct {
 }
 
 func (a *app) slashCommands() []slashCommand {
+	return a.commandCatalog(tabEnabled(), pluginIsInstalled("xerj"), true)
+}
+
+func (a *app) commandCatalog(tabs, xerj, skills bool) []slashCommand {
 	thinkState := string(a.cfg.Thinking)
 	if thinkState == "" {
 		thinkState = "auto"
@@ -77,19 +81,23 @@ func (a *app) slashCommands() []slashCommand {
 		{"/help", a.tr("查看命令与快捷键", "Show commands and shortcuts", "コマンドと操作を表示"), nil},
 		{"/quit", a.tr("退出 Hoshi", "Quit Hoshi", "Hoshi を終了"), nil},
 	}
-	if tabEnabled() {
+	if tabs {
 		commands = append(commands,
 			slashCommand{"/tabfork", a.tr("分叉到新标签页", "Fork into a new tab", "新しいタブへ分岐"), nil},
 			slashCommand{"/tabnew", a.tr("新建标签页", "Open a new tab", "新しいタブを開く"), nil},
 			slashCommand{"/tabs", a.tr("查看标签页", "List tabs", "タブを一覧表示"), nil},
 			slashCommand{"/tabclose", a.tr("关闭当前标签页", "Close the current tab", "現在のタブを閉じる"), nil},
+			slashCommand{"/tabfirst", a.tr("第一个标签页", "First tab", "最初のタブ"), nil},
+			slashCommand{"/tablast", a.tr("最后一个标签页", "Last tab", "最後のタブ"), nil},
+			slashCommand{"/tabprev", a.tr("上一个标签页", "Previous tab", "前のタブ"), nil},
+			slashCommand{"/tabnext", a.tr("下一个标签页", "Next tab", "次のタブ"), nil},
 			slashCommand{"/tabdiff", a.tr("查看标签页变更", "Show tab diff", "タブの差分を表示"), nil},
 		)
 	}
-	if pluginIsInstalled("xerj") {
+	if xerj {
 		commands = slices.Insert(commands, 11, slashCommand{"/xerj", "XERJ · " + a.xerjModeLabel(), nil})
 	}
-	if skillCommandsEnabled(a.cwd(), !a.cfg.ReadOutside) {
+	if skills && skillCommandsEnabled(a.cwd(), !a.cfg.ReadOutside) {
 		for _, skill := range a.availableSkills() {
 			commands = append(commands, slashCommand{"/skill:" + skill.Name, skill.Description, nil})
 		}
@@ -109,6 +117,14 @@ func tabCommandAction(command string) string {
 		return "close"
 	case "/tabdiff":
 		return "diff"
+	case "/tabfirst":
+		return "first"
+	case "/tablast":
+		return "last"
+	case "/tabprev":
+		return "prev"
+	case "/tabnext":
+		return "next"
 	}
 	return ""
 }
@@ -170,7 +186,11 @@ func (a *app) showHotkeys() {
 		infoRow{"Enter / Esc", tr("确认或关闭选择器", "Confirm or close the picker", "選択を確定・閉じる")},
 	)
 	a.info(tr("命令与附件", "Commands and attachments", "コマンドと添付"),
-		infoRow{"Tab", tr("补全命令", "Complete a command", "コマンドを補完")},
+		infoRow{"Space · Space u t", tr("NORMAL：打开命令菜单 · 选择配色主题", "NORMAL: open the leader menu · choose a color theme", "NORMAL：コマンドメニューを開く · テーマを選択")},
+		infoRow{"Space Tab n / Tab / d", tr("新建标签页 · 标签列表 · 关闭当前标签页", "New tab · list tabs · close the active tab", "新しいタブ · タブ一覧 · 現在のタブを閉じる")},
+		infoRow{"Space h k · Space q q", tr("快捷键帮助 · 退出 Hoshi", "Show shortcuts · quit Hoshi", "ショートカットを表示 · Hoshi を終了")},
+		infoRow{"×", tr("该命令在当前页面不可用", "Command unavailable on the current page", "現在のページでは使用できないコマンド")},
+		infoRow{"Tab", tr("INSERT：补全命令", "INSERT: complete a command", "INSERT：コマンドを補完")},
 		infoRow{"Ctrl+T", tr("切换推理模式", "Cycle thinking mode", "思考モードを切り替える")},
 		infoRow{"Esc", tr("切换输入与阅读；菜单中关闭菜单", "Toggle input and reading; dismiss an open menu", "入力と閲覧を切り替え、メニューを閉じる")},
 		infoRow{"Vim", tr("h/l 左右移动，方向键逐步移动，j/k 翻页，g/G 到首尾，Esc 或 A 返回输入", "Move with h/l or arrows, page with j/k, jump with g/G, return with Esc or A", "h/l または矢印で移動、j/k でページ移動、g/G で先頭・末尾、Esc または A で入力に戻る")},
@@ -687,10 +707,32 @@ func (a *app) commandSuggestions(current string) []terminal.Completion {
 	}
 	for _, command := range commands {
 		if strings.HasPrefix(command.name, name) {
-			results = append(results, terminal.Completion{Value: indent + command.name + " ", Label: fmt.Sprintf("%-12s %s", command.name, command.desc)})
+			results = append(results, commandCompletion(command, indent))
 		}
 	}
 	return results
+}
+
+func commandCompletion(command slashCommand, indent string) terminal.Completion {
+	return terminal.Completion{Value: indent + command.name + " ", Label: fmt.Sprintf("%-12s %s", command.name, command.desc)}
+}
+
+func (a *app) leaderSuggestions() []terminal.Completion {
+	tabs, xerj := tabEnabled(), pluginIsInstalled("xerj")
+	catalog := a.commandCatalog(true, true, false)
+	out := make([]terminal.Completion, 0, len(catalog))
+	for _, command := range catalog {
+		item := commandCompletion(command, "")
+		item.Disabled = !tabs && tabCommandAction(command.name) != "" || !xerj && command.name == "/xerj"
+		if a.tabDraft {
+			switch command.name {
+			case "/resume", "/history", "/tree", "/fork", "/clone", "/compact", "/show", "/changes", "/export", "/tabdiff":
+				item.Disabled = true
+			}
+		}
+		out = append(out, item)
+	}
+	return out
 }
 
 func (a *app) showTurns(start int) {

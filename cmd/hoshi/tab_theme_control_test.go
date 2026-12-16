@@ -43,12 +43,13 @@ func TestTabThemeControlRetriesAndNeverRebroadcasts(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	r := startTabThemeReceiver(ctx)
+	a := &app{}
 	apply := func(want string) {
 		t.Helper()
 		until := time.Now().Add(3 * time.Second)
 		for time.Now().Before(until) {
-			r.apply(&app{})
-			if theme.Current().Name == want {
+			r.apply(a)
+			if theme.Current().Name == want && a.cfg.Theme == want {
 				return
 			}
 			time.Sleep(20 * time.Millisecond)

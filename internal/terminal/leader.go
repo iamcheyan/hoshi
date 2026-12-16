@@ -5,31 +5,57 @@ import (
 	"strings"
 )
 
-// The menu refers to command names, not handlers: availability and descriptions
-// come from the existing command registry via Suggest.
+type leaderBinding struct{ key, name, icon string }
+
 type leaderGroup struct {
-	key, label, icon string
-	commands         []string
+	key, icon, en, zh, ja string
+	bindings              []leaderBinding
+}
+
+var leaderShortcuts = []leaderBinding{
+	{" ", "model", "󰚩"}, {"l", "lang", "󰗊"},
+	{"n", "new", "󰐕"}, {"r", "resume", "󰁯"}, {"s", "settings", "󰒓"},
+	{"t", "thinking", "󰧑"}, {"k", "queue", "󰃭"}, {"i", "session", "󰋼"},
+	{"a", "login", "󰌆"}, {"w", "web", "󰖟"},
 }
 
 var leaderGroups = []leaderGroup{
-	{"p", "Tabs", "󰓩", []string{"tabfork", "tabnew", "tabs", "tabclose", "tabdiff"}},
-	{"d", "History", "󰍜", []string{"history", "name", "rename", "delete", "export"}},
-	{"b", "Branches", "󰘬", []string{"tree", "fork", "clone", "compact"}},
-	{"f", "Tools", "󰒓", []string{"index", "plugins", "web", "xerj"}},
-	{"v", "Display", "󰸉", []string{"clean", "theme", "clear", "style", "eco"}},
-	{"c", "Conversation", "󰭹", []string{"image", "editor", "show", "changes", "tokens"}},
-	{"u", "Help", "󰋖", []string{"help", "config", "update"}},
-	{"q", "Quit", "󰈆", []string{"quit"}},
+	{"\t", "󰓩", "Tabs", "标签页", "タブ", []leaderBinding{
+		{key: "n", name: "tabnew"}, {key: "\t", name: "tabs"}, {key: "d", name: "tabclose"},
+		{key: "f", name: "tabfirst"}, {key: "l", name: "tablast"},
+		{key: "[", name: "tabprev"}, {key: "]", name: "tabnext"},
+		{key: "F", name: "tabfork"}, {key: "D", name: "tabdiff"},
+	}},
+	{"d", "󰍜", "History & sessions", "历史与会话", "履歴と会話", []leaderBinding{
+		{key: "h", name: "history"}, {key: "n", name: "name"}, {key: "r", name: "rename"},
+		{key: "d", name: "delete"}, {key: "e", name: "export"},
+	}},
+	{"b", "󰘬", "Branches & context", "分支与上下文", "分岐とコンテキスト", []leaderBinding{
+		{key: "t", name: "tree"}, {key: "f", name: "fork"}, {key: "c", name: "clone"}, {key: "o", name: "compact"},
+	}},
+	{"f", "󰒓", "Tools & services", "工具与服务", "ツールとサービス", []leaderBinding{
+		{key: "i", name: "index"}, {key: "p", name: "plugins"}, {key: "w", name: "web"}, {key: "x", name: "xerj"},
+	}},
+	{"u", "󰸉", "UI and options", "界面与选项", "UI とオプション", []leaderBinding{
+		{key: "t", name: "theme"}, {key: "E", name: "lang"}, {key: "f", name: "clean"},
+		{key: "c", name: "clear"}, {key: "s", name: "style"}, {key: "e", name: "eco"}, {key: "h", name: "harness"},
+	}},
+	{"c", "󰭹", "Conversation", "对话内容", "会話内容", []leaderBinding{
+		{key: "i", name: "image"}, {key: "e", name: "editor"}, {key: "s", name: "show"},
+		{key: "c", name: "changes"}, {key: "t", name: "tokens"},
+	}},
+	{"h", "󰋖", "Help & updates", "帮助与更新", "ヘルプと更新", []leaderBinding{
+		{key: "k", name: "help"}, {key: "c", name: "config"}, {key: "u", name: "update"},
+	}},
+	{"q", "󰈆", "Quit & sessions", "退出与会话", "終了と会話", []leaderBinding{
+		{key: "q", name: "quit"}, {key: "r", name: "resume"},
+	}},
 }
 
-// Keys are scoped to a group. Assigning the first unused letter makes every
-type leaderShortcut struct{ key, name, icon string }
-
-var leaderShortcuts = []leaderShortcut{
-	{" ", "model", "󰚩"}, {"h", "harness", "󰒓"}, {"l", "lang", "󰗊"},
-	{"n", "new", "󰐕"}, {"r", "resume", "󰁯"}, {"s", "settings", "󰒓"},
-	{"t", "thinking", "󰧑"}, {"k", "queue", "󰃭"}, {"i", "session", "󰋼"}, {"a", "login", "󰌆"}, {"w", "web", "󰖟"},
+// The previous tab shortcuts remain usable without taking a second slot in the menu.
+var legacyTabBindings = []leaderBinding{
+	{key: "f", name: "tabfork"}, {key: "n", name: "tabnew"}, {key: "l", name: "tabs"},
+	{key: "c", name: "tabclose"}, {key: "d", name: "tabdiff"},
 }
 
 func leaderText(lang, en, zh, ja string) string {
@@ -43,136 +69,155 @@ func leaderText(lang, en, zh, ja string) string {
 	}
 }
 
-// command labels contain the slash command followed by its localized description.
-func leaderDescription(label string) string {
-	label = strings.TrimSpace(label)
-	if strings.HasPrefix(label, "/") {
-		if i := strings.IndexAny(label, " \t"); i >= 0 {
-			return strings.TrimSpace(label[i:])
-		}
-		return strings.TrimPrefix(label, "/")
+func leaderKeyLabel(key string) string {
+	switch key {
+	case " ":
+		return "SPC"
+	case "\t":
+		return "Tab"
+	default:
+		return key
 	}
-	return label
-}
-func leaderMenu(all []Completion, group, lang string) []Completion {
-	if group != "" {
-		return leaderItems(all, group)
-	}
-	byName := map[string]Completion{}
-	for _, c := range all {
-		fields := strings.Fields(c.Value)
-		if len(fields) > 0 {
-			byName[strings.TrimPrefix(fields[0], "/")] = c
-		}
-	}
-	var out []Completion
-	for _, s := range leaderShortcuts {
-		if c, ok := byName[s.name]; ok {
-			label := leaderDescription(c.Label)
-			key := s.key
-			if key == " " {
-				key = "SPC"
-			}
-			out = append(out, Completion{Value: c.Value, Label: fmt.Sprintf("%s  %s  %s", key, s.icon, label)})
-		}
-	}
-	groups := []struct{ key, icon, en, zh, ja string }{
-		{"p", "󰓩", "Tabs", "标签页", "タブ"},
-		{"d", "󰍜", "History & sessions", "历史与会话", "履歴と会話"},
-		{"b", "󰘬", "Branches & context", "分支与上下文", "分岐とコンテキスト"},
-		{"f", "󰒓", "Tools & services", "工具与服务", "ツールとサービス"},
-		{"v", "󰸉", "Appearance & style", "外观与风格", "外観とスタイル"},
-		{"c", "󰭹", "Conversation", "对话内容", "会話内容"},
-		{"u", "󰋖", "Help & updates", "帮助与更新", "ヘルプと更新"},
-		{"q", "󰈆", "Quit", "退出", "終了"},
-	}
-	for _, g := range groups {
-		if len(leaderItems(all, g.key)) > 0 {
-			out = append(out, Completion{Value: g.key, Label: fmt.Sprintf("%s  %s  + %s", g.key, g.icon, leaderText(lang, g.en, g.zh, g.ja))})
-		}
-	}
-	return out
 }
 
-// displayed key actionable even when optional plugins alter the registry.
-func leaderItems(all []Completion, group string) []Completion {
-	if group == "" {
-		out := make([]Completion, 0, len(leaderGroups))
-		for _, g := range leaderGroups {
-			if len(leaderItems(all, g.key)) > 0 {
-				out = append(out, Completion{Value: g.key, Label: fmt.Sprintf("%s  %s  + %s", g.key, g.icon, g.label)})
+func leaderMenu(all []Completion, group, lang string) []Completion {
+	byName := make(map[string]Completion, len(all))
+	for _, c := range all {
+		name, _, _ := strings.Cut(strings.TrimSpace(c.Value), " ")
+		byName[strings.TrimPrefix(name, "/")] = c
+	}
+	items := func(bindings []leaderBinding) []Completion {
+		var out []Completion
+		for _, b := range bindings {
+			if c, ok := byName[b.name]; ok {
+				_, desc, _ := strings.Cut(strings.TrimSpace(c.Label), " ")
+				if desc = strings.TrimSpace(desc); desc == "" {
+					desc = b.name
+				}
+				prefix := leaderKeyLabel(b.key) + "  "
+				if b.icon != "" {
+					prefix += b.icon + "  "
+				}
+				c.Label = prefix + desc
+				out = append(out, c)
 			}
 		}
 		return out
 	}
-	var selected *leaderGroup
-	for i := range leaderGroups {
-		g := &leaderGroups[i]
-		if g.key == group {
-			selected = g
-		}
+	if group == "p" {
+		return items(legacyTabBindings)
 	}
-	if selected == nil {
-		return nil
+	if group == "v" {
+		group = "u"
 	}
-	byName := map[string]Completion{}
-	for _, c := range all {
-		fields := strings.Fields(c.Value)
-		if len(fields) == 0 {
-			continue
-		}
-		name := strings.TrimPrefix(fields[0], "/")
-		byName[name] = c
-	}
-	names := selected.commands
-	used := map[rune]bool{}
 	var out []Completion
-	for _, name := range names {
-		var key rune
-		if group == "p" {
-			key = map[string]rune{"tabfork": 'f', "tabnew": 'n', "tabs": 'l', "tabclose": 'c', "tabdiff": 'd'}[name]
-		} else if name == "clean" {
-			key = 'f' // Preserve the existing Space v f shortcut.
-		} else if name == "quit" {
-			key = 'q'
-		} else {
-			for _, r := range name {
-				if r >= 'a' && r <= 'z' && !used[r] {
-					key = r
-					break
-				}
-			}
+	if group == "" {
+		out = items(leaderShortcuts)
+	}
+	for _, g := range leaderGroups {
+		if g.key == group {
+			return items(g.bindings)
 		}
-		if key == 0 {
-			for r := 'a'; r <= 'z'; r++ {
-				if !used[r] {
-					key = r
-					break
-				}
-			}
+		if group == "" && len(items(g.bindings)) > 0 {
+			out = append(out, Completion{Value: g.key, Label: fmt.Sprintf("%s  %s  + %s", leaderKeyLabel(g.key), g.icon, leaderText(lang, g.en, g.zh, g.ja))})
 		}
-		if key == 0 {
-			continue
-		}
-		used[key] = true
-		c, ok := byName[name]
-		if !ok {
-			continue
-		}
-		label := leaderDescription(c.Label)
-		out = append(out, Completion{Value: c.Value, Label: fmt.Sprintf("%c  %s", key, label)})
 	}
 	return out
 }
 
 func leaderKey(items []Completion, text string) int {
-	if text == " " {
-		text = "SPC"
-	}
+	prefix := leaderKeyLabel(text) + "  "
 	for i, c := range items {
-		if strings.HasPrefix(c.Label, text+"  ") {
+		if strings.HasPrefix(c.Label, prefix) {
 			return i
 		}
 	}
 	return -1
+}
+
+type leaderState struct {
+	open     bool
+	group    string
+	selected int
+}
+
+func (e *Editor) hasLeaderMenu() bool {
+	return e.LeaderSuggestions != nil || e.Suggest != nil
+}
+
+func (m *leaderState) prepare(e *Editor, popup *screen, busy bool) {
+	lang := "en"
+	if e.MenuLanguage != nil {
+		lang = e.MenuLanguage()
+	}
+	var commands []Completion
+	if e.LeaderSuggestions != nil {
+		commands = e.LeaderSuggestions()
+	} else {
+		commands = e.Suggest("/")
+	}
+	popup.suggestions = leaderMenu(commands, m.group, lang)
+	m.selected = min(m.selected, max(0, len(popup.suggestions)-1))
+	popup.selected = m.selected
+	prefix := " SPC"
+	if m.group != "" {
+		prefix += " " + leaderKeyLabel(m.group)
+	}
+	popup.popupTitle = prefix + " · " + leaderText(lang, "Commands", "命令", "コマンド") + " "
+	if busy {
+		popup.popupTitle = " " + leaderText(lang, "Commands during generation", "生成期间命令", "生成中のコマンド") + " "
+	}
+}
+
+// handle returns a slash command only when the selected row is enabled.
+func (m *leaderState) handle(k key, text string, items []Completion) string {
+	choice := -1
+	switch k {
+	case 0x1b, 8, 127, 3:
+		if m.group != "" && k != 3 {
+			m.group, m.selected = "", 0
+		} else {
+			*m = leaderState{}
+		}
+	case keyUp:
+		m.selected = max(0, m.selected-1)
+	case keyDown:
+		m.selected = min(max(0, len(items)-1), m.selected+1)
+	case keyPageUp:
+		m.selected = max(0, m.selected-8)
+	case keyPageDown:
+		m.selected = min(max(0, len(items)-1), m.selected+8)
+	case '\r', '\n':
+		choice = m.selected
+	case '\t':
+		choice = leaderKey(items, "\t")
+	case keyText:
+		if m.group == "" {
+			switch text {
+			case "m":
+				text = " "
+			case "p":
+				if leaderKey(items, "\t") >= 0 {
+					m.group, m.selected = "p", 0
+				}
+				return ""
+			case "v":
+				if leaderKey(items, "u") >= 0 {
+					m.group, m.selected = "v", 0
+				}
+				return ""
+			}
+		}
+		choice = leaderKey(items, text)
+	}
+	if choice < 0 || choice >= len(items) || items[choice].Disabled {
+		return ""
+	}
+	value := items[choice].Value
+	if m.group == "" && !strings.HasPrefix(value, "/") {
+		m.group, m.selected = value, 0
+		return ""
+	}
+	*m = leaderState{}
+	return strings.TrimSpace(value)
 }

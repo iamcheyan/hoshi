@@ -451,6 +451,8 @@ func run(args []string, in *os.File, out, stderr io.Writer) (exitCode int) {
 		return 1
 	}
 	a.editor.Suggest = a.commandSuggestions
+	a.editor.LeaderSuggestions = a.leaderSuggestions
+	a.editor.MenuLanguage = func() string { return a.lang }
 	if interactive && outputIsFile && term.IsTerminal(int(outputFile.Fd())) && !tabDraft && !manageModels && !startup.selectsSession() && !startup.noSession && startup.name == "" && len(positionals) == 0 && os.Getenv("TERM") != "dumb" {
 		a.color = os.Getenv("NO_COLOR") == ""
 		a.editor.Color = a.color
@@ -718,8 +720,6 @@ func run(args []string, in *os.File, out, stderr io.Writer) (exitCode int) {
 	}
 	a.editor.ModalEditing = true
 	a.editor.ReadFile = a.readFile
-	a.editor.Suggest = a.commandSuggestions
-	a.editor.MenuLanguage = func() string { return a.lang }
 	a.editor.OnHotkey = a.handleHotkey
 	a.editor.BusyHotkey = func(k byte) bool {
 		_, handled := a.handleHotkey(k)
