@@ -232,7 +232,11 @@ func TestForkDraftTabsPTY(t *testing.T) {
 	p.waitScreen("back on task fork", func(s string) bool {
 		return strings.Contains(s, "fixture-fork-reply") && !strings.Contains(s, "historical-fork-first-prompt")
 	})
-	submit("resumed-task-tab-prompt")
+	// A replayed reply can be visible before the child accepts input.
+	p.keys("i")
+	p.typeText("resumed-task-tab-prompt")
+	p.waitText("resumed-task-tab-prompt")
+	p.keys("Enter")
 	awaitPrompt("resumed-task-tab-prompt", true)
 	if resumed := p.waitSession("resumed-task-tab-prompt"); resumed.Path != taskTab.Path {
 		t.Fatal("switched fork started another session")
