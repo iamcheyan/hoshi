@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/iamcheyan/hoshi/internal/store"
+	"github.com/iamcheyan/hoshi/internal/testutil"
 )
 
 func TestDeleteDuringIndexScanAndBusy(t *testing.T) {
@@ -82,7 +83,7 @@ func TestDeleteDuringIndexScanAndBusy(t *testing.T) {
 
 func TestDeleteNestedDuplicatePiSession(t *testing.T) {
 	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
-	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	testutil.CacheDir(t)
 	root := t.TempDir()
 	history := store.Store{Root: t.TempDir(), PiDir: filepath.Join(root, "nested"), Enabled: true}
 	session := history.New("Delete target", "model")
@@ -130,8 +131,7 @@ func TestDeleteNestedDuplicatePiSession(t *testing.T) {
 
 func TestDeleteReportsCacheCleanupFailure(t *testing.T) {
 	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
-	cacheRoot := t.TempDir()
-	t.Setenv("XDG_CACHE_HOME", cacheRoot)
+	cacheRoot := testutil.CacheDir(t)
 	history := store.Store{Root: t.TempDir(), PiDir: t.TempDir(), Enabled: true}
 	session := history.New("target", "model")
 	if err := history.State(&session); err != nil {
@@ -143,7 +143,13 @@ func TestDeleteReportsCacheCleanupFailure(t *testing.T) {
 	path := session.Pi.Path()
 	sum := sha256.Sum256([]byte(path))
 	cache := filepath.Join(cacheRoot, "hoshi", "resume-v1", hex.EncodeToString(sum[:])+".json")
-	if err := os.MkdirAll(cache, 0700); err != nil {
+	if _, ok := store.ResumeProjection(path); !ok {
+		t.Fatal("projection failed")
+	}
+	if err := os.Remove(cache); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(cache, 0700); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(cache, "block"), []byte("x"), 0600); err != nil {

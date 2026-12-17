@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/iamcheyan/hoshi/internal/fsutil"
 )
 
 const codexClientID = "app_EMoamEEZ73f0CkXaXp7hrann"
@@ -73,7 +75,7 @@ func writeCodexToken(state string, t CodexToken) error {
 }
 func writeOAuthToken(path string, t CodexToken) error {
 	d := filepath.Dir(path)
-	if e := os.MkdirAll(d, 0700); e != nil {
+	if e := fsutil.MkdirPrivate(d); e != nil {
 		return e
 	}
 	if e := os.Chmod(d, 0700); e != nil {
@@ -83,7 +85,7 @@ func writeOAuthToken(path string, t CodexToken) error {
 	if e != nil {
 		return e
 	}
-	f, e := os.CreateTemp(d, ".codex-*")
+	f, e := fsutil.PrivateTemp(d, ".codex-")
 	if e != nil {
 		return e
 	}
@@ -102,11 +104,11 @@ func writeOAuthToken(path string, t CodexToken) error {
 	if e != nil {
 		return e
 	}
-	return os.Rename(name, path)
+	return fsutil.Replace(name, path)
 }
 func lockCodexState(state string) (func(), error) {
 	dir := filepath.Dir(codexTokenPath(state))
-	if err := os.MkdirAll(dir, 0700); err != nil {
+	if err := fsutil.MkdirPrivate(dir); err != nil {
 		return nil, err
 	}
 	if err := os.Chmod(dir, 0700); err != nil {

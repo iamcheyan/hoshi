@@ -6,11 +6,13 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/iamcheyan/hoshi/internal/chat"
+	"github.com/iamcheyan/hoshi/internal/testutil"
 )
 
 const legacyID = "abc11100000000000000000000000000"
@@ -138,10 +140,14 @@ func TestNewSessionPersistsOnlyOnState(t *testing.T) {
 	if err != nil || got.Name != "pending" || got.Model != "" || len(got.Turns) != 0 {
 		t.Fatalf("new state: %+v %v", got, err)
 	}
-	assertMode(t, st.Root, 0700)
-	assertMode(t, filepath.Join(st.Root, sess.ID), 0700)
-	assertMode(t, filepath.Join(st.Root, sess.ID, "state.json"), 0600)
-	assertMode(t, filepath.Join(st.Root, sess.ID, ".lock"), 0600)
+	testutil.RequirePrivate(t, st.Root, true)
+	testutil.RequirePrivate(t, filepath.Join(st.Root, sess.ID), true)
+	testutil.RequirePrivate(t, filepath.Join(st.Root, sess.ID, "state.json"), false)
+	lock := filepath.Join(st.Root, sess.ID, ".lock")
+	if runtime.GOOS == "windows" {
+		lock = filepath.Join(st.Root, sess.ID+".lock")
+	}
+	testutil.RequirePrivate(t, lock, false)
 }
 
 func TestSecondTurnReadsExistingJSONL(t *testing.T) {
@@ -162,17 +168,6 @@ func mustNotExist(t *testing.T, path string) {
 	t.Helper()
 	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("%s should not exist: %v", path, err)
-	}
-}
-
-func assertMode(t *testing.T, path string, mode os.FileMode) {
-	t.Helper()
-	st, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if st.Mode().Perm() != mode {
-		t.Fatalf("mode of %s is %o, want %o", path, st.Mode().Perm(), mode)
 	}
 }
 

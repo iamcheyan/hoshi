@@ -193,7 +193,7 @@ func (e *Editor) selectItemsInline(title string, items []Choice, options, search
 	defer term.Restore(fd, state)
 	e.input.fd, e.input.alt = fd, false
 
-	width, height := terminalSize(fd)
+	width, height := e.Size()
 	if top, bottom := e.BodyRegion(); top > 0 && bottom >= top {
 		height = bottom - top + 1
 		if !quiet && e.InlineSelection == nil {
@@ -216,7 +216,7 @@ func (e *Editor) selectItemsInline(title string, items []Choice, options, search
 	docked := false
 	details := showDetails && panel && height >= 6 && !docked
 	if popup {
-		_, height = terminalSize(fd)
+		_, height = e.Size()
 	}
 	favoritesOnly := false
 	if menu.ToggleFavorite != nil {
@@ -252,7 +252,7 @@ func (e *Editor) selectItemsInline(title string, items []Choice, options, search
 		defer io.WriteString(e.out, "\x1b[?1006l\x1b[?1000l")
 	}
 	if popup {
-		popupScreen = screen{out: e.out, fd: fd, anchor: &e.anchor, color: e.Color, composer: e.ComposerRows, restore: e.RestoreFrame, restoreRegion: e.RestoreRegion, paintOverlay: e.PaintOverlay}
+		popupScreen = screen{out: e.out, fd: e.displayFD(), anchor: &e.anchor, color: e.Color, composer: e.ComposerRows, restore: e.RestoreFrame, restoreRegion: e.RestoreRegion, paintOverlay: e.PaintOverlay}
 		popupScreen.popupLarge = menu.Large
 		popupScreen.popupTitle = title
 		popupScreen.popupControls = menu.Controls
@@ -325,7 +325,7 @@ func (e *Editor) selectItemsInline(title string, items []Choice, options, search
 			if len(filtered) > 0 {
 				popupScreen.popupDetail = singleLine(ansi.Strip(items[filtered[selected]].Detail))
 			}
-			w, h := terminalSize(fd)
+			w, h := e.Size()
 			command := strings.TrimSpace(singleLine(ansi.Strip(e.MenuCommand)))
 			if query != "" {
 				command += " " + singleLine(ansi.Strip(query))
@@ -612,9 +612,8 @@ func (e *Editor) selectItemsInline(title string, items []Choice, options, search
 // The list temporarily takes the footer's place. Reserving those lines
 // leaves one composer row between the transcript and the menu.
 func (e *Editor) drawCommandMenu(query string, rows []string) error {
-	fd := int(e.in.Fd())
-	width, height := terminalSize(fd)
-	s := screen{out: e.out, fd: fd, anchor: &e.anchor, header: e.HeaderRows, composer: 1,
+	width, height := e.Size()
+	s := screen{out: e.out, fd: e.displayFD(), anchor: &e.anchor, header: e.HeaderRows, composer: 1,
 		bottom: func(int) []string { return rows }}
 	s.reserve(width, height)
 	if e.PaintBody != nil {

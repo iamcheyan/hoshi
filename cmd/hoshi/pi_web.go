@@ -18,8 +18,7 @@ import (
 // Pi stores sessions in a directory derived from the cwd's sanitized path.
 // Keep this helper for tests and known-project direct lookup.
 func piProjectRoot(home, cwd string) string {
-	name := "--" + strings.TrimPrefix(strings.ReplaceAll(filepath.Clean(cwd), string(filepath.Separator), "-"), "-") + "--"
-	return filepath.Join(home, ".pi", "agent", "sessions", name)
+	return pisession.DefaultDir(cwd, filepath.Join(home, ".pi", "agent"))
 }
 
 type piSessionHeader struct {
@@ -220,17 +219,21 @@ func loadPiSession(root, id string) (store.Session, error) {
 		if err != nil {
 			return store.Session{}, os.ErrNotExist
 		}
-		rel = filepath.FromSlash(string(decoded))
+		rel = string(decoded)
 		if filepath.Dir(rel) == "." && !strings.HasPrefix(rel, "nested-") {
 			return store.Session{}, os.ErrNotExist
 		}
 	} else if filepath.Base(id) != id {
 		return store.Session{}, os.ErrNotExist
 	}
-	if !fs.ValidPath(filepath.ToSlash(rel)) || !strings.HasSuffix(rel, ".jsonl") || filepath.IsAbs(rel) || strings.Contains(rel, "\\") {
+	if !fs.ValidPath(rel) || !strings.HasSuffix(rel, ".jsonl") || filepath.IsAbs(rel) || strings.Contains(rel, "\\") {
 		return store.Session{}, os.ErrNotExist
 	}
-	path := filepath.Join(root, rel)
+	local, err := filepath.Localize(rel)
+	if err != nil {
+		return store.Session{}, os.ErrNotExist
+	}
+	path := filepath.Join(root, local)
 	resolvedRoot, err := filepath.EvalSymlinks(root)
 	if err != nil {
 		return store.Session{}, os.ErrNotExist

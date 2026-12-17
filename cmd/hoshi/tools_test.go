@@ -18,6 +18,7 @@ import (
 	"github.com/iamcheyan/hoshi/internal/chat"
 	"github.com/iamcheyan/hoshi/internal/store"
 	"github.com/iamcheyan/hoshi/internal/terminal"
+	"github.com/iamcheyan/hoshi/internal/testutil"
 	"golang.org/x/image/bmp"
 	"golang.org/x/text/unicode/norm"
 )
@@ -38,6 +39,21 @@ func chdirTempWorkspace(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return resolved
+}
+
+func TestLocalFileURL(t *testing.T) {
+	for _, raw := range []string{"file://server/share/a.png", "file://user@localhost/a.png", "file://"} {
+		if _, ok := localFileURL(raw); ok {
+			t.Errorf("accepted %q", raw)
+		}
+	}
+	if runtime.GOOS == "windows" {
+		for _, raw := range []string{"file://C:/a%20b.png", "file:///C:/a%20b.png", "file://C:\\a b.png"} {
+			if path, ok := localFileURL(raw); !ok || path != "C:\\a b.png" {
+				t.Errorf("%q resolved to %q", raw, path)
+			}
+		}
+	}
 }
 
 func TestResolveToolPathUsesPiPathNormalization(t *testing.T) {
@@ -279,9 +295,7 @@ func TestWorkspaceToolsRejectSymlinkEscape(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(outside, "secret.txt"), []byte("private_token"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(filepath.Join(outside, "secret.txt"), "link.txt"); err != nil {
-		t.Fatal(err)
-	}
+	testutil.CheckSymlink(t, os.Symlink(filepath.Join(outside, "secret.txt"), "link.txt"))
 	if _, err := workspaceToolHandler(context.Background(), chat.ToolCall{Name: "read", Arguments: `{"path":"link.txt"}`}); err == nil {
 		t.Fatal("read followed symlink outside workspace")
 	}

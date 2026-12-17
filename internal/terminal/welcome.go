@@ -34,12 +34,12 @@ func (e *Editor) Welcome(page WelcomePage) (byte, int, error) {
 	defer fmt.Fprint(e.out, "\x1b[0m\x1b[?1049l\x1b[5 q\x1b[?25h")
 	var menu leaderState
 	sessionSelected := -1
-	popup := screen{out: io.Discard, fd: fd, color: e.Color, popupRight: true}
+	popup := screen{out: io.Discard, fd: e.displayFD(), color: e.Color, popupRight: true, popupTitle: " SPC · Commands "}
 	var previous []string
 	previousWidth := 0
 	var cursorVisible bool
 	for {
-		w, h := terminalSize(fd)
+		w, h := e.Size()
 		rows, visibleSessions, cursorRow, cursorColumn := welcomeRows(page, w, h, e.Color, sessionSelected)
 		bg := ""
 		if palette := theme.Current(); e.Color && palette.Background != "" {

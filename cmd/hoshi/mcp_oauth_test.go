@@ -18,11 +18,12 @@ import (
 	"time"
 
 	"github.com/gofrs/flock"
+	"github.com/iamcheyan/hoshi/internal/testutil"
 	"golang.org/x/oauth2"
 )
 
 func TestMCPOAuthPersistenceRefresh(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	testMCPConfigDir(t)
 	var refreshes int
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/token" {
@@ -63,10 +64,7 @@ func TestMCPOAuthPersistenceRefresh(t *testing.T) {
 	if json.Unmarshal(b, &saved) != nil || saved.Token.RefreshToken != "rotated" || refreshes != 1 {
 		t.Fatal("refresh was not persisted")
 	}
-	info, _ := os.Stat(path)
-	if info.Mode().Perm() != 0600 {
-		t.Fatalf("permissions: %v", info.Mode())
-	}
+	testutil.RequirePrivate(t, path, false)
 	other, _ := mcpOAuthPath(server.URL + "/other")
 	if other == path {
 		t.Fatal("endpoint sessions collide")
@@ -74,7 +72,7 @@ func TestMCPOAuthPersistenceRefresh(t *testing.T) {
 }
 
 func TestMCPOAuthLogin(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	testMCPConfigDir(t)
 	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
 	t.Setenv("HOSHI_TRUST_PROJECT_MCP", "0")
 	var base string

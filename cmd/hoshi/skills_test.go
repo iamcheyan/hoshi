@@ -13,7 +13,7 @@ import (
 func TestConfiguredSkillsAndDiagnostics(t *testing.T) {
 	home, root := t.TempDir(), t.TempDir()
 	agent := filepath.Join(home, "agent")
-	t.Setenv("HOME", home)
+	setTestHome(t, home)
 	t.Setenv("PI_CODING_AGENT_DIR", agent)
 	t.Setenv("HOSHI_TRUST_PROJECT_SKILLS", "")
 	put := func(path, text string) {
@@ -49,7 +49,7 @@ func TestConfiguredSkillsAndDiagnostics(t *testing.T) {
 func TestSkillExclusionsAndIncludes(t *testing.T) {
 	home, root := t.TempDir(), t.TempDir()
 	agent := filepath.Join(home, "agent")
-	t.Setenv("HOME", home)
+	setTestHome(t, home)
 	t.Setenv("PI_CODING_AGENT_DIR", agent)
 	t.Setenv("HOSHI_TRUST_PROJECT_SKILLS", "1")
 	put := func(path, text string) {
@@ -108,7 +108,7 @@ func TestSkillExclusionsAndIncludes(t *testing.T) {
 
 func TestSkillDispatchPreservesReadonly(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setTestHome(t, home)
 	t.Setenv("PI_CODING_AGENT_DIR", filepath.Join(home, "agent"))
 	t.Setenv("HOSHI_TRUST_PROJECT_SKILLS", "")
 	path := filepath.Join(home, ".agents/skills/demo/SKILL.md")
@@ -141,7 +141,7 @@ func TestSkillDispatchPreservesReadonly(t *testing.T) {
 func TestSkillsDiscoveryTrustAndPrompt(t *testing.T) {
 	root := t.TempDir()
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setTestHome(t, home)
 	t.Setenv("PI_CODING_AGENT_DIR", filepath.Join(home, "agent"))
 	t.Setenv("HOSHI_TRUST_PROJECT_SKILLS", "")
 	put := func(path, text string) {

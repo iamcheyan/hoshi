@@ -672,13 +672,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) (exitCode int) {
 	a.rememberStartupWithHarness(opt)
 	if f, ok := out.(*os.File); !startup.print && ok && term.IsTerminal(int(f.Fd())) && os.Getenv("TERM") != "dumb" {
 		a.color = os.Getenv("NO_COLOR") == ""
-		a.replySize = func() (int, int) {
-			width, height, _ := term.GetSize(int(f.Fd()))
-			if width <= 0 || height <= 0 {
-				return 80, 24
-			}
-			return width, height
-		}
+		a.replySize = a.editor.Size
 		width, _ := a.replySize()
 		a.markdown = newReplyRenderer(width)
 	}
@@ -2379,7 +2373,8 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	if a.printErrors == nil && result.Err == nil && result.StopReason == "max_tokens" {
 		a.line(a.tr("模型服务报告输出被截断，请继续提问以接续回答。", "The model service truncated the response. Ask to continue.", "モデルサービスが回答を打ち切りました。続きを依頼してください。"))
 	}
-	elapsed := time.Since(started)
+	// Zero denotes unknown duration in history. Fast replies can finish within a clock tick.
+	elapsed := max(time.Nanosecond, time.Since(started))
 	t := store.Turn{Model: turnModel, User: msg, Assistant: result.Text, Usage: result.Usage, Status: status, Timestamp: time.Now().UTC().Format(time.RFC3339Nano), ToolRounds: storeToolRounds(result.ToolTurns), Elapsed: elapsed}
 	if price, ok := a.modelPrice(t.Model); ok {
 		if cost, ok := chat.EstimateCost(price, t.Usage); ok {

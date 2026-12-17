@@ -15,8 +15,8 @@ func TestCleanModeWorkspacePersistence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.Chdir(old) })
 	root := t.TempDir()
+	t.Cleanup(func() { _ = os.Chdir(old) })
 	one := filepath.Join(root, "one")
 	two := filepath.Join(root, "two")
 	for _, p := range []string{one, two} {

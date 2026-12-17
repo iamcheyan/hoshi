@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/iamcheyan/hoshi/internal/fsutil"
 	pisession "github.com/iamcheyan/hoshi/internal/session"
 )
 
@@ -36,13 +37,13 @@ func resumeCachePath(path string) string {
 		return ""
 	}
 	dir := filepath.Join(root, "hoshi", "resume-v1")
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return ""
-	}
 	// Refuse shared or symlinked cache directories.
 	for _, p := range []string{filepath.Join(root, "hoshi"), dir} {
+		if err := fsutil.MkdirPrivate(p); err != nil {
+			return ""
+		}
 		info, err := os.Lstat(p)
-		if err != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 {
+		if err != nil || !info.IsDir() || !fsutil.IsPrivate(p, info) {
 			return ""
 		}
 	}
@@ -62,7 +63,7 @@ func resumeProjection(path string) (Session, bool) {
 	cache := resumeCachePath(path)
 	if cache != "" {
 		// Reject symlinks and excessively large/untrusted cache files.
-		if st, err := os.Lstat(cache); err == nil && st.Mode().IsRegular() && st.Mode().Perm()&0077 == 0 && st.Size() <= 64<<20 {
+		if st, err := os.Lstat(cache); err == nil && st.Mode().IsRegular() && fsutil.IsPrivate(cache, st) && st.Size() <= 64<<20 {
 			if data, err := os.ReadFile(cache); err == nil {
 				var c resumeCache
 				if json.Unmarshal(data, &c) == nil && c.Version == 2 && c.Size == info.Size() && c.Modified == info.ModTime().UnixNano() {
@@ -87,12 +88,12 @@ func resumeProjection(path string) (Session, bool) {
 	if err == nil && os.SameFile(info, after) && info.Size() == after.Size() && info.ModTime().Equal(after.ModTime()) && cache != "" {
 		c := resumeCache{Version: 2, Size: info.Size(), Modified: info.ModTime().UnixNano(), View: projection}
 		if data, err := json.Marshal(c); err == nil {
-			if f, err := os.CreateTemp(filepath.Dir(cache), ".resume-*"); err == nil {
+			if f, err := fsutil.PrivateTemp(filepath.Dir(cache), ".resume-"); err == nil {
 				name := f.Name()
 				if _, err = f.Write(data); err == nil {
 					err = f.Close()
 					if err == nil {
-						_ = os.Rename(name, cache)
+						_ = fsutil.Replace(name, cache)
 					}
 				} else {
 					_ = f.Close()
@@ -119,7 +120,7 @@ func ResumeSummary(path string) (Session, bool) {
 	}
 	cache := resumeCachePath(path)
 	if cache != "" {
-		if st, err := os.Lstat(cache); err == nil && st.Mode().IsRegular() && st.Mode().Perm()&0077 == 0 && st.Size() <= 64<<20 {
+		if st, err := os.Lstat(cache); err == nil && st.Mode().IsRegular() && fsutil.IsPrivate(cache, st) && st.Size() <= 64<<20 {
 			if data, err := os.ReadFile(cache); err == nil {
 				var c struct {
 					Version        int

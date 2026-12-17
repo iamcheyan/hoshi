@@ -57,13 +57,13 @@ func (e *Editor) confirm(ctx context.Context, label, prompt, challenge string) (
 		defer e.ApprovalNotice("", "")
 	}
 
-	s := screen{out: e.out, fd: fd, anchor: &e.anchor, color: e.Color, composer: e.ComposerRows, restore: e.RestoreFrame, restoreRegion: e.RestoreRegion, paintOverlay: e.PaintOverlay, popupTitle: " Permission · ↑↓ PgUp/PgDn "}
+	s := screen{out: e.out, fd: e.displayFD(), anchor: &e.anchor, color: e.Color, composer: e.ComposerRows, restore: e.RestoreFrame, restoreRegion: e.RestoreRegion, paintOverlay: e.PaintOverlay, popupTitle: " Permission · ↑↓ PgUp/PgDn "}
 	defer func() { _ = s.clearPopup(); e.PaintBottom() }()
 	selected := 0
 	matched := 0
 	escape := ""
 	for {
-		width, height := terminalSize(fd)
+		width, height := e.Size()
 		// The border, padding and selection marker reserve six columns.
 		lines := wrapConfirmLabel(prompt+"\n"+label, max(1, min(72, width-2)-6))
 		s.suggestions = make([]Completion, len(lines))
