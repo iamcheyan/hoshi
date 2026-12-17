@@ -73,6 +73,13 @@ func piAssistantMessage(req Request, result Result) pimsg.Message {
 	}
 	if usage := result.Usage; usage != nil {
 		message.Usage = &pimsg.Usage{Input: usage.UncachedInput(), Output: usage.OutputTokens, CacheRead: usage.CacheReadTokens, CacheWrite: usage.CacheWriteTokens, CacheWrite1h: usage.CacheWrite1hTokens, TotalTokens: usage.TotalTokens}
+		if req.Price != nil {
+			message.Usage.Cost, _ = RequestCost(*req.Price, usage)
+		} else if req.Provider == "bedrock" || req.Provider == "amazon-bedrock" || req.API == "bedrock-converse-stream" {
+			if p, ok := BedrockPrice(req.Model); ok {
+				message.Usage.Cost, _ = RequestCost(p, usage)
+			}
+		}
 	}
 	if len(result.AssistantBlocks) > 0 {
 		blocks := append([]pimsg.Content(nil), result.AssistantBlocks...)

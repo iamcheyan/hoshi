@@ -189,7 +189,11 @@ func footerStats(f Footer) string {
 		}
 	}
 	if f.Cost != nil {
-		parts = append(parts, fmt.Sprintf("$%.3f", *f.Cost))
+		if *f.Cost > 0 && *f.Cost < 0.001 {
+			parts = append(parts, fmt.Sprintf("$%.6f", *f.Cost))
+		} else {
+			parts = append(parts, fmt.Sprintf("$%.3f", *f.Cost))
+		}
 	}
 	return strings.Join(parts, " ")
 }

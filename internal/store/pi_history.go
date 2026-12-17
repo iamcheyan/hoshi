@@ -89,6 +89,20 @@ func PiSessionView(manager *pisession.Manager) Session {
 				if turn.Usage == nil {
 					turn.Usage = &chat.Usage{}
 				}
+				// Preserve Pi's per-request cost. Older Hoshi records wrote zero
+				// even for billable requests; estimate those before summing rounds.
+				cost := usage.Cost.Total
+				if cost == 0 && (message.Provider == "bedrock" || message.Provider == "amazon-bedrock" || message.API == "bedrock-converse-stream") {
+					if price, ok := chat.BedrockPrice(message.Model); ok {
+						cost, _ = chat.EstimateCost(price, &chat.Usage{InputTokens: usage.Input, OutputTokens: usage.Output, CacheReadTokens: usage.CacheRead, CacheWriteTokens: usage.CacheWrite, CacheWrite1hTokens: usage.CacheWrite1h})
+					}
+				}
+				if cost > 0 {
+					if turn.EstimatedCost == nil {
+						turn.EstimatedCost = new(float64)
+					}
+					*turn.EstimatedCost += cost
+				}
 				turn.Usage.InputTokens += usage.Input
 				turn.Usage.OutputTokens += usage.Output
 				turn.Usage.CacheReadTokens += usage.CacheRead

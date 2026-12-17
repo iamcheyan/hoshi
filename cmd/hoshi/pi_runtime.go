@@ -36,7 +36,7 @@ func piProviderAPI(provider string) string {
 		return "openai-responses"
 	case "anthropic":
 		return "anthropic-messages"
-	case "bedrock":
+	case "bedrock", "amazon-bedrock":
 		return "bedrock-converse-stream"
 	default:
 		return "openai-completions"

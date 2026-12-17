@@ -101,6 +101,7 @@ type ToolTurn struct {
 }
 
 type Request struct {
+	Price               *ModelPrice `json:"-"`
 	BlockImages         bool
 	ImageUnsupported    bool
 	Model, Text, System string

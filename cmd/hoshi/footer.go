@@ -16,7 +16,15 @@ import (
 )
 
 func (a *app) footerLines(width int) []string {
-	line := terminal.RenderStatusBar(a.footerView(), width)
+	view := a.footerView()
+	// Like Pi, show cumulative spend in the bar, not just the last call.
+	if a.cfg.Provider == "bedrock" {
+		_, total, _, unpriced := a.sessionUsage()
+		if unpriced < len(a.session.Turns) {
+			view.Cost = &total
+		}
+	}
+	line := terminal.RenderStatusBar(view, width)
 	if line == "" {
 		return nil
 	}

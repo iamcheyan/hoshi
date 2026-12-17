@@ -1631,6 +1631,11 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		req.MaxOutput = maxOutput
 		req.Provider = piProviderForSettings(a.cfg)
 		req.API = piProviderAPI(req.Provider)
+		if a.cfg.Provider == "bedrock" {
+			if p, ok := a.modelPrice(turnModel); ok {
+				req.Price = &p
+			}
+		}
 		conversation = a.piConversation()
 		conversation.Bind(&req)
 		maintainContext := func(ctx context.Context) error {

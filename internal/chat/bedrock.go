@@ -410,7 +410,12 @@ func (b *Bedrock) sendOnce(ctx context.Context, req Request, onText func(string)
 				}
 			case *types.ConverseStreamOutputMemberMetadata:
 				if u := e.Value.Usage; u != nil {
-					if usage := readUsage(u.InputTokens, u.OutputTokens, u.TotalTokens); usage != nil {
+					// Some streams omit totalTokens even when the billable buckets are present.
+					total := u.TotalTokens
+					if total == nil && u.InputTokens != nil && u.OutputTokens != nil {
+						total = aws.Int32(*u.InputTokens + *u.OutputTokens)
+					}
+					if usage := readUsage(u.InputTokens, u.OutputTokens, total); usage != nil {
 						if u.CacheReadInputTokens != nil {
 							usage.CacheReadTokens = max(0, int(*u.CacheReadInputTokens))
 						}
