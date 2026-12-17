@@ -170,6 +170,21 @@ func run(args []string, in *os.File, out, stderr io.Writer) (exitCode int) {
 		fmt.Fprintln(stderr, err)
 		return 2
 	}
+	// Pi-style provider/model selects the backend before defaults and saved
+	// sessions are applied. Only split known Bedrock prefixes, not arbitrary
+	// OpenAI-compatible IDs or the resource portion of an AWS ARN.
+	if strings.EqualFold(opt.Provider, "amazon-bedrock") {
+		opt.Provider = "bedrock"
+	}
+	prefix, id, qualified := strings.Cut(strings.TrimSpace(opt.Model), "/")
+	bedrockModel := qualified && (strings.EqualFold(prefix, "amazon-bedrock") || strings.EqualFold(prefix, "bedrock"))
+	if bedrockModel {
+		if strings.TrimSpace(id) == "" || (opt.Provider != "" && opt.Provider != "bedrock") || opt.Endpoint != "" {
+			fmt.Fprintln(stderr, "Bedrock model requires a nonempty ID, --provider bedrock or no provider flag, and no --endpoint")
+			return 2
+		}
+		opt.Provider, opt.Model = "bedrock", strings.TrimSpace(id)
+	}
 	phase = time.Now()
 	cfg, err := store.Load(opt)
 	diag.Result("config.load", phase, err)
@@ -431,6 +446,10 @@ func run(args []string, in *os.File, out, stderr io.Writer) (exitCode int) {
 		if hostErr != nil {
 			fmt.Fprintln(stderr, clean(hostErr.Error()))
 			return 1
+		}
+		// Draft and restarted children can replace --model with a bare ID.
+		if bedrockModel {
+			hostArgs = append(hostArgs, "--provider", opt.Provider)
 		}
 		if startup.sessionDir == "" && h.PiDir != hoshiSessionDirForTab(cwd) {
 			hostArgs = append(hostArgs, "--session-dir", h.PiDir)
