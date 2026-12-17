@@ -165,4 +165,18 @@ func TestTabRecoveryDoesNotReplayStartupModelFlags(t *testing.T) {
 	})
 	prompt("after retry")
 	expect("A", "model-b")
+	send("M-q")
+	waitForTestWindowExit(t, run)
+}
+
+func waitForTestWindowExit(t *testing.T, run func(...string) ([]byte, error)) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(40 * time.Millisecond) {
+		if _, err := run("list-sessions"); err != nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("test window did not exit")
+		}
+	}
 }

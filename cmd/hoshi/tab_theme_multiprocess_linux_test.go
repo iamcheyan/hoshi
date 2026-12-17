@@ -230,4 +230,6 @@ func TestTabThemeAcrossProcesses(t *testing.T) {
 		t.Fatalf("control leaked into model request: %s", body)
 	case <-time.After(400 * time.Millisecond):
 	}
+	keys("M-q")
+	waitForTestWindowExit(t, run)
 }

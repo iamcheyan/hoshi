@@ -232,8 +232,11 @@ func TestForkDraftTabsPTY(t *testing.T) {
 	p.waitScreen("back on task fork", func(s string) bool {
 		return strings.Contains(s, "fixture-fork-reply") && !strings.Contains(s, "historical-fork-first-prompt")
 	})
-	// A replayed reply can be visible before the child accepts input.
-	p.keys("i")
+	// A replayed reply can appear before the reader owns input. Verify the
+	// active reader with a reversible action before typing the next prompt.
+	p.keys("Space")
+	p.waitText("SPC · Commands")
+	p.keys("Escape", "i")
 	p.typeText("resumed-task-tab-prompt")
 	p.waitText("resumed-task-tab-prompt")
 	p.keys("Enter")
