@@ -27,7 +27,7 @@ func (w *lockedOutput) Write(p []byte) (int, error) {
 func (w *lockedOutput) String() string { w.mu.Lock(); defer w.mu.Unlock(); return w.b.String() }
 func (w *lockedOutput) Len() int       { w.mu.Lock(); defer w.mu.Unlock(); return w.b.Len() }
 
-func TestFullscreenSelectorFlowsInlineAndLeavesTranscript(t *testing.T) {
+func TestFullscreenSelectorUsesPopup(t *testing.T) {
 	theme.Set("blue")
 	t.Cleanup(func() { theme.Set("default") })
 	master, err := unix.Open("/dev/ptmx", unix.O_RDWR|unix.O_NOCTTY, 0)
@@ -66,8 +66,8 @@ func TestFullscreenSelectorFlowsInlineAndLeavesTranscript(t *testing.T) {
 	if strings.Contains(plain, "[38;5;51m") || strings.Contains(plain, "[39m") || strings.Contains(plain, "[0▐") {
 		t.Fatalf("selector exposed or corrupted color sequences: %q", plain)
 	}
-	if strings.Contains(frame, "┌") || strings.Contains(frame, "└") || strings.Contains(frame, "╭") || strings.Contains(frame, "╰") {
-		t.Fatalf("selector should not draw a floating panel: %q", frame)
+	if !strings.Contains(frame, "╭") || !strings.Contains(frame, "╰") {
+		t.Fatalf("missing floating panel: %q", frame)
 	}
 	if !strings.Contains(plain, "Resume Session") || !strings.Contains(plain, "session-entry-0") {
 		t.Fatalf("inline selector missing title/options: %q", plain)
@@ -87,8 +87,8 @@ func TestFullscreenSelectorFlowsInlineAndLeavesTranscript(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("filter selection did not return")
 	}
-	if strings.Contains(out.String(), "RESTORED-CHAT") {
-		t.Fatal("selector restored over the retained transcript menu")
+	if !strings.Contains(out.String(), "RESTORED-CHAT") {
+		t.Fatal("popup did not restore the underlying chat")
 	}
 	if !strings.Contains(ansi.Strip(out.String()), "session-entry-2") {
 		t.Fatal("selected item is not retained in the transcript")

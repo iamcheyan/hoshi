@@ -60,14 +60,13 @@ func WithRightHint(label, hint string) string {
 // Select presents a keyboard-driven list using the same input buffer as Read.
 // Up/Down or Ctrl-P/Ctrl-N moves (wrapping at ends), typing filters options,
 // Backspace edits the filter, Enter accepts, Esc cancels,
-// and Ctrl-C/Ctrl-D cancels. The selector stays in transcript flow: it appends
-// one stable-height list and redraws only that block, then appends the outcome.
+// Interactive choices use a temporary popup, including before the composer exists.
 func (e *Editor) Select(title string, options []string, initial ...int) (int, error) {
 	items := make([]Choice, len(options))
 	for i, option := range options {
 		items[i] = Choice{Label: option}
 	}
-	return e.selectItemsInlineMode(title, items, true, false, MenuOptions{}, initial...)
+	return e.selectItemsInlineMode(title, items, true, true, MenuOptions{}, initial...)
 }
 
 // SelectSetup presents a centered popup before the chat composer is active.
@@ -104,8 +103,9 @@ func (e *Editor) SelectSessions(title string, items []Choice, initial ...int) (i
 }
 
 func (e *Editor) selectItemsInlineMode(title string, items []Choice, wrap, quiet bool, menu MenuOptions, initial ...int) (int, error) {
-	if quiet && e.anchor.active && e.MenuCommand != "" {
+	if quiet {
 		menu.Large = true
+		menu.Standalone = menu.Standalone || !e.anchor.active || e.MenuCommand == ""
 	}
 	e.MenuBackRequested = false
 	options := make([]string, len(items))
@@ -196,7 +196,7 @@ func (e *Editor) selectItemsInline(title string, items []Choice, options, search
 	width, height := terminalSize(fd)
 	if top, bottom := e.BodyRegion(); top > 0 && bottom >= top {
 		height = bottom - top + 1
-		if e.InlineSelection == nil {
+		if !quiet && e.InlineSelection == nil {
 			fmt.Fprintf(e.out, "\x1b[%d;1H", bottom)
 		}
 	}
@@ -210,7 +210,9 @@ func (e *Editor) selectItemsInline(title string, items []Choice, options, search
 		}
 	}
 	panel := quiet && height >= 4 && len(titleLines) == 1
-	popup := panel && (menu.Standalone || e.anchor.active && e.MenuCommand != "")
+	popup := quiet
+	title = strings.Join(titleLines, " · ")
+	explicitSearch := false
 	docked := false
 	details := showDetails && panel && height >= 6 && !docked
 	if popup {
@@ -315,6 +317,10 @@ func (e *Editor) selectItemsInline(title string, items []Choice, options, search
 			}
 			popupScreen.selected = selected
 			popupScreen.popupQuery = query
+			popupScreen.pickerKeys = query == "" && !explicitSearch
+			if explicitSearch {
+				popupScreen.popupQuery = "/" + query
+			}
 			popupScreen.popupDetail = ""
 			if len(filtered) > 0 {
 				popupScreen.popupDetail = singleLine(ansi.Strip(items[filtered[selected]].Detail))
@@ -471,6 +477,14 @@ func (e *Editor) selectItemsInline(title string, items []Choice, options, search
 			_ = finish("×")
 			return -1, err
 		}
+		if popup && k == keyText && popupScreen.pickerKeys {
+			if text == "/" {
+				explicitSearch = true
+				text = ""
+			} else if index := popupScreen.pickerIndex(text); index >= 0 && index < len(filtered) {
+				selected, k = index, '\r'
+			}
+		}
 		switch k {
 		case keyWheelUp, keyWheelDown:
 			if len(filtered) == 0 {
@@ -584,6 +598,9 @@ func (e *Editor) selectItemsInline(title string, items []Choice, options, search
 			_ = finish("×")
 			return -1, errors.New("selection canceled")
 		case 8, 127:
+			if query == "" {
+				explicitSearch = false
+			}
 			if query != "" {
 				_, size := utf8.DecodeLastRuneInString(query)
 				query = query[:len(query)-size]

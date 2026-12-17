@@ -55,6 +55,30 @@ func formatLargeColumns(values []string, widths []int) string {
 	return b.String()
 }
 
+// Keys follow the visible rows, not the underlying sorted or filtered data.
+const pickerAlphabet = "1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+func (s *screen) pickerLabel(row int) string {
+	if !s.pickerKeys || row < 0 || row >= len(pickerAlphabet) {
+		return ""
+	}
+	return "[" + pickerAlphabet[row:row+1] + "] "
+}
+
+func (s *screen) pickerIndex(text string) int {
+	if !s.pickerKeys || len(text) != 1 {
+		return -1
+	}
+	row := strings.IndexByte(pickerAlphabet, text[0])
+	if row < 0 || row >= s.popupContentHeight {
+		return -1
+	}
+	if row == 0 && s.popupPinFirst {
+		return 0
+	}
+	return s.popupScroll + row
+}
+
 // popupSearchRow is shared by all centered selection menus.
 func popupSearchRow(width int, border, query, hint string) string {
 	area := max(1, width-4)
@@ -120,7 +144,7 @@ func (s *screen) drawLargePopup(width, height int) error {
 		} else {
 			all = "[" + all + "]"
 		}
-		title = all + "  " + favorites + "  ←→"
+		title = strings.TrimSpace(title + "  " + all + "  " + favorites + "  ←→")
 	}
 	if s.popupCurrent != "" {
 		title += "  ·  " + s.popupCurrent
@@ -134,16 +158,20 @@ func (s *screen) drawLargePopup(width, height int) error {
 	if searchLines {
 		rows = append(rows, separator)
 	}
-	widths := largeColumnWidths(w - 6)
+	indent := "  "
+	if s.pickerKeys {
+		indent += "    "
+	}
+	widths := largeColumnWidths(w - 4 - len(indent))
 	if s.popupSessionColumns {
-		widths = sessionColumnWidths(w - 6)
+		widths = sessionColumnWidths(w - 4 - len(indent))
 	}
 	if len(s.popupHeaders) > 0 {
 		header := formatLargeColumns(s.popupHeaders, widths)
 		if s.popupSessionColumns && len(widths) == 1 && len(s.popupHeaders) > 1 {
 			header = formatLargeColumns(s.popupHeaders[1:], widths)
 		}
-		rows = append(rows, row("  "+header, false))
+		rows = append(rows, row(indent+header, false))
 	}
 	for i := 0; i < listHeight; i++ {
 		idx := s.popupScroll + i
@@ -155,6 +183,9 @@ func (s *screen) drawLargePopup(width, height int) error {
 			mark := "  "
 			if idx == s.selected {
 				mark = "› "
+			}
+			if idx < len(s.popupChoices) {
+				mark += s.pickerLabel(i)
 			}
 			text = mark + s.suggestions[idx].Label
 			if idx < len(s.popupChoices) {

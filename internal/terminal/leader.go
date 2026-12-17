@@ -34,7 +34,7 @@ var leaderGroups = []leaderGroup{
 		{key: "t", name: "tree"}, {key: "f", name: "fork"}, {key: "c", name: "clone"}, {key: "o", name: "compact"},
 	}},
 	{"f", "󰒓", "Tools & services", "工具与服务", "ツールとサービス", []leaderBinding{
-		{key: "i", name: "index"}, {key: "p", name: "plugins"}, {key: "w", name: "web"}, {key: "x", name: "xerj"},
+		{key: "i", name: "index"}, {key: "p", name: "plugins"}, {key: "w", name: "web"}, {key: "m", name: "mcp"}, {key: "r", name: "reload"}, {key: "x", name: "xerj"},
 	}},
 	{"u", "󰸉", "UI and options", "界面与选项", "UI とオプション", []leaderBinding{
 		{key: "t", name: "theme"}, {key: "E", name: "lang"}, {key: "f", name: "clean"},

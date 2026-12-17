@@ -4,16 +4,28 @@ package terminal
 
 import (
 	"golang.org/x/sys/unix"
+	"strings"
 	"testing"
 	"time"
 )
+
+func waitForModelPopup(t *testing.T, out *lockedOutput) {
+	t.Helper()
+	for stop := time.Now().Add(time.Second); !strings.Contains(out.String(), "Models"); {
+		if time.Now().After(stop) {
+			t.Fatal("missing model popup")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
 
 func TestModelFavoriteKeepsFilterAndSelection(t *testing.T) {
 	master, slave := openScrollPTY(t)
 	if err := unix.IoctlSetWinsize(int(slave.Fd()), unix.TIOCSWINSZ, &unix.Winsize{Row: 24, Col: 80}); err != nil {
 		t.Fatal(err)
 	}
-	e := New(slave, slave)
+	var out lockedOutput
+	e := New(slave, &out)
 	called := make(chan int, 1)
 	done := make(chan int, 1)
 	go func() {
@@ -25,7 +37,7 @@ func TestModelFavoriteKeepsFilterAndSelection(t *testing.T) {
 		}})
 		done <- selected
 	}()
-	waitForPTYSequence(t, master, "Models")
+	waitForModelPopup(t, &out)
 	if _, err := unix.Write(master, []byte("target\x06\r")); err != nil {
 		t.Fatal(err)
 	}
@@ -52,13 +64,14 @@ func TestModelTabsFilterAndRestoreSearch(t *testing.T) {
 	if err := unix.IoctlSetWinsize(int(slave.Fd()), unix.TIOCSWINSZ, &unix.Winsize{Row: 24, Col: 80}); err != nil {
 		t.Fatal(err)
 	}
-	e := New(slave, slave)
+	var out lockedOutput
+	e := New(slave, &out)
 	done := make(chan int, 1)
 	go func() {
 		i, _ := e.SelectMenu("Models", []Choice{{Label: "target unfavorited", Favoritable: true}, {Label: "target favorite", Favoritable: true, Favorite: true}, {Label: "other", Favoritable: true, Favorite: true}}, MenuOptions{Large: true, FavoriteTabs: [2]string{"All", "Favorites"}, ToggleFavorite: func(int, bool) error { return nil }})
 		done <- i
 	}()
-	waitForPTYSequence(t, master, "Models")
+	waitForModelPopup(t, &out)
 	if _, err := unix.Write(master, []byte("target\x1b[C\r")); err != nil {
 		t.Fatal(err)
 	}

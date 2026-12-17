@@ -69,6 +69,7 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 	menuQuery := ""
 	favoritesOnly := false
 	var menuFiltered []int
+	var explicitSearch bool
 	filterMenu := func() {
 		menuFiltered = nil
 		if menu == nil {
@@ -93,6 +94,7 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 		s.popupFavoriteTab = false
 		menuFiltered = nil
 		s.popupQuery = ""
+		s.pickerKeys, explicitSearch = false, false
 		s.popupLarge = false
 		s.popupChoices = nil
 		s.suggestions = nil
@@ -131,6 +133,10 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 				s.popupChoices = []Choice{{Label: "No matching models"}}
 			}
 			s.popupQuery = menuQuery
+			s.pickerKeys = menuQuery == "" && !explicitSearch
+			if explicitSearch {
+				s.popupQuery = "/" + menuQuery
+			}
 			s.popupSearchHint = "Search models or providers..."
 			s.popupLarge = true
 			s.popupTitle = "Switch model"
@@ -353,6 +359,14 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 				continue
 			}
 			if menu != nil {
+				if k == keyText && s.pickerKeys {
+					if text == "/" {
+						explicitSearch = true
+						text = ""
+					} else if index := s.pickerIndex(text); index >= 0 && index < len(menuFiltered) {
+						menuSelected, k = index, '\r'
+					}
+				}
 				switch k {
 				case '\t':
 					favoritesOnly = !favoritesOnly
@@ -377,6 +391,9 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 						menuSelected = (menuSelected + 1) % len(menuFiltered)
 					}
 				case 8, 127:
+					if menuQuery == "" {
+						explicitSearch = false
+					}
 					if query := []rune(menuQuery); len(query) > 0 {
 						menuQuery = string(query[:len(query)-1])
 						menuSelected = 0

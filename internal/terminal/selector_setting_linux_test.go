@@ -10,6 +10,64 @@ import (
 	"time"
 )
 
+func TestSetupAndNextPickerStayInPopup(t *testing.T) {
+	master, err := unix.Open("/dev/ptmx", unix.O_RDWR|unix.O_NOCTTY, 0)
+	if err != nil {
+		t.Skip(err)
+	}
+	defer unix.Close(master)
+	if err := unix.IoctlSetPointerInt(master, unix.TIOCSPTLCK, 0); err != nil {
+		t.Fatal(err)
+	}
+	n, err := unix.IoctlGetInt(master, unix.TIOCGPTN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slave, err := os.OpenFile("/dev/pts/"+itoa(n), os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer slave.Close()
+	var out lockedOutput
+	e := New(slave, &out)
+	for _, title := range []string{"Service", "Model", "Action"} {
+		start := len(out.String())
+		done := make(chan int, 1)
+		go func() {
+			var i int
+			switch title {
+			case "Service":
+				i, _ = e.SelectSetup(title, []string{"One", "Two"})
+			case "Model":
+				i, _ = e.SelectMenu(title, []Choice{{Label: "One"}, {Label: "Two"}}, MenuOptions{Large: true})
+			default:
+				i, _ = e.SelectSetting(title, []string{"One", "Two"})
+			}
+			done <- i
+		}()
+		for stop := time.Now().Add(time.Second); !strings.Contains(out.String()[start:], "Two"); {
+			if time.Now().After(stop) {
+				t.Fatal(title, "missing choices")
+			}
+			time.Sleep(time.Millisecond)
+		}
+		frame := out.String()[start:]
+		if !strings.Contains(frame, "╭") || !strings.Contains(frame, "[2]") {
+			t.Error(title, "missing popup border or key")
+		}
+		unix.Write(master, []byte("2"))
+		select {
+		case i := <-done:
+			if i != 1 {
+				t.Fatal(title, i)
+			}
+		case <-time.After(time.Second):
+			unix.Write(master, []byte("\x03"))
+			t.Fatal(title, "no direct selection")
+		}
+	}
+}
+
 func TestSettingSelectorDoesNotCommitOutcome(t *testing.T) {
 	master, err := unix.Open("/dev/ptmx", unix.O_RDWR|unix.O_NOCTTY, 0)
 	if err != nil {
@@ -46,10 +104,14 @@ func TestSettingSelectorDoesNotCommitOutcome(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() { _, err := e.SelectSetting("ECO", []string{"off", "on"}); done <- err }()
-	select {
-	case <-drawn:
-	case <-time.After(time.Second):
-		t.Fatal("picker not drawn")
+	for stop := time.Now().Add(time.Second); !strings.Contains(out.String(), "ECO"); {
+		if time.Now().After(stop) {
+			t.Fatal("picker not drawn")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if len(drawn) > 0 {
+		t.Fatal("picker leaked into transcript")
 	}
 	_, _ = unix.Write(master, []byte("\r"))
 	select {
@@ -134,11 +196,7 @@ func TestSessionPickerClearsOnAcceptAndCancel(t *testing.T) {
 				if strings.ContainsAny(frame, "✓×") {
 					t.Fatalf("unexpected committed result: %q", frame)
 				}
-				end := clearSelectorRows(5)
-				if inline {
-					end = "[cleared]"
-				}
-				if !strings.HasSuffix(frame, end) {
+				if !strings.Contains(frame, "╭") || !strings.HasSuffix(frame, "\x1b8") || strings.Contains(frame, "[cleared]") {
 					t.Fatalf("picker did not clear: %q", frame)
 				}
 			}
