@@ -87,6 +87,16 @@ func TestSharedTabFrontendAttachesWhileCreatingMainPTY(t *testing.T) {
 	}
 	p.waitText("draft-fixture")
 	p.keys("M-q")
+	// strace -f remains attached until the owner and its children exit.
+	// Wait for the traced session before TempDir removes their state.
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(40 * time.Millisecond) {
+		if _, err := p.run("list-sessions"); err != nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("traced workspace did not exit after quit")
+		}
+	}
 }
 
 func TestIndependentTabFrontendsPTY(t *testing.T) {
