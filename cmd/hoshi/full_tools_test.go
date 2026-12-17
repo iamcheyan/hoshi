@@ -61,7 +61,7 @@ func TestFullWriteCreatesParentsOverwritesAndAllowsOutside(t *testing.T) {
 			t.Fatalf("data=%q err=%v", data, err)
 		}
 	}
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	if _, err := callFullTool(context.Background(), "write", map[string]any{"path": "~/nested/test.txt", "content": "home"}); err != nil {
 		t.Fatal(err)
 	}
@@ -99,8 +99,12 @@ func TestFullEditOriginalMatchingAndPreservesUntouchedBytes(t *testing.T) {
 	if err := os.WriteFile("file", []byte(original), 0750); err != nil {
 		t.Fatal(err)
 	}
+	before, err := os.Stat("file")
+	if err != nil {
+		t.Fatal(err)
+	}
 	// First edit introduces the second edit's oldText. Both still match the original.
-	_, err := callFullTool(context.Background(), "edit", map[string]any{"path": "file", "edits": []map[string]string{
+	_, err = callFullTool(context.Background(), "edit", map[string]any{"path": "file", "edits": []map[string]string{
 		{"oldText": "gamma", "newText": "done"}, {"oldText": "alpha", "newText": "beta"},
 	}})
 	if err != nil {
@@ -110,8 +114,11 @@ func TestFullEditOriginalMatchingAndPreservesUntouchedBytes(t *testing.T) {
 	if string(data) != "\ufeffbeta\r\nbeta\r\ndone\r\n" {
 		t.Fatalf("unexpected content: %q", data)
 	}
-	st, _ := os.Stat("file")
-	if st.Mode().Perm() != 0750 {
+	st, err := os.Stat("file")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Mode().Perm() != before.Mode().Perm() {
 		t.Fatalf("mode changed: %v", st.Mode())
 	}
 }

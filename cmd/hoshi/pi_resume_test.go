@@ -18,7 +18,7 @@ func TestCurrentProjectPiSessionsFoundWhenWebSettingOff(t *testing.T) {
 	}
 	defer os.Chdir(old)
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setTestHome(t, home)
 	t.Setenv("PI_CODING_AGENT_DIR", filepath.Join(home, ".pi", "agent"))
 	piRoot := piProjectRoot(home, root)
 	if err := os.MkdirAll(piRoot, 0700); err != nil {

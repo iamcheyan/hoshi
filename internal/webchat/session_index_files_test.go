@@ -9,11 +9,12 @@ import (
 	"time"
 
 	"github.com/iamcheyan/hoshi/internal/store"
+	"github.com/iamcheyan/hoshi/internal/testutil"
 )
 
 func TestIndexRefreshesRealWorkspaceFiles(t *testing.T) {
 	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
-	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	testutil.CacheDir(t)
 	root := t.TempDir()
 	h := store.Store{Root: t.TempDir(), PiDir: filepath.Join(root, "project"), Enabled: true}
 	session := h.New("First", "model")

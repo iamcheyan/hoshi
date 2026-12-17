@@ -46,7 +46,7 @@ func TestSkillManagedPackageCaches(t *testing.T) {
 func TestSkillLocalPackagesAndWarnings(t *testing.T) {
 	home, project := t.TempDir(), t.TempDir()
 	agent := filepath.Join(home, "agent")
-	t.Setenv("HOME", home)
+	setTestHome(t, home)
 	t.Setenv("PI_CODING_AGENT_DIR", agent)
 	t.Setenv("HOSHI_TRUST_PROJECT_SKILLS", "1")
 	put := func(path, content string) {

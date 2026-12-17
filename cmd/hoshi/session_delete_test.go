@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/iamcheyan/hoshi/internal/store"
+	"github.com/iamcheyan/hoshi/internal/testutil"
 )
 
 func TestDeleteSelectedPiPath(t *testing.T) {
@@ -63,14 +64,19 @@ func TestDeleteSelectedPiPath(t *testing.T) {
 
 func TestDeleteCurrentSessionCacheWarning(t *testing.T) {
 	cwd := chdirProject(t)
-	cacheRoot := t.TempDir()
-	t.Setenv("XDG_CACHE_HOME", cacheRoot)
+	cacheRoot := testutil.CacheDir(t)
 	history := store.Store{PiDir: t.TempDir(), Enabled: true}
 	s := newScopedPiSession(t, history)
 	path := s.Pi.Path()
 	sum := sha256.Sum256([]byte(path))
 	cache := filepath.Join(cacheRoot, "hoshi", "resume-v1", hex.EncodeToString(sum[:])+".json")
-	if err := os.MkdirAll(cache, 0700); err != nil {
+	if _, ok := store.ResumeProjection(path); !ok {
+		t.Fatal("projection failed")
+	}
+	if err := os.Remove(cache); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(cache, 0700); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(cache, "block"), []byte("x"), 0600); err != nil {

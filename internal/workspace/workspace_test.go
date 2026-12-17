@@ -3,11 +3,15 @@ package workspace
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/iamcheyan/hoshi/internal/testutil"
 )
 
 func command(t *testing.T, dir string, args ...string) string {
@@ -45,18 +49,74 @@ func forkFixture(t *testing.T) (*Manager, Snapshot) {
 	return m, s
 }
 
-// interceptGit runs a script around real Git commands to reproduce races deterministically.
-func interceptGit(t *testing.T, script string) {
+// Run a copy of this test executable as git so the same race is exercised
+// on platforms with and without executable shell scripts.
+func TestMain(m *testing.M) {
+	if real := os.Getenv("HOSHI_TEST_REAL_GIT"); real != "" && len(os.Args) >= 4 && os.Args[1] == "-C" {
+		if err := interceptedGit(real, os.Args[2], os.Args[3:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+func interceptedGit(real, root string, args []string) error {
+	git := func(args ...string) *exec.Cmd {
+		cmd := exec.Command(real, append([]string{"-C", root}, args...)...)
+		cmd.Stderr = os.Stderr
+		return cmd
+	}
+	event := os.Getenv("HOSHI_TEST_GIT_EVENT")
+	if event == "fail-add" && len(args) >= 2 && args[0] == "worktree" && args[1] == "add" {
+		ref, err := git("for-each-ref", "--format=%(refname)", "refs/heads/hoshi").Output()
+		if err != nil {
+			return err
+		}
+		if err := git("update-ref", strings.TrimSpace(string(ref)), "HEAD").Run(); err != nil {
+			return err
+		}
+		return errors.New("simulated worktree add failure")
+	}
+	cmd := git(args...)
+	cmd.Stdout, cmd.Stdin = os.Stdout, os.Stdin
+	if err := cmd.Run(); err != nil {
+		return err
+	}
+	if event == "edit" && args[0] == "write-tree" {
+		return os.WriteFile(filepath.Join(root, "base"), []byte("edit\n"), 0644)
+	}
+	if event == "move" && len(args) >= 2 && args[0] == "worktree" && args[1] == "remove" {
+		return git("update-ref", os.Getenv("FORK_REF"), os.Getenv("NEW_HEAD"), os.Getenv("SNAPSHOT_HEAD")).Run()
+	}
+	return nil
+}
+
+func interceptGit(t *testing.T, event string) {
 	t.Helper()
-	realGit, err := exec.LookPath("git")
+	real, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(exe)
 	if err != nil {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "git"), []byte("#!/bin/sh\nset -eu\n"+script+"\nexec \"$REAL_GIT\" \"$@\"\n"), 0755); err != nil {
+	name := "git"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	if err := os.WriteFile(filepath.Join(dir, name), data, 0755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("REAL_GIT", realGit)
+	t.Setenv("HOSHI_TEST_REAL_GIT", real)
+	t.Setenv("HOSHI_TEST_GIT_EVENT", event)
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
@@ -66,12 +126,7 @@ func TestCreateRejectsChangingSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	interceptGit(t, `
-if [ "$3" = write-tree ]; then
-    "$REAL_GIT" "$@"
-    printf 'edit\n' > "$2/base"
-    exit 0
-fi`)
+	interceptGit(t, "edit")
 	if _, err := m.Create(context.Background()); err == nil || !strings.Contains(err.Error(), "source worktree changed") {
 		t.Fatalf("expected source change detection, got %v", err)
 	}
@@ -144,12 +199,7 @@ func TestFailedAddPreservesMovedBranch(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := command(t, root, "rev-parse", "HEAD")
-	interceptGit(t, `
-if [ "$3" = worktree ] && [ "$4" = add ]; then
-    ref=$("$REAL_GIT" -C "$2" for-each-ref --format='%(refname)' refs/heads/hoshi)
-    "$REAL_GIT" -C "$2" update-ref "$ref" HEAD
-    exit 1
-fi`)
+	interceptGit(t, "fail-add")
 	if _, err := m.Create(context.Background()); err == nil {
 		t.Fatal("Create succeeded despite failed add")
 	}
@@ -163,12 +213,7 @@ func TestBranchMovedDuringRemovalIsNotDeleted(t *testing.T) {
 	t.Setenv("NEW_HEAD", s.SourceHead)
 	t.Setenv("FORK_REF", "refs/heads/"+s.Branch)
 	t.Setenv("SNAPSHOT_HEAD", s.SnapshotCommit)
-	interceptGit(t, `
-if [ "$3" = worktree ] && [ "$4" = remove ]; then
-    "$REAL_GIT" "$@"
-    "$REAL_GIT" -C "$2" update-ref "$FORK_REF" "$NEW_HEAD" "$SNAPSHOT_HEAD"
-    exit 0
-fi`)
+	interceptGit(t, "move")
 	if err := m.Remove(context.Background(), s, true); err == nil {
 		t.Fatal("Remove deleted a branch that moved during removal")
 	}
@@ -229,7 +274,7 @@ func TestSnapshotInheritanceAndParentIsolation(t *testing.T) {
 		t.Fatalf("ignored file inherited: %v", e)
 	}
 	info, e := os.Stat(filepath.Join(s.Path, "base"))
-	if e != nil || info.Mode().Perm()&0111 == 0 {
+	if e != nil || runtime.GOOS != "windows" && info.Mode().Perm()&0111 == 0 {
 		t.Fatalf("executable bit lost: %v", e)
 	}
 	if e = m.Verify(context.Background(), s); e != nil {
@@ -259,11 +304,16 @@ func TestDiffGitPatch(t *testing.T) {
 	if err := os.WriteFile(target, []byte("outside contents"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	for name, dest := range map[string]string{"link": target, "dangling": "missing"} {
-		if err := os.Symlink(dest, filepath.Join(s.Path, name)); err != nil {
-			t.Fatal(err)
-		}
+	wantParts := []string{"GIT binary patch", "+unstaged"}
+	if runtime.GOOS != "windows" {
+		wantParts = append(wantParts, "new file mode 100755")
 	}
+	t.Run("symlink fixtures", func(t *testing.T) {
+		for name, dest := range map[string]string{"link": target, "dangling": "missing"} {
+			testutil.CheckSymlink(t, os.Symlink(dest, filepath.Join(s.Path, name)))
+		}
+		wantParts = append(wantParts, "new file mode 120000", "+"+filepath.ToSlash(target), "+missing")
+	})
 	if err := os.WriteFile(filepath.Join(s.Path, "binary"), []byte("a\x00b"), 0755); err != nil {
 		t.Fatal(err)
 	}
@@ -279,7 +329,7 @@ func TestDiffGitPatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"new file mode 120000", "+" + target, "+missing", "new file mode 100755", "GIT binary patch", "+unstaged"} {
+	for _, want := range wantParts {
 		if !strings.Contains(string(patch), want) {
 			t.Errorf("patch missing %q", want)
 		}
@@ -295,6 +345,9 @@ func TestDiffGitPatch(t *testing.T) {
 }
 
 func TestDiffSkipsFIFO(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires POSIX FIFO")
+	}
 	if _, err := exec.LookPath("mkfifo"); err != nil {
 		t.Skip("mkfifo unavailable")
 	}

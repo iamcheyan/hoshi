@@ -36,7 +36,7 @@ func TestTabAppReusesResolvedBasePiBackend(t *testing.T) {
 
 func TestTabAppResolvesNamedPiProviderFromRegistry(t *testing.T) {
 	configHome := t.TempDir()
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", configHome)
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	t.Setenv("TAB_TUZI_DUMMY_KEY", "dummy-local-key")

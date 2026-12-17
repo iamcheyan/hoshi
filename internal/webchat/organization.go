@@ -5,6 +5,8 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+
+	"github.com/iamcheyan/hoshi/internal/fsutil"
 )
 
 func (s *Server) loadOrganization() sessionOrganization {
@@ -65,7 +67,7 @@ func (s *Server) updateOrganization(update func(*sessionOrganization)) error {
 		err = closeErr
 	}
 	if err == nil {
-		err = os.Rename(name, filepath.Join(s.History.Root, "webchat-organization.json"))
+		err = fsutil.Replace(name, filepath.Join(s.History.Root, "webchat-organization.json"))
 	}
 	if err != nil {
 		_ = os.Remove(name)

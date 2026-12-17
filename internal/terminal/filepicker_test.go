@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -13,6 +14,9 @@ import (
 func TestFileChoicesAndSelection(t *testing.T) {
 	dir := t.TempDir()
 	for _, name := range []string{"sample.go", "日本語 file.txt", ".hidden", "bad\nname"} {
+		if runtime.GOOS == "windows" && strings.Contains(name, "\n") {
+			continue
+		}
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("data"), 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -22,7 +26,7 @@ func TestFileChoicesAndSelection(t *testing.T) {
 	}
 	query := dir + string(filepath.Separator)
 	choices, err := fileChoices(query)
-	want := []string{query + "sample.go", query + "sub/", query + "日本語 file.txt"}
+	want := []string{query + "sample.go", query + "sub" + string(filepath.Separator), query + "日本語 file.txt"}
 	if err != nil || !reflect.DeepEqual(choices, want) {
 		t.Fatalf("choices=%q err=%v", choices, err)
 	}

@@ -412,6 +412,7 @@ func TestThinkingConfigAndOverride(t *testing.T) {
 func TestLoadLegacyConfig(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", "relative-ignored")
 	state := filepath.Join(home, "state")
 	t.Setenv("XDG_STATE_HOME", state)

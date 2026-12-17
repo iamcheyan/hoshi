@@ -7,12 +7,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/iamcheyan/hoshi/internal/pimsg"
+	"github.com/iamcheyan/hoshi/internal/testutil"
 )
 
 func TestCodexPayload(t *testing.T) {
@@ -60,18 +61,13 @@ func TestCodexTokenPermissionsAndDelete(t *testing.T) {
 	if err := writeCodexToken(state, token); err != nil {
 		t.Fatal(err)
 	}
-	info, err := os.Stat(codexTokenPath(state))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if info.Mode().Perm() != 0600 {
-		t.Fatalf("mode %o", info.Mode().Perm())
-	}
+	testutil.RequirePrivate(t, codexTokenPath(state), false)
+	testutil.RequirePrivate(t, filepath.Dir(codexTokenPath(state)), true)
 	got, err := ReadCodexToken(state)
 	if err != nil || got.AccessToken != token.AccessToken {
 		t.Fatalf("%+v %v", got, err)
 	}
-	if err = DeleteCodexToken(state); err != nil {
+	if err := DeleteCodexToken(state); err != nil {
 		t.Fatal(err)
 	}
 }

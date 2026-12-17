@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+
+	"github.com/iamcheyan/hoshi/internal/testutil"
 )
 
 func TestStoreLifecycleAndRecovery(t *testing.T) {
@@ -13,9 +15,7 @@ func TestStoreLifecycleAndRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if mode := fileMode(t, filepath.Join(dir, ".hoshi", "tabstate")); mode != 0o700 {
-		t.Fatalf("state dir mode = %o", mode)
-	}
+	testutil.RequirePrivate(t, filepath.Join(dir, ".hoshi", "tabstate"), true)
 
 	tab := Tab{Name: "first", SessionPath: "/sessions/a", Worktree: filepath.Join(dir, "tree"), Branch: "feature/a", Status: StatusRunning}
 	if err := store.Add(&tab); err != nil {
@@ -125,13 +125,4 @@ func TestMissingWorktree(t *testing.T) {
 	if len(missing) != 1 || missing[0].ID != tab.ID {
 		t.Fatalf("missing worktree detection = %+v", missing)
 	}
-}
-
-func fileMode(t *testing.T, path string) os.FileMode {
-	t.Helper()
-	info, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return info.Mode().Perm()
 }

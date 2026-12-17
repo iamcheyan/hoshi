@@ -18,6 +18,12 @@ import (
 
 type testBackend struct{ requests []chat.Request }
 
+func setTestHome(t *testing.T, home string) {
+	t.Helper()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+}
+
 func TestFullscreenHeaderIsMinimalAndAligned(t *testing.T) {
 	a := &app{session: store.Session{Name: "Session title"}}
 	line := a.headerBar(96)
@@ -267,6 +273,7 @@ func TestOneShotInputModesAndLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer file.Close()
 	if _, err := file.WriteString("from stdin"); err != nil {
 		t.Fatal(err)
 	}
