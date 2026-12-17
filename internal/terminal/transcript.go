@@ -849,6 +849,17 @@ redraw:
 			menu.open = true
 			continue
 		}
+		if command := e.normalTabCommand(k, text, v.visual); command != "" {
+			pendingMotion = ""
+			if stop == nil {
+				e.ReaderCommand = command
+				return nil
+			}
+			if e.BusyCommand != nil {
+				e.BusyCommand(command)
+			}
+			continue
+		}
 		if handled := v.vimScroll(k, text, visible, &pendingMotion); handled {
 			v.cursorActive = true
 			v.messageActive = false

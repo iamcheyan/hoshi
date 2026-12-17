@@ -6,6 +6,28 @@ import (
 	"testing"
 )
 
+func TestNormalTabCommand(t *testing.T) {
+	for _, tc := range []struct {
+		enabled, visual bool
+		k               key
+		text, want      string
+	}{
+		{true, false, keyText, "H", "/tabprev"},
+		{true, false, keyText, "L", "/tabnext"},
+		{false, false, keyText, "H", ""},
+		{false, false, keyText, "L", ""},
+		{true, true, keyText, "H", ""},
+		{true, false, keyPaste, "H", ""},
+		{true, false, keyText, "h", ""},
+		{true, false, keyText, "HL", ""},
+	} {
+		e := Editor{TabNavigation: tc.enabled}
+		if got := e.normalTabCommand(tc.k, tc.text, tc.visual); got != tc.want {
+			t.Errorf("%+v: got %q", tc, got)
+		}
+	}
+}
+
 func TestVimScroll(t *testing.T) {
 	v := transcriptView{rows: strings.Split(strings.Repeat("abcd\n", 39)+"abcd", "\n"), row: 12, top: 10, preferred: 2, column: 2}
 	pending := ""

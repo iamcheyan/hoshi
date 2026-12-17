@@ -99,6 +99,8 @@ type Editor struct {
 	Complete func(current string) (replacement string, candidates []string)
 	// Suggest supplies live slash-command suggestions below the input.
 	Suggest func(current string) []Completion
+	// TabNavigation enables NORMAL-mode tab shortcuts when the tab host is active.
+	TabNavigation bool
 	// LeaderSuggestions includes unavailable commands so the menu keeps its layout.
 	LeaderSuggestions func() []Completion
 	// OnHotkey optionally handles Ctrl+O (15) tool output and Ctrl+T (20) live mode cycling

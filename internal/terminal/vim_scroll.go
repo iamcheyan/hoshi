@@ -9,6 +9,19 @@ import (
 	"github.com/rivo/uniseg"
 )
 
+func (e *Editor) normalTabCommand(k key, text string, visual bool) string {
+	if !e.TabNavigation || visual || k != keyText {
+		return ""
+	}
+	switch text {
+	case "H":
+		return "/tabprev"
+	case "L":
+		return "/tabnext"
+	}
+	return ""
+}
+
 // vimScroll handles viewport motions on rendered screen rows.
 func (v *transcriptView) vimScroll(k key, text string, height int, pending *string) bool {
 	if len(v.rows) == 0 {

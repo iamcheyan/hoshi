@@ -454,6 +454,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) (exitCode int) {
 		return 1
 	}
 	a.editor.Suggest = a.commandSuggestions
+	a.editor.TabNavigation = tabEnabled()
 	a.editor.LeaderSuggestions = a.leaderSuggestions
 	a.editor.MenuLanguage = func() string { return a.lang }
 	if interactive && outputIsFile && term.IsTerminal(int(outputFile.Fd())) && !tabDraft && !manageModels && !startup.selectsSession() && !startup.noSession && startup.name == "" && len(positionals) == 0 && os.Getenv("TERM") != "dumb" {
