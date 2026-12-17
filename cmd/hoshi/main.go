@@ -393,6 +393,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) (exitCode int) {
 		}
 	}()
 	defer a.releaseSessionWriter()
+	defer a.closeMCP()
 	a.session = h.New(a.tr("未命名", "Untitled", "無題"), model)
 	a.session.Cwd = a.cwd()
 	if startup.list {
@@ -938,6 +939,10 @@ type app struct {
 	branchAt         time.Time
 	indexMu          sync.Mutex
 	index            *codeIndex
+	mcpMu            sync.Mutex
+	mcp              *mcpManager
+	mcpKey           string
+	mcpSessionID     string
 	interactive      bool
 	downloads        *backgroundManager
 	notifications    []taskNotification
@@ -1616,21 +1621,15 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	}
 	type toolCapable interface{ SupportsTools() bool }
 	if backend, ok := a.backend.(toolCapable); ok && backend.SupportsTools() && a.toolsEnabled() && !plainGreeting {
+		const defaultMaxToolRounds = 64
+		req.MaxToolRounds = defaultMaxToolRounds
 		rag, web := a.ragAvailable(), a.webSearchAvailable()
-		if a.cfg.Harness == store.HarnessFull {
-			req.System = appendSystemInstruction(req.System, "You are a local coding assistant. Read the relevant lines and batch disjoint line edits using the latest revision. Correct failed edits using the returned code or a focused reread; do not repeat an unchanged request or bypass validation with shell scripts. Run formatting, diff checks, and tests separately.")
-			projectBudget := 0
-			if a.ecoActive() {
-				projectBudget = 3 << 10
-			}
-			req.System = appendSystemInstruction(req.System, projectContextPromptWithBudget(projectBudget))
-		}
+		fullMode := a.cfg.Harness == store.HarnessFull
 		req.Tools = slices.Clone(workspaceTools)
 		if a.cfg.PiDefaultToolsSet {
 			req.Tools = selectPiToolDefinitions(a.cfg)
-		} else if a.cfg.Harness == store.HarnessFull {
+		} else if fullMode {
 			req.Tools = append(req.Tools, fullTools...)
-			req.System = appendSystemInstruction(req.System, "Full harness is enabled. You may use write, edit, and shell when needed to fulfill the user's request.")
 		}
 		if !a.cfg.PiDefaultToolsSet {
 			req.Tools = append(req.Tools, subagentTool)
@@ -1645,25 +1644,25 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		if web {
 			req.Tools = append(req.Tools, webSearchTool)
 		}
-		if a.cfg.Harness != store.HarnessFull {
-			toolNames := make([]string, len(req.Tools))
-			for i, tool := range req.Tools {
-				toolNames[i] = tool.Name
-			}
-			projectBudget, topLevelLimit := 0, 32
-			if a.ecoActive() {
-				projectBudget = 3 << 10
-			}
-			if localModel {
-				topLevelLimit = 0
-			}
-			req.System = workspaceSystemPromptWithBudget(req.System, toolNames, rag, web, a.cfg.ReadOutside, projectBudget, topLevelLimit)
+		toolNames := make([]string, len(req.Tools))
+		for i, tool := range req.Tools {
+			toolNames[i] = tool.Name
+		}
+		projectBudget, topLevelLimit := 0, 32
+		if a.ecoActive() {
+			projectBudget = 3 << 10
+		}
+		if localModel {
+			topLevelLimit = 0
+		}
+		req.System = workspaceSystemPromptWithMode(req.System, toolNames, rag, web, a.cfg.ReadOutside, fullMode, projectBudget, topLevelLimit)
+		if fullMode && !a.cfg.PiDefaultToolsSet {
+			req.System = appendSystemInstruction(req.System, "Full harness is enabled. You may use write, edit, and shell when needed to fulfill the user's request.")
 		}
 		req.ToolRichHandlerWithUpdates = a.workspaceRichToolHandlerWithUpdates
 		if a.cfg.Harness == store.HarnessFull {
 			if configDir, err := os.UserConfigDir(); err == nil {
-				manager := loadMCP(ctx, filepath.Join(configDir, "hoshi", "mcp.json"), a.cwd(), a.problem)
-				defer manager.Close()
+				manager := a.ensureMCP(ctx, filepath.Join(configDir, "hoshi", "mcp.json"), a.cwd())
 				req.Tools = append(req.Tools, manager.definitions...)
 				req.AdditionalTools = manager.activeDefinitions
 				req.RestoreTools = manager.restoreTools
@@ -3386,6 +3385,9 @@ func (a *app) command(msg string) bool {
 				break
 			}
 			a.cfg.Harness = mode
+			if mode != store.HarnessFull {
+				a.closeMCP()
+			}
 		} else if len(args) != 0 {
 			a.line("Usage: /harness [chat|readonly|full]")
 			break

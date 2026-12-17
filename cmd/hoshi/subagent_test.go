@@ -62,7 +62,7 @@ func TestSubagentDispatchPermissionAndIsolation(t *testing.T) {
 			return chat.Result{Text: "parent summary", StopReason: "stop"}
 		}
 		childRequests++
-		if !strings.HasSuffix(req.Text, "child task") || req.Model != "m1" || req.MaxOutput != 700 || !req.SerialTools || req.Thinking != chat.ThinkingOff {
+		if !strings.HasSuffix(req.Text, "child task") || req.Model != "m1" || req.MaxOutput != 700 || req.SerialTools || req.Thinking != chat.ThinkingOff {
 			t.Fatalf("child request = %+v", req)
 		}
 		if strings.Contains(req.System, "private parent system") || len(req.Context)+len(req.History)+len(req.Images)+len(req.ToolTurns) != 0 ||

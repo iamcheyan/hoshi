@@ -11,11 +11,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"runtime"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -23,9 +21,12 @@ import (
 )
 
 const (
-	shellMaxBytes   = 50 * 1024
-	shellMaxLines   = 2000
-	shellMaxTimeout = 2147483.647
+	shellMaxBytes       = 50 * 1024
+	shellMaxLines       = 2000
+	shellMaxTimeout     = 2147483.647
+	shellDefaultTimeout = 5 * time.Minute
+	shellMaxSpoolBytes  = 10 << 20
+	shellMaxSpoolFiles  = 32
 )
 
 type editReplacement struct {
@@ -40,7 +41,7 @@ var fullTools = []chat.ToolDefinition{
 		"type": "object", "properties": map[string]any{"path": map[string]any{"type": "string"}, "content": map[string]any{"type": "string"}}, "required": []string{"path", "content"},
 	}},
 	{Name: "edit", Sequential: true, Description: "Edit a UTF-8 file atomically. Prefer numbered line edits with the latest revision from read or edit. Batch disjoint edits against that snapshot. Legacy oldText/newText must match uniquely.", Parameters: revisionEditSchema()},
-	{Name: "shell", Sequential: true, Description: "Execute a shell command in the current directory. Returns stdout/stderr and reports the exit status on failure. Output is limited to the last 2000 lines or 50 KiB. Full truncated output is saved to a temporary file. Optional timeout in seconds; no default timeout.", Parameters: map[string]any{
+	{Name: "shell", Sequential: true, Description: "Execute a shell command in the current directory. Returns stdout/stderr and reports the exit status on failure. Output is limited to the last 2000 lines or 50 KiB. Full truncated output (up to 10 MiB) is saved to a temporary file. Optional timeout in seconds; defaults to 300 seconds.", Parameters: map[string]any{
 		"type": "object", "properties": map[string]any{"command": map[string]any{"type": "string"}, "timeout": map[string]any{"type": "number", "exclusiveMinimum": 0, "maximum": shellMaxTimeout}}, "required": []string{"command"},
 	}},
 }
@@ -86,6 +87,30 @@ func fullToolHandlerWithLimits(ctx context.Context, call chat.ToolCall, approve 
 			}
 		}
 		return runEditTool(ctx, call.Arguments)
+	}
+	if call.Name == "write" {
+		obj, err := fullToolObject(call.Arguments)
+		if err != nil {
+			return chat.ToolOutput{}, err
+		}
+		path, err := fullToolPath(obj)
+		if err != nil {
+			return chat.ToolOutput{}, err
+		}
+		target, err := resolveAuthorizationPath(path)
+		if err != nil {
+			return chat.ToolOutput{}, err
+		}
+		ctx = context.WithValue(ctx, editTargetKey{}, target)
+		if approve != nil {
+			if err := approve(ctx, call); err != nil {
+				return chat.ToolOutput{}, err
+			}
+		}
+		if err := ctx.Err(); err != nil {
+			return chat.ToolOutput{}, err
+		}
+		return runWriteTool(ctx, call.Arguments)
 	}
 	if approve != nil {
 		if err := approve(ctx, call); err != nil {
@@ -162,21 +187,35 @@ func runWriteTool(ctx context.Context, raw string) (chat.ToolOutput, error) {
 	if err != nil {
 		return chat.ToolOutput{}, err
 	}
+	if strings.ContainsRune(content, 0) {
+		return chat.ToolOutput{}, errors.New("content must not contain NUL bytes")
+	}
 	fullMutationMu.Lock()
 	defer fullMutationMu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return chat.ToolOutput{}, err
 	}
+	target, err := resolveAuthorizationPath(path)
+	if err != nil {
+		return chat.ToolOutput{}, err
+	}
+	if approved, ok := ctx.Value(editTargetKey{}).(string); ok && approved != target {
+		return chat.ToolOutput{}, errEditRace
+	}
 	var before []byte
+	var beforeInfo os.FileInfo
 	existed, oversized := false, false
-	if st, err := os.Stat(path); err == nil {
+	mode := os.FileMode(0644)
+	if st, err := os.Stat(target); err == nil {
 		if !st.Mode().IsRegular() {
 			return chat.ToolOutput{}, errors.New("write requires a regular file")
 		}
+		beforeInfo = st
 		existed = true
+		mode = st.Mode().Perm()
 		oversized = st.Size() > 2<<20
 		if !oversized {
-			before, err = os.ReadFile(path)
+			before, err = os.ReadFile(target)
 			if err != nil {
 				return chat.ToolOutput{}, err
 			}
@@ -186,26 +225,82 @@ func runWriteTool(ctx context.Context, raw string) (chat.ToolOutput, error) {
 		return chat.ToolOutput{}, err
 	}
 	displayPath, _ := fullToolString(obj, "path")
+	rev := fileRevision(content)
 	if existed && !oversized && string(before) == content {
-		return chat.ToolOutput{Text: "No content changes in " + displayPath}, nil
+		return chat.ToolOutput{Text: fmt.Sprintf("No content changes in %s (revision: %s)", displayPath, rev)}, nil
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+	if existed {
+		// Verify write permission so atomic rename cannot bypass a read-only file.
+		writable, err := os.OpenFile(target, os.O_WRONLY, 0)
+		if err != nil {
+			return chat.ToolOutput{}, err
+		}
+		_ = writable.Close()
+	}
+	dir := filepath.Dir(target)
+	if err := os.MkdirAll(dir, 0755); err != nil {
 		return chat.ToolOutput{}, err
 	}
 	if err := ctx.Err(); err != nil {
 		return chat.ToolOutput{}, err
 	}
-	if err := os.WriteFile(path, []byte(content), 0666); err != nil {
+	tmp, err := os.CreateTemp(dir, ".hoshi-write-*")
+	if err != nil {
+		return chat.ToolOutput{}, err
+	}
+	tmpName := tmp.Name()
+	committed := false
+	defer func() {
+		_ = tmp.Close()
+		if !committed {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if _, err := tmp.WriteString(content); err != nil {
+		return chat.ToolOutput{}, err
+	}
+	if err := tmp.Chmod(mode); err != nil {
+		return chat.ToolOutput{}, err
+	}
+	if err := tmp.Sync(); err != nil {
+		return chat.ToolOutput{}, err
+	}
+	if err := tmp.Close(); err != nil {
 		return chat.ToolOutput{}, err
 	}
 	if err := ctx.Err(); err != nil {
 		return chat.ToolOutput{}, err
 	}
+	if rechecked, err := resolveAuthorizationPath(path); err != nil || rechecked != target {
+		return chat.ToolOutput{}, errEditRace
+	}
+	if !writeTargetUnchanged(target, existed, beforeInfo, before, oversized) {
+		return chat.ToolOutput{}, errEditRace
+	}
+	if err := os.Rename(tmpName, target); err != nil {
+		return chat.ToolOutput{}, err
+	}
+	committed = true
 	preview := "(diff omitted: previous file exceeds 2 MiB)"
 	if !oversized {
 		preview = fileChangeDiff(string(before), content, existed)
 	}
-	return chat.ToolOutput{Text: "Successfully wrote to " + displayPath, Preview: preview, Delta: &chat.FileDelta{Before: string(before), After: content, Created: !existed, Omitted: oversized}}, nil
+	return chat.ToolOutput{Text: fmt.Sprintf("Successfully wrote to %s (revision: %s)", displayPath, rev), Preview: preview, Delta: &chat.FileDelta{Before: string(before), After: content, Created: !existed, Omitted: oversized}}, nil
+}
+
+func writeTargetUnchanged(target string, existed bool, beforeInfo os.FileInfo, before []byte, oversized bool) bool {
+	current, err := os.Stat(target)
+	if !existed {
+		return errors.Is(err, os.ErrNotExist)
+	}
+	if err != nil || beforeInfo == nil || !os.SameFile(beforeInfo, current) || beforeInfo.Mode() != current.Mode() {
+		return false
+	}
+	if oversized {
+		return beforeInfo.Size() == current.Size() && beforeInfo.ModTime().Equal(current.ModTime())
+	}
+	data, err := os.ReadFile(target)
+	return err == nil && string(data) == string(before)
 }
 
 func applyEditReplacements(content string, replacements []editReplacement) string {
@@ -254,64 +349,127 @@ func parsePiEditArguments(obj map[string]json.RawMessage) ([]map[string]json.Raw
 	return edits, nil
 }
 
-// shellCapture retains bounded memory while spooling complete output to disk.
+var (
+	shellSpoolMu    sync.Mutex
+	shellSpoolFiles []string
+)
+
+func recordShellSpoolFile(path string) {
+	shellSpoolMu.Lock()
+	defer shellSpoolMu.Unlock()
+	shellSpoolFiles = append(shellSpoolFiles, path)
+	for len(shellSpoolFiles) > shellMaxSpoolFiles {
+		_ = os.Remove(shellSpoolFiles[0])
+		shellSpoolFiles = shellSpoolFiles[1:]
+	}
+}
+
+// shellCapture retains bounded memory while spooling output to disk up to shellMaxSpoolBytes.
 // exec serializes writes because stdout and stderr share this writer.
 type shellCapture struct {
-	mu        sync.Mutex
-	file      *os.File
-	tail      []byte
-	truncated bool
-	maxBytes  int
-	maxLines  int
+	mu             sync.Mutex
+	file           *os.File
+	tail           []byte
+	truncated      bool
+	spooled        int64
+	spoolTruncated bool
+	maxBytes       int
+	maxLines       int
 }
 
 func (c *shellCapture) Write(p []byte) (int, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.file != nil {
-		if _, err := c.file.Write(p); err != nil {
-			return 0, err
+	if c.file != nil && !c.spoolTruncated {
+		remaining := int64(shellMaxSpoolBytes) - c.spooled
+		if remaining <= 0 {
+			c.spoolTruncated = true
+		} else {
+			chunk := p
+			if int64(len(chunk)) > remaining {
+				chunk = chunk[:remaining]
+				c.spoolTruncated = true
+			}
+			if _, err := c.file.Write(chunk); err != nil {
+				return 0, err
+			}
+			c.spooled += int64(len(chunk))
 		}
 	}
-	c.tail = append(c.tail, p...)
 	maxBytes := c.maxBytes
 	if maxBytes <= 0 {
 		maxBytes = shellMaxBytes
 	}
-	if len(c.tail) > maxBytes {
-		c.tail = append([]byte(nil), c.tail[len(c.tail)-maxBytes:]...)
-		for len(c.tail) > 0 && !utf8.RuneStart(c.tail[0]) {
-			c.tail = c.tail[1:]
-		}
+	c.tail = append(c.tail, p...)
+	// Compact in place only when the buffer exceeds 2x maxBytes to avoid
+	// repeated allocations and line rescans on every small write.
+	if len(c.tail) > 2*maxBytes {
+		keep := maxBytes
+		copy(c.tail, c.tail[len(c.tail)-keep:])
+		c.tail = c.tail[:keep]
 		c.truncated = true
-	}
-	// A final newline terminates a line, it does not create another output line.
-	end := len(c.tail)
-	if end > 0 && c.tail[end-1] == '\n' {
-		end--
-	}
-	lines := 1
-	for i := end - 1; i >= 0; i-- {
-		if c.tail[i] == '\n' {
-			lines++
-			maxLines := c.maxLines
-			if maxLines <= 0 {
-				maxLines = shellMaxLines
-			}
-			if lines > maxLines {
-				c.tail = c.tail[i+1:]
-				c.truncated = true
-				break
-			}
-		}
 	}
 	return len(p), nil
 }
 
-func (c *shellCapture) snapshot() string {
+func trimShellTail(data []byte, maxBytes, maxLines int) ([]byte, bool) {
+	if maxBytes <= 0 {
+		maxBytes = shellMaxBytes
+	}
+	if maxLines <= 0 {
+		maxLines = shellMaxLines
+	}
+	truncated := false
+	if len(data) > maxBytes {
+		data = data[len(data)-maxBytes:]
+		for len(data) > 0 && !utf8.RuneStart(data[0]) {
+			data = data[1:]
+		}
+		truncated = true
+	}
+	// A final newline terminates a line, it does not create another output line.
+	end := len(data)
+	if end > 0 && data[end-1] == '\n' {
+		end--
+	}
+	lines := 1
+	for i := end - 1; i >= 0; i-- {
+		if data[i] == '\n' {
+			lines++
+			if lines > maxLines {
+				data = data[i+1:]
+				truncated = true
+				break
+			}
+		}
+	}
+	return data, truncated
+}
+
+func (c *shellCapture) snapshotWithLimit(maxBytes, maxLines int) (string, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return strings.ToValidUTF8(string(c.tail), "�")
+	trimmed, cut := trimShellTail(c.tail, maxBytes, maxLines)
+	if cut {
+		c.truncated = true
+	}
+	return strings.ToValidUTF8(string(trimmed), "\uFFFD"), c.truncated
+}
+
+func (c *shellCapture) snapshot() string {
+	text, _ := c.snapshotWithLimit(c.maxBytes, c.maxLines)
+	return text
+}
+
+func countCapturedLines(text string) int {
+	if text == "" {
+		return 0
+	}
+	count := strings.Count(text, "\n")
+	if !strings.HasSuffix(text, "\n") {
+		count++
+	}
+	return count
 }
 
 func runShellToolWithUpdates(ctx context.Context, raw string, update func(string)) (string, error) {
@@ -330,15 +488,17 @@ func runShellToolWithOutputLimits(ctx context.Context, raw string, update func(s
 	if strings.TrimSpace(command) == "" || strings.ContainsRune(command, 0) {
 		return "", errors.New("command must be non-empty and contain no NUL bytes")
 	}
+	timeout := shellDefaultTimeout
 	if rawTimeout, ok := obj["timeout"]; ok {
 		var seconds float64
 		if bytes.Equal(bytes.TrimSpace(rawTimeout), []byte("null")) || json.Unmarshal(rawTimeout, &seconds) != nil || math.IsNaN(seconds) || math.IsInf(seconds, 0) || seconds <= 0 || seconds > shellMaxTimeout {
 			return "", errors.New("timeout must be a positive number of seconds, at most 2147483.647")
 		}
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, max(time.Nanosecond, time.Duration(seconds*float64(time.Second))))
-		defer cancel()
+		timeout = max(time.Nanosecond, time.Duration(seconds*float64(time.Second)))
 	}
+	var cancel context.CancelFunc
+	ctx, cancel = context.WithTimeout(ctx, timeout)
+	defer cancel()
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -347,34 +507,24 @@ func runShellToolWithOutputLimits(ctx context.Context, raw string, update func(s
 		shell, argv = "cmd", []string{"/C", command}
 	}
 	cmd := exec.CommandContext(ctx, shell, argv...)
-	// Setpgid is Unix-only. Reflection keeps this file buildable on Windows.
-	if runtime.GOOS != "windows" {
-		cmd.SysProcAttr = &syscall.SysProcAttr{}
-		if field := reflect.ValueOf(cmd.SysProcAttr).Elem().FieldByName("Setpgid"); field.IsValid() {
-			field.SetBool(true)
-		}
-		cmd.Cancel = func() error {
-			group, err := os.FindProcess(-cmd.Process.Pid)
-			if err != nil {
-				return err
-			}
-			return group.Kill()
-		}
-	}
+	configureShellCommand(cmd)
 	cmd.WaitDelay = time.Second
 	file, err := os.CreateTemp("", "hoshi-shell-*.log")
 	if err != nil {
 		return "", err
 	}
 	capture := &shellCapture{file: file, maxBytes: outputBytes, maxLines: outputLines}
+	keepFile := false
 	defer func() {
 		file.Close()
-		if !capture.truncated {
+		if !keepFile {
 			os.Remove(file.Name())
+		} else {
+			recordShellSpoolFile(file.Name())
 		}
 	}()
-	stdout := &shellCapture{maxBytes: max(1, outputBytes/2), maxLines: max(1, outputLines/2)}
-	stderr := &shellCapture{maxBytes: max(1, outputBytes/2), maxLines: max(1, outputLines/2)}
+	stdout := &shellCapture{maxBytes: outputBytes, maxLines: outputLines}
+	stderr := &shellCapture{maxBytes: outputBytes, maxLines: outputLines}
 	cmd.Stdout = io.MultiWriter(capture, stdout)
 	cmd.Stderr = io.MultiWriter(capture, stderr)
 	stopUpdates := make(chan struct{})
@@ -402,27 +552,55 @@ func runShellToolWithOutputLimits(ctx context.Context, raw string, update func(s
 		<-updatesDone
 	}
 	closeErr := file.Close()
-	text := capture.snapshot()
+	text, truncated := capture.snapshotWithLimit(outputBytes, outputLines)
 	if runErr != nil {
-		streamText := func(stream *shellCapture) string {
-			result := stream.snapshot()
+		outFull, outCut := stdout.snapshotWithLimit(outputBytes, outputLines)
+		errFull, errCut := stderr.snapshotWithLimit(outputBytes, outputLines)
+		outBudget, errBudget := outputBytes, outputBytes
+		if len(outFull)+len(errFull) > outputBytes {
+			// Give stderr priority up to half the budget, then allocate any leftover to stdout.
+			errBudget = min(len(errFull), max(1, outputBytes/2))
+			outBudget = max(1, outputBytes-errBudget)
+			if len(outFull) < outBudget {
+				errBudget = max(errBudget, outputBytes-len(outFull))
+			}
+			outFull, outCut = stdout.snapshotWithLimit(outBudget, outputLines)
+			errFull, errCut = stderr.snapshotWithLimit(errBudget, outputLines)
+		}
+		outLines, errLines := countCapturedLines(outFull), countCapturedLines(errFull)
+		if outLines+errLines > max(1, outputLines-8) {
+			lineBudget := max(1, outputLines-8)
+			stderrLines := min(errLines, max(1, lineBudget/2))
+			stdoutLines := max(1, lineBudget-stderrLines)
+			if outLines < stdoutLines {
+				stderrLines = max(stderrLines, lineBudget-outLines)
+			}
+			outFull, outCut = stdout.snapshotWithLimit(outBudget, stdoutLines)
+			errFull, errCut = stderr.snapshotWithLimit(errBudget, stderrLines)
+		}
+		formatStream := func(result string, cut bool) string {
 			if result == "" {
 				return "(no output)"
 			}
-			if stream.truncated {
+			if cut {
 				return "[tail]\n" + result
 			}
 			return result
 		}
-		if stdout.truncated || stderr.truncated {
-			capture.truncated = true
+		if outCut || errCut {
+			truncated = true
 		}
-		text = "stdout:\n" + streamText(stdout) + "\nstderr:\n" + streamText(stderr)
+		text = "stdout:\n" + formatStream(outFull, outCut) + "\nstderr:\n" + formatStream(errFull, errCut)
 	} else if text == "" {
 		text = "(no output)"
 	}
-	if capture.truncated {
-		text += "\n[output truncated; Full output: " + file.Name() + "]"
+	if truncated {
+		keepFile = true
+		if capture.spoolTruncated {
+			text += "\n[output truncated; Full output (capped at 10 MiB): " + file.Name() + "]"
+		} else {
+			text += "\n[output truncated; Full output: " + file.Name() + "]"
+		}
 	}
 	if closeErr != nil {
 		return text, fmt.Errorf("saving shell output: %w", closeErr)

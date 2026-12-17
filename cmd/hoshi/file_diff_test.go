@@ -19,7 +19,7 @@ func TestFullToolsShowDiffOutsideGit(t *testing.T) {
 		return fullToolHandler(context.Background(), chat.ToolCall{Name: name, Arguments: string(raw)})
 	}
 	result, err := call("write", map[string]any{"path": path, "content": "alpha\nbeta\n"})
-	if err != nil || result.Text != "Successfully wrote to "+path || len(result.Details) != 0 || !strings.Contains(result.Preview, "(new file)") || !strings.Contains(result.Preview, "+alpha") || !strings.Contains(result.Preview, "+beta") {
+	if err != nil || !strings.HasPrefix(result.Text, "Successfully wrote to "+path+" (revision: ") || len(result.Details) != 0 || !strings.Contains(result.Preview, "(new file)") || !strings.Contains(result.Preview, "+alpha") || !strings.Contains(result.Preview, "+beta") {
 		t.Fatalf("new file diff: %+v %v", result, err)
 	}
 	result, err = call("edit", map[string]any{"path": path, "edits": []map[string]string{{"oldText": "beta", "newText": "gamma"}}})

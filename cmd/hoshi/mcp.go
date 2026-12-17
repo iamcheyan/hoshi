@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -226,6 +227,75 @@ func readMCPConfig(path, cwd string, report func(error)) mcpConfig {
 func loadMCP(ctx context.Context, path, cwd string, report func(error)) *mcpManager {
 	cfg := readMCPConfig(path, cwd, report)
 	return loadMCPConfig(ctx, cfg, cwd, report)
+}
+
+func mcpConfigFingerprint(userPath, cwd string) string {
+	h := sha256.New()
+	writePart := func(label string, data []byte) {
+		_, _ = fmt.Fprintf(h, "%s:%d:", label, len(data))
+		_, _ = h.Write(data)
+		_, _ = h.Write([]byte{0})
+	}
+	writeFile := func(label, path string) {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			writePart(label+":missing", nil)
+			return
+		}
+		writePart(label, data)
+	}
+	writePart("cwd", []byte(cwd))
+	writePart("trust", []byte(os.Getenv("HOSHI_TRUST_PROJECT_MCP")))
+	env := slices.Clone(os.Environ())
+	slices.Sort(env)
+	for _, entry := range env {
+		writePart("env", []byte(entry))
+	}
+	writeFile("pi", filepath.Join(pisession.AgentDir(), "mcp.json"))
+	writeFile("user", userPath)
+	if os.Getenv("HOSHI_TRUST_PROJECT_MCP") == "1" {
+		writeFile("project", filepath.Join(cwd, ".pi", "mcp.json"))
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func (a *app) ensureMCP(ctx context.Context, userPath, cwd string) *mcpManager {
+	key := mcpConfigFingerprint(userPath, cwd)
+	a.mcpMu.Lock()
+	defer a.mcpMu.Unlock()
+	if a.mcp != nil && a.mcpKey == key {
+		if a.mcpSessionID != a.session.ID {
+			a.mcp.resetActive()
+			a.mcpSessionID = a.session.ID
+		}
+		return a.mcp
+	}
+	if a.mcp != nil {
+		a.mcp.Close()
+		a.mcp = nil
+		a.mcpKey = ""
+		a.mcpSessionID = ""
+	}
+	manager := loadMCP(ctx, userPath, cwd, a.problem)
+	if ctx.Err() != nil {
+		manager.Close()
+		return manager
+	}
+	a.mcp = manager
+	a.mcpKey = key
+	a.mcpSessionID = a.session.ID
+	return manager
+}
+
+func (a *app) closeMCP() {
+	a.mcpMu.Lock()
+	defer a.mcpMu.Unlock()
+	if a.mcp != nil {
+		a.mcp.Close()
+		a.mcp = nil
+		a.mcpKey = ""
+		a.mcpSessionID = ""
+	}
 }
 
 func loadMCPConfig(ctx context.Context, cfg mcpConfig, cwd string, report func(error)) *mcpManager {

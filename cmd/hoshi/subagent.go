@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -15,7 +16,7 @@ import (
 
 const (
 	subagentTimeout       = time.Minute
-	subagentMaxRounds     = 4
+	subagentMaxRounds     = 6
 	subagentMaxCalls      = 12
 	subagentMaxTokens     = 1024
 	subagentMaxTaskBytes  = 8 << 10
@@ -27,7 +28,7 @@ const (
 var subagentTool = chat.ToolDefinition{
 	Name:        "subagent",
 	Description: "Delegate one self-contained read-only investigation and receive a summary. Include any context the child needs in the task.",
-	Sequential:  true,
+	Sequential:  false,
 	Parameters: map[string]any{
 		"type":                 "object",
 		"properties":           map[string]any{"task": map[string]any{"type": "string"}},
@@ -78,8 +79,8 @@ func (a *app) subagentHandler(parent chat.Request, tools []chat.ToolDefinition) 
 	// tool turns. No parent context, session hooks, or tool callbacks are copied.
 	child := chat.Request{
 		Model: parent.Model, Provider: parent.Provider, API: parent.API,
-		MaxOutput: maxOutput, Thinking: chat.ThinkingOff, SerialTools: true,
-		System: "Investigate the delegated task and return a concise summary with relevant file and line references.",
+		MaxOutput: maxOutput, MaxToolRounds: subagentMaxRounds - 1, Thinking: chat.ThinkingOff, SerialTools: false,
+		System: "Investigate the delegated task and return a concise summary with relevant file and line references. When multiple read-only lookups are needed, issue tool calls in parallel.",
 	}
 	// Keep execution permissions independent of the advertised schemas.
 	allowed := make(map[string]bool, len(tools))
@@ -93,6 +94,7 @@ func (a *app) subagentHandler(parent chat.Request, tools []chat.ToolDefinition) 
 		// This text-only dispatcher never acquires fullToolDispatchMu.
 		return workspaceToolHandlerWithLimits(ctx, call, limits)
 	}
+	var usageMu sync.Mutex
 	return func(ctx context.Context, call chat.ToolCall) (chat.ToolOutput, error) {
 		req := child
 		req.Tools = slices.Clone(tools)
@@ -110,7 +112,10 @@ func (a *app) subagentHandler(parent chat.Request, tools []chat.ToolDefinition) 
 			} else {
 				note = "price unavailable"
 			}
-			if _, appendErr := manager.AppendUsage(subagentTool.Name, provider, req.Model, record, note); appendErr != nil {
+			usageMu.Lock()
+			_, appendErr := manager.AppendUsage(subagentTool.Name, provider, req.Model, record, note)
+			usageMu.Unlock()
+			if appendErr != nil {
 				err = errors.Join(err, fmt.Errorf("record subagent usage: %w", appendErr))
 			}
 		}
@@ -172,6 +177,9 @@ func runSubagent(ctx context.Context, backend chat.Backend, req chat.Request, ra
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	req.Text = task
+	if req.MaxToolRounds <= 0 {
+		req.MaxToolRounds = subagentMaxRounds - 1
+	}
 	rounds, calls, remaining := 0, 0, subagentContextBytes
 	req.OnMessage = func(msg pimsg.Message) error {
 		if msg.Role == pimsg.RoleAssistant && msg.Usage != nil {

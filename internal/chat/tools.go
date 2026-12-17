@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -135,6 +136,7 @@ func runToolLoop(ctx context.Context, req Request, onText func(string), sendOnce
 	}
 	retryAttempt := 0
 	recoveryAttempted := false
+	toolRounds := 0
 	recoverContext := func(result Result) (bool, error) {
 		if recoveryAttempted || req.RecoverContext == nil || ctx.Err() != nil || (req.PreserveStream && onText != nil && result.Text != "") {
 			return false, nil
@@ -176,6 +178,17 @@ func runToolLoop(ctx context.Context, req Request, onText func(string), sendOnce
 			}
 		}
 		wireRequest := req
+		wrapUpTurn := req.MaxToolRounds > 0 && toolRounds >= req.MaxToolRounds
+		if wrapUpTurn {
+			wireRequest.Tools = nil
+			wireRequest.ToolChoice = ""
+			const wrapUpNote = "Tool call round limit reached. Do not call any more tools; provide your best summary or answer based on the information gathered so far."
+			if strings.TrimSpace(wireRequest.System) == "" {
+				wireRequest.System = wrapUpNote
+			} else {
+				wireRequest.System = strings.TrimSpace(wireRequest.System) + "\n\n" + wrapUpNote
+			}
+		}
 		if req.ProjectContext != nil {
 			wireRequest.Context = req.ProjectContext()
 			wireRequest.Text, wireRequest.Images = "", nil
@@ -231,6 +244,14 @@ func runToolLoop(ctx context.Context, req Request, onText func(string), sendOnce
 				continue
 			}
 		}
+		if wrapUpTurn && errors.Is(result.Err, errToolUse) {
+			if req.PrepareNextTurn != nil {
+				if err := req.PrepareNextTurn(ctx); err != nil {
+					return failed(err)
+				}
+			}
+			return failed(fmt.Errorf("tool round limit reached (%d rounds)", req.MaxToolRounds))
+		}
 		if result.Err != nil || result.StopReason == "error" || result.StopReason == "interrupted" || ctx.Err() != nil {
 			if gotUsage {
 				result.Usage = &total
@@ -270,6 +291,15 @@ func runToolLoop(ctx context.Context, req Request, onText func(string), sendOnce
 			req.ToolChoice = "auto"
 			continue
 		}
+		if wrapUpTurn && !truncatedTools {
+			if req.PrepareNextTurn != nil {
+				if err := req.PrepareNextTurn(ctx); err != nil {
+					return failed(err)
+				}
+			}
+			return failed(fmt.Errorf("tool round limit reached (%d rounds)", req.MaxToolRounds))
+		}
+		toolRounds++
 		turn := ToolTurn{
 			Text:            result.Text,
 			AssistantBlocks: piAssistantMessage(req, result).ContentBlocks(),

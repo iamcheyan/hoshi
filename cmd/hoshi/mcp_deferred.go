@@ -57,6 +57,12 @@ func (m *mcpManager) restoreTools(messages []pimsg.Message) {
 	}
 }
 
+func (m *mcpManager) resetActive() {
+	m.deferredMu.Lock()
+	defer m.deferredMu.Unlock()
+	clear(m.active)
+}
+
 func (m *mcpManager) activeDefinitions() []chat.ToolDefinition {
 	m.deferredMu.Lock()
 	defer m.deferredMu.Unlock()

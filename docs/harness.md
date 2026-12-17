@@ -6,8 +6,8 @@
 | --- | --- | --- |
 | 模式 | `chat`（无工具）、`readonly`（默认）、`full`（显式启用） | `full` 按启动 Hoshi 的用户权限运行；逐次确认不是沙箱。 |
 | 只读工具 | `ls`、`find`、`grep`、`read`，按配置提供语义搜索及联网搜索 | `readonly` 默认可读工作区外文件；`--no-read-outside` / `chat.read_outside=false` 可收紧范围。 |
-| 修改与执行 | `write`、`edit`、`shell` 只在 `full` 宣告/调度；修改串行化；shell 有超时、中断及输出上限 | shell 按 Pi 的内置工具方式直接执行，不逐条弹授权；工作区内写入直接执行，工作区外写入逐次确认。
-| 子代理 | 终端和 CLI 的模型可调用 `subagent` 委派一次只读调查 | 子代理使用独立的内存上下文，由 Go 调度器强制执行工具白名单、父请求权限和预算。 |
+| 修改与执行 | `write`、`edit`、`shell` 只在 `full` 宣告/调度；修改与 shell 串行化，纯只读批量调用可并发；shell 有默认超时（300 秒）、中断及输出/日志上限 | shell 按 Pi 的内置工具方式直接执行，不逐条弹授权；工作区内写入直接执行，工作区外写入逐次确认。 |
+| 子代理 | 终端和 CLI 的模型可并行调用 `subagent` 委派只读调查 | 子代理使用独立的内存上下文，由 Go 调度器强制执行工具白名单、父请求权限和预算；达到工具轮次上限时在最后一轮移除工具促使收敛总结。 |
 | 差异展示 | `write/edit` 用修改前后内容生成有界 diff，Git 仓库外也能用；新增行绿、删除行红、上下文灰，遵循 Pi 的工具 diff 配色 | 仅在工作树实现；改动成功后展示，不是事前审批。 |
 | 终端交互 | 工具调用/结果摘要、后台进度、会话编辑器、插件入口；`/resume` 默认合并当前项目的 Hoshi 会话和只读 Pi 会话 | Pi 会话不可由 Hoshi 写回；网页端 Pi 列表开关不影响终端 `/resume`。 |
 
@@ -33,7 +33,7 @@
 
 子代理使用当前模型和工作目录。子请求从委派任务开始，使用独立的内存上下文，父会话只接收摘要或错误。可用工具是父请求已启用的工具与 `ls`、`find`、`grep`、文本 `read` 的交集，沿用父请求的 `readOutside` 设置。调度器直接检查交集，子代理没有写入、Shell、Web 搜索、MCP 或递归委派入口。路径检查仍受上述文件系统 TOCTOU 限制。
 
-每次委派最多运行 60 秒、4 个模型轮次和 12 个子工具调用。每轮请求至多 1024 个输出 token，并沿用父请求更小的上限。委派任务和返回摘要各限 8 KiB，子请求累计消息内容限 48 KiB。取消父请求会取消子请求及其工具调用。
+每次委派最多运行 60 秒、6 个模型轮次和 12 个子工具调用（第 6 轮自动移除工具定义以促使收敛输出总结），子代理内部只读工具支持并行调用。每轮请求至多 1024 个输出 token，并沿用父请求更小的上限。委派任务和返回摘要各限 8 KiB，子请求累计消息内容限 48 KiB。取消父请求会取消子请求及其工具调用。
 
 ## 与 Pi Agent 的兼容范围
 
@@ -106,5 +106,15 @@ external writer can win that race. Atomic replacement relies on the operating
 system and filesystem's rename semantics. Basic permission bits are retained;
 atomic replacement creates a new inode and does not copy extended metadata.
 Shell results provide exit status on failure alongside bounded stdout and
-stderr. The per-turn file summary covers file tools with known before/after
-data. Arbitrary shell effects are outside that summary.
+stderr (sharing the total output budget), a 300-second default timeout unless
+overridden, a 10 MiB spool cap on truncated temporary logs with rolling cleanup,
+and process-tree termination on cancel/timeout. `write` uses same-directory
+atomic temporary file + rename (rejecting NUL bytes and preserving permissions)
+and returns the new file SHA-256 revision for immediate follow-up `edit` calls.
+Large text files over 32 MiB skip full-file hashing in `read` and stop early
+after the requested range; `grep` caps file size at 64 MiB and bounds fallback
+line reads. Main agent tool loops enforce a 64-round cap with a final wrap-up
+turn without tools, and `full` mode reuses MCP server connections across turns
+until configuration changes or the session exits. The per-turn file summary
+covers file tools with known before/after data. Arbitrary shell effects are
+outside that summary.

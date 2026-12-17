@@ -48,9 +48,12 @@ const (
 
 	grepDefaultLimit = 100
 
-	grepMaxFileBytes = 1 << 40
-	grepMaxLineChars = 500
-	grepMaxChars     = 50 << 10
+	grepMaxFileBytes     = 64 << 20
+	grepMaxScanLineBytes = 1 << 20
+	grepMaxLineChars     = 500
+	grepMaxChars         = 50 << 10
+
+	readMaxHashBytes = 32 << 20
 
 	projectContextMaxBytes = 6 << 10
 )
@@ -155,12 +158,20 @@ var workspaceTools = []chat.ToolDefinition{
 }
 
 func workspaceSystemPromptWithBudget(base string, availableTools []string, semantic, webSearch, readOutside bool, projectBudget, topLevelLimit int) string {
+	return workspaceSystemPromptWithMode(base, availableTools, semantic, webSearch, readOutside, false, projectBudget, topLevelLimit)
+}
+
+func workspaceSystemPromptWithMode(base string, availableTools []string, semantic, webSearch, readOutside, fullMode bool, projectBudget, topLevelLimit int) string {
 	cwd := "."
 	if dir, err := os.Getwd(); err == nil && dir != "" {
 		cwd = filepath.ToSlash(clean(dir))
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "You are a read-only local files assistant working from %s.\n", cwd)
+	if fullMode {
+		fmt.Fprintf(&b, "You are a local coding assistant working from %s.\n", cwd)
+	} else {
+		fmt.Fprintf(&b, "You are a read-only local files assistant working from %s.\n", cwd)
+	}
 	if topLevelLimit > 0 {
 		if top := workspaceTopLevel(topLevelLimit); top != "" {
 			fmt.Fprintf(&b, "Top-level entries: %s\n", top)
@@ -197,7 +208,11 @@ func workspaceSystemPromptWithBudget(base string, availableTools []string, seman
 	if readOutside {
 		b.WriteString(" You can also inspect other local directories read-only by passing an absolute path or a ~/ path. Do not claim files are unavailable without checking them.")
 	}
-	b.WriteString(" When multiple files or searches are needed, issue tool calls in parallel in a single turn. Never guess file contents. Do not claim to modify files. For general chat unrelated to files, answer directly without calling tools.")
+	if fullMode {
+		b.WriteString(" Read the relevant lines and batch disjoint line edits using the latest revision. Correct failed edits using the returned code or a focused reread; do not repeat an unchanged request or bypass validation with shell scripts. Run formatting, diff checks, and tests separately. When multiple read-only files or searches are needed, issue tool calls in parallel in a single turn. Never guess file contents. For general chat unrelated to files, answer directly without calling tools.")
+	} else {
+		b.WriteString(" When multiple files or searches are needed, issue tool calls in parallel in a single turn. Never guess file contents. Do not claim to modify files. For general chat unrelated to files, answer directly without calling tools.")
+	}
 	if project := projectContextPromptWithBudget(projectBudget); project != "" {
 		b.WriteString("\n\n" + project)
 	}
@@ -527,7 +542,10 @@ func formatToolDuration(d time.Duration) string {
 	return fmt.Sprintf("%.1fs", d.Seconds())
 }
 
-var fullToolDispatchMu sync.Mutex
+// fullToolDispatchMu coordinates full-harness tool calls: mutating tools (write,
+// edit, shell) take an exclusive write lock, while read-only tools take a shared
+// read lock so parallel read/grep/find/web_search batches run concurrently.
+var fullToolDispatchMu sync.RWMutex
 
 func (a *app) workspaceRichToolHandler(ctx context.Context, call chat.ToolCall) (chat.ToolOutput, error) {
 	return a.workspaceRichToolHandlerWithUpdates(ctx, call, nil)
@@ -537,9 +555,15 @@ func (a *app) workspaceRichToolHandlerWithUpdates(ctx context.Context, call chat
 	if call.Name == "bash" {
 		call.Name = "shell"
 	}
+	isMutating := call.Name == "write" || call.Name == "edit" || call.Name == "shell"
 	if a.cfg.Harness == store.HarnessFull {
-		fullToolDispatchMu.Lock()
-		defer fullToolDispatchMu.Unlock()
+		if isMutating {
+			fullToolDispatchMu.Lock()
+			defer fullToolDispatchMu.Unlock()
+		} else {
+			fullToolDispatchMu.RLock()
+			defer fullToolDispatchMu.RUnlock()
+		}
 	}
 	if a.cfg.Harness == store.HarnessChat {
 		return chat.ToolOutput{}, errors.New("tools are disabled in chat harness")
@@ -1262,7 +1286,7 @@ func runGrepTool(ctx context.Context, rawArgs string, limits toolLimits) (string
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return ctxErr
 			}
-			line, readErr := reader.ReadString('\n')
+			line, readErr := readBoundedLine(reader, grepMaxScanLineBytes)
 			if len(line) > 0 {
 				lineNum++
 				cleanLine := strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
@@ -1376,6 +1400,21 @@ func runGrepTool(ctx context.Context, rawArgs string, limits toolLimits) (string
 	return formatGrepRows(rows, notices, limits.grepChars, limits.grepLineChars, linesTruncated), nil
 }
 
+func readBoundedLine(reader *bufio.Reader, maxBytes int) (string, error) {
+	var buf strings.Builder
+	for {
+		chunk, err := reader.ReadSlice('\n')
+		if len(chunk) > 0 && buf.Len() < maxBytes {
+			take := min(len(chunk), maxBytes-buf.Len())
+			buf.Write(chunk[:take])
+		}
+		if errors.Is(err, bufio.ErrBufferFull) {
+			continue
+		}
+		return buf.String(), err
+	}
+}
+
 func truncateGrepLine(line string, maxUnits int) string {
 	units := 0
 	for i, r := range line {
@@ -1453,14 +1492,23 @@ func runReadTool(ctx context.Context, rawArgs string, limits toolLimits) (string
 	// Bound the read to the original size for ordinary files, even if they grow.
 	var source io.Reader = file
 	source = io.LimitReader(file, info.Size())
-	hash := sha256.New()
-	source = io.TeeReader(source, hash)
+	hashFull := info.Size() <= readMaxHashBytes
+	var hash io.Writer
+	var hasher = sha256.New()
+	if hashFull {
+		hash = hasher
+		source = io.TeeReader(source, hash)
+	}
 	reader := bufio.NewReader(textunicode.UTF8.NewDecoder().Reader(source))
 	start := float64(0)
 	if args.Offset != nil {
 		start = max(0, *args.Offset-1)
 	}
 	startLine := int(min(start, float64(math.MaxInt/2)))
+	requestedLimit := limits.readDefault
+	if args.Limit != nil && *args.Limit > 0 {
+		requestedLimit = min(requestedLimit, int(min(*args.Limit, float64(limits.readDefault))))
+	}
 	var rows []string
 	var line strings.Builder
 	lineBytes, outputBytes, lines := 0, 0, 0
@@ -1469,6 +1517,7 @@ func runReadTool(ctx context.Context, rawArgs string, limits toolLimits) (string
 	firstChunk := true
 	emptyAfterRows := -1
 	firstLineBytes := 0
+	stoppedEarly := false
 	for {
 		if err := ctx.Err(); err != nil {
 			return "", err
@@ -1533,6 +1582,10 @@ func runReadTool(ctx context.Context, rawArgs string, limits toolLimits) (string
 		if errors.Is(err, io.EOF) {
 			break
 		}
+		if !hashFull && (firstLineBytes > 0 || outputBytes > limits.readChars || len(rows) >= requestedLimit) {
+			stoppedEarly = true
+			break
+		}
 	}
 	now, statErr := file.Stat()
 	if statErr != nil || now.Size() != info.Size() || !now.ModTime().Equal(info.ModTime()) {
@@ -1540,6 +1593,14 @@ func runReadTool(ctx context.Context, rawArgs string, limits toolLimits) (string
 	}
 	if start > 0 && start >= float64(lines) {
 		return "", fmt.Errorf("Offset %g is beyond end of file (%d lines total)", *args.Offset, lines)
+	}
+	revisionLabel := fmt.Sprintf("%x", hasher.Sum(nil))
+	totalLinesLabel := fmt.Sprintf("%d", lines)
+	if !hashFull {
+		revisionLabel = "omitted (file exceeds " + piByteSize(readMaxHashBytes) + ")"
+		if stoppedEarly {
+			totalLinesLabel = fmt.Sprintf("%d+", lines)
+		}
 	}
 	end := lines
 	if args.Limit != nil {
@@ -1552,7 +1613,7 @@ func runReadTool(ctx context.Context, rawArgs string, limits toolLimits) (string
 	selected := end - startLine
 	if selected > 0 && firstLineBytes > 0 {
 		// Hoshi's default harness can only read whole lines through this tool.
-		return fmt.Sprintf("Path: %q | Revision: %x | Total lines: %d | Range: none\n[Line %d is %s, exceeds %s limit. Use offset=%d to continue with the next line.]", args.Path, hash.Sum(nil), lines, startLine+1, piByteSize(firstLineBytes), piByteSize(limits.readChars), startLine+2), nil
+		return fmt.Sprintf("Path: %q | Revision: %s | Total lines: %s | Range: none\n[Line %d is %s, exceeds %s limit. Use offset=%d to continue with the next line.]", args.Path, revisionLabel, totalLinesLabel, startLine+1, piByteSize(firstLineBytes), piByteSize(limits.readChars), startLine+2), nil
 	}
 	rows = rows[:min(selected, len(rows))]
 	shownEnd := startLine + len(rows)
@@ -1566,7 +1627,7 @@ func runReadTool(ctx context.Context, rawArgs string, limits toolLimits) (string
 		rangeLabel = fmt.Sprintf("%d-%d", startLine+1, shownEnd)
 	}
 	var view strings.Builder
-	fmt.Fprintf(&view, "Path: %q | Revision: %x | Total lines: %d | Range: %s", args.Path, hash.Sum(nil), lines, rangeLabel)
+	fmt.Fprintf(&view, "Path: %q | Revision: %s | Total lines: %s | Range: %s", args.Path, revisionLabel, totalLinesLabel, rangeLabel)
 	for i, row := range rows {
 		fmt.Fprintf(&view, "\n%d | %s", startLine+i+1, row)
 	}
@@ -1576,7 +1637,10 @@ func runReadTool(ctx context.Context, rawArgs string, limits toolLimits) (string
 		if len(rows) < limits.readDefault {
 			cap = " (" + piByteSize(limits.readChars) + " limit)"
 		}
-		return fmt.Sprintf("%s\n\n[Showing lines %d-%d of %d%s. Use offset=%d to continue.]", output, startLine+1, shownEnd, lines, cap, shownEnd+1), nil
+		return fmt.Sprintf("%s\n\n[Showing lines %d-%d of %s%s. Use offset=%d to continue.]", output, startLine+1, shownEnd, totalLinesLabel, cap, shownEnd+1), nil
+	}
+	if stoppedEarly {
+		return fmt.Sprintf("%s\n\n[Large file truncated at line %d. Use offset=%d to continue.]", output, shownEnd, shownEnd+1), nil
 	}
 	if end < lines {
 		return fmt.Sprintf("%s\n\n[%d more lines in file. Use offset=%d to continue.]", output, lines-end, end+1), nil

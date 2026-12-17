@@ -144,9 +144,10 @@ type Request struct {
 	OnToolCall   func(ToolCall)
 	OnToolResult func(ToolCall, time.Duration, ToolOutput, error)
 	OnToolUpdate func(ToolCall, ToolOutput)
-	ToolTurns    []ToolTurn
-	MaxOutput    int
-	Thinking     Thinking
+	ToolTurns     []ToolTurn
+	MaxOutput     int
+	MaxToolRounds int
+	Thinking      Thinking
 }
 
 func (r Request) hasToolHandler() bool {
