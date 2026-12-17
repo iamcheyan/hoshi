@@ -116,8 +116,10 @@ func TestTabLeaderMenuPTY(t *testing.T) {
 	p.waitText("SPC · Commands")
 	p.keys("Tab")
 	p.waitText("×D")
-	p.keys("D", "Tab")
+	// Check the model before the list replaces the entire terminal body.
+	p.keys("D")
 	p.waitText("draft-fixture")
+	p.keys("Tab")
 	p.waitScreen("tab list opened by Space Tab Tab", func(s string) bool {
 		return strings.Contains(s, "Main [open]") && strings.Contains(s, "New [open]") && !strings.Contains(s, "SPC Tab")
 	})
