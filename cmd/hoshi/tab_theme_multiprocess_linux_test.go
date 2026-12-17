@@ -175,8 +175,7 @@ func TestTabThemeAcrossProcesses(t *testing.T) {
 	checkDefaultColors(wait(func(s string) bool { return strings.Contains(s, "PALETTE-ANSWER") }), "Main", "New")
 	keys("M-Right")
 	wait(func(s string) bool { return strings.Contains(s, "New") && !strings.Contains(s, "PALETTE-ANSWER") })
-	keys("i")
-	keys("-l", "/theme blue")
+	keys("-l", ":theme blue")
 	keys("Enter")
 	wait(func(s string) bool { return strings.Contains(s, "Color theme: blue") })
 	keys("Enter")
@@ -192,7 +191,7 @@ func TestTabThemeAcrossProcesses(t *testing.T) {
 	keys("Enter")
 	select {
 	case body := <-started:
-		if !strings.Contains(body, "long-running-task") || strings.Contains(body, "/theme") {
+		if !strings.Contains(body, "long-running-task") || strings.Contains(body, "/theme") || strings.Contains(body, ":theme") {
 			t.Fatalf("unexpected model request: %s", body)
 		}
 	case <-time.After(10 * time.Second):
@@ -203,8 +202,7 @@ func TestTabThemeAcrossProcesses(t *testing.T) {
 		_, body, _ := strings.Cut(s, "\n")
 		return strings.Contains(body, "Ask a question") && strings.Contains(body, "48;2;0;35;125")
 	})
-	keys("i")
-	keys("-l", "/theme default")
+	keys("-l", ":theme default")
 	keys("Enter")
 	wait(func(s string) bool { return strings.Contains(s, "Color theme: default") })
 	keys("Enter")
@@ -218,8 +216,7 @@ func TestTabThemeAcrossProcesses(t *testing.T) {
 		_, body, _ := strings.Cut(s, "\n")
 		return strings.Contains(body, "48;2;32;32;32") && strings.Contains(body, "Ask a question")
 	}), "New", "Main")
-	keys("i")
-	keys("-l", "/theme blue")
+	keys("-l", ":theme blue")
 	keys("Enter")
 	wait(func(s string) bool { return strings.Contains(s, "Color theme: blue") })
 	keys("Enter")

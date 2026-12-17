@@ -72,6 +72,7 @@ type Editor struct {
 	resumeReader         *transcriptView
 	QuitRequested        bool
 	ReaderCommand        string
+	colonHistory         []string
 	OpenCommandMenu      bool
 	MenuLanguage         func() string
 	CanScrollUp          func() bool
@@ -884,7 +885,7 @@ func (e *Editor) read(initial []Part, paste func() (chat.Image, error), onError 
 
 	for {
 		current := ""
-		canSuggest := !textOnly && e.Suggest != nil && search == nil && selectionAnchor < 0 && d.pos == len(d.cells) && d.plainSingleLine() && (!modal || strings.HasPrefix(strings.TrimSpace(d.plainText()), "/"))
+		canSuggest := !e.ModalEditing && !textOnly && e.Suggest != nil && search == nil && selectionAnchor < 0 && d.pos == len(d.cells) && d.plainSingleLine()
 		if canSuggest {
 			current = d.plainText()
 		}
@@ -1201,7 +1202,7 @@ func (e *Editor) read(initial []Part, paste func() (chat.Image, error), onError 
 				continue
 			}
 			transient := false
-			if e.IsTransientCommand != nil && len(parts) == 1 && parts[0].Paste == nil && parts[0].File == nil && parts[0].Image == nil {
+			if !e.ModalEditing && e.IsTransientCommand != nil && len(parts) == 1 && parts[0].Paste == nil && parts[0].File == nil && parts[0].Image == nil {
 				transient = e.IsTransientCommand(parts[0].Text)
 			}
 			if transient {
@@ -1249,7 +1250,7 @@ func (e *Editor) read(initial []Part, paste func() (chat.Image, error), onError 
 		case keyPaste:
 			d.insertPaste(text)
 		case '\t':
-			if e.Complete != nil && d.plainSingleLine() {
+			if !e.ModalEditing && e.Complete != nil && d.plainSingleLine() {
 				cur := d.plainText()
 				if rep, candidates := e.Complete(cur); rep != "" {
 					d.recall(rep)

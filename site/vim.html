@@ -20,7 +20,9 @@
   <p class="lede" data-en="Interactive chat starts in NORMAL. Press i or Enter to switch to INSERT. Esc returns to NORMAL and keeps the draft." data-ja="対話は NORMAL から始まります。i または Enter で INSERT に移り、Esc で下書きを残したまま NORMAL に戻ります。">交互式聊天默认进入 NORMAL。按 i 或 Enter 切换到 INSERT，按 Esc 保留草稿并回到 NORMAL。</p>
   <pre><code>NORMAL ── i / Enter ─→ INSERT
 NORMAL ←──── Esc ───── INSERT</code></pre>
-  <p data-en="In NORMAL, / searches the conversation. Space opens the leader menu: try Space m for models or Space r for sessions. Esc goes back one level. In INSERT, type slash commands directly." data-ja="NORMAL では / で会話を検索します。Space でリーダーメニューを開き、m でモデル、r で会話を選択。Esc で一つ戻ります。INSERT ではスラッシュコマンドを直接入力できます。">NORMAL 下按 / 搜索对话，按空格打开 Leader 菜单：接着按 m 选模型，按 r 恢复会话。Esc 返回上级。要输入斜杠命令，先进入 INSERT。</p>
+  <p data-en="These modes apply to the interactive CLI, not Web chat. In NORMAL, press : to enter command mode. Type :model and press Enter to choose a model, or press Esc to cancel." data-ja="これらのモードは対話型 CLI 専用で、Web チャットには適用されません。NORMAL で : を押すとコマンドモードに入ります。:model と入力して Enter でモデルを選択し、Esc でキャンセルできます。">这些模式仅适用于交互式终端（CLI），不适用于 Web 聊天。在 NORMAL 按 : 进入命令模式。例如，输入 :model 后按 Enter 选择模型，或按 Esc 取消。</p>
+  <p><a href="https://github.com/iamcheyan/hoshi/blob/main/docs/command-mode.md" data-en="Command mode guide" data-ja="コマンドモードガイド">命令模式指南</a></p>
+  <p data-en="In NORMAL, Space opens the command menu. Press r to resume a session or Esc to go back one level. In INSERT, / and : are literal text. Only messages starting with /skill: invoke a skill." data-ja="NORMAL では Space でコマンドメニューを開き、r で会話を再開します。Esc で一つ戻ります。INSERT では / と : は通常の文字です。例外は /skill: で始まるスキル呼び出しです。">在 NORMAL 按 Space 打开命令菜单，按 r 恢复会话，Esc 返回上级。在 INSERT 中，/ 和 : 都按原文发送，只有以 /skill: 开头的技能调用例外。</p>
   <p data-en="During generation, Enter in INSERT steers the current task; Alt+Enter queues a follow-up. Ctrl+C clears the draft first and interrupts generation when the draft is empty." data-ja="生成中の INSERT では Enter で現在の作業に指示を追加し、Alt+Enter で次の依頼を予約します。Ctrl+C は下書きがあれば消去し、空なら生成を中断します。">生成期间，在 INSERT 按 Enter 插话，Alt+Enter 排队等待下一轮。Ctrl+C 优先清空草稿，草稿为空时才中断生成。</p>
   <section>
     <h2 data-en="Browse the conversation" data-ja="会話を閲覧する">会话浏览按键</h2>
@@ -29,7 +31,8 @@ NORMAL ←──── Esc ───── INSERT</code></pre>
       <dt><kbd>↓</kbd> / <kbd>↑</kbd></dt><dd data-en="Move one screen row down or up. Wrapped rows count." data-ja="折り返しを含めて、画面上で上下に 1 行移動。">向下或向上移动一个屏幕行，自动折行也计入。</dd>
       <dt><kbd>j</kbd> / <kbd>k</kbd> · <kbd>Page Down</kbd> / <kbd>Page Up</kbd></dt><dd data-en="Move one page down or up." data-ja="上下に 1 ページ移動。">向下或向上翻页。</dd>
       <dt><kbd>g</kbd> / <kbd>G</kbd> · <kbd>0</kbd> / <kbd>$</kbd></dt><dd data-en="Jump to the start or end of the conversation, or to the start or end of the row." data-ja="会話の先頭・末尾、または表示行の先頭・末尾へ移動。">跳到会话首尾，或当前屏幕行的首尾。</dd>
-      <dt><kbd>n</kbd> / <kbd>N</kbd></dt><dd data-en="Jump between messages." data-ja="メッセージ間を移動。">在消息之间跳转。</dd>
+      <dt><kbd>/</kbd> · <kbd>?</kbd></dt><dd data-en="In NORMAL, search forward or backward through the conversation." data-ja="NORMAL で会話を順方向・逆方向に検索。">在 NORMAL 中向下或向上搜索对话。</dd>
+      <dt><kbd>n</kbd> / <kbd>N</kbd></dt><dd data-en="Find the next match in the same or opposite direction." data-ja="同じ方向・逆方向で次の一致箇所へ移動。">沿原方向或反方向查找下一处匹配。</dd>
     </dl>
   </section>
 </main>

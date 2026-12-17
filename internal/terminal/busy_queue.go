@@ -14,7 +14,7 @@ func (e *Editor) busyKeyDraft(k key, text string, d *draft) bool {
 	case keyNewline:
 		d.insertText("\n")
 	case keyFollowUp, '\r', '\n':
-		if d.plainSingleLine() && d.plainText() == "/queue restore" {
+		if !e.ModalEditing && d.plainSingleLine() && d.plainText() == "/queue restore" {
 			*d = draft{}
 			return e.busyKeyDraft(keyDequeue, "", d)
 		}

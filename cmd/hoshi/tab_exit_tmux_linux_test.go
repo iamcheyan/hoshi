@@ -70,18 +70,17 @@ func testTabExitHost(t *testing.T, action string) {
 	if out, err := run("capture-pane", "-p"); err != nil || !strings.Contains(string(out), "fixture") {
 		t.Fatalf("normal Ctrl+D exited the child: %v: %s", err, out)
 	}
-	if out, err := run("send-keys", "i"); err != nil {
-		t.Fatalf("insert: %v: %s", err, out)
-	}
-	time.Sleep(150 * time.Millisecond)
-	if action == "quit" {
-		if out, err := run("send-keys", "-l", "/quit"); err != nil {
-			t.Fatalf("type quit: %v: %s", err, out)
-		}
-	}
 	key := "C-d"
 	if action == "quit" {
+		if out, err := run("send-keys", "-l", ":quit"); err != nil {
+			t.Fatalf("type quit: %v: %s", err, out)
+		}
 		key = "Enter"
+	} else {
+		if out, err := run("send-keys", "i"); err != nil {
+			t.Fatalf("insert: %v: %s", err, out)
+		}
+		time.Sleep(150 * time.Millisecond)
 	}
 	if out, err := run("send-keys", key); err != nil {
 		t.Fatalf("%s: %v: %s", action, err, out)

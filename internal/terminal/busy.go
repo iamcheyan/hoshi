@@ -117,7 +117,7 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 			return nil
 		}
 		s.suggestions = nil
-		if menu == nil && complete && e.Suggest != nil && selectionAnchor < 0 && d.plainSingleLine() && d.pos == len(d.cells) && (!e.ModalEditing || strings.HasPrefix(strings.TrimSpace(d.plainText()), "/")) {
+		if !e.ModalEditing && menu == nil && complete && e.Suggest != nil && selectionAnchor < 0 && d.plainSingleLine() && d.pos == len(d.cells) {
 			current := d.plainText()
 			if current != dismissed {
 				s.suggestions = e.Suggest(current)
@@ -686,7 +686,7 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 				continue
 			}
 			preferredColumn = -1
-			if (k == '\r' || k == '\n' || k == keyFollowUp) && d.plainSingleLine() {
+			if !e.ModalEditing && (k == '\r' || k == '\n' || k == keyFollowUp) && d.plainSingleLine() {
 				command := d.plainText()
 				name, _, _ := strings.Cut(command, " ")
 				if strings.HasPrefix(name, "/") && !strings.Contains(name[1:], "/") && command != "/queue restore" {

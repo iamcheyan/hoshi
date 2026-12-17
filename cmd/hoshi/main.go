@@ -1437,7 +1437,9 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	}
 	if len(parts) == 1 && parts[0].FromReader && a.editor != nil && !strings.HasPrefix(strings.TrimSpace(parts[0].Text), "/skill:") {
 		a.draft = a.editor.TakeReaderDraft()
-		a.editor.RememberCommand(parts[0].Text)
+		if !a.editor.ModalEditing {
+			a.editor.RememberCommand(parts[0].Text)
+		}
 		return a.command(parts[0].Text)
 	}
 	cachedInline := a.draftInline
@@ -1482,7 +1484,8 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 			msg = expanded
 		}
 	}
-	if !a.literalInput && !hasPaste && isSlashCommand(msg) {
+	legacyCommands := !a.literalInput && !hasPaste && (a.editor == nil || !a.editor.ModalEditing)
+	if legacyCommands && isSlashCommand(msg) {
 		a.draft = pending
 		transient := false
 		for _, part := range parts {
@@ -1515,7 +1518,7 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		return true
 	}
 	a.draft = parts
-	if !a.literalInput && !hasPaste && strings.HasPrefix(msg, "//") {
+	if legacyCommands && strings.HasPrefix(msg, "//") {
 		msg = msg[1:]
 	}
 	if a.session.Model == "" {
@@ -1781,10 +1784,14 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		req.Context = req.ProjectContext()
 	}
 	if a.editor != nil && msg != "" {
+		recall := msg
+		if !a.editor.ModalEditing {
+			recall = recallPrompt(msg)
+		}
 		if msg == beforeInlineImages {
-			a.editor.RememberPrompt(recallPrompt(msg), parts)
+			a.editor.RememberPrompt(recall, parts)
 		} else {
-			a.editor.RememberRestoredPrompt(msg, recallPrompt(msg))
+			a.editor.RememberRestoredPrompt(msg, recall)
 		}
 	}
 	if a.replySize != nil {
@@ -2998,7 +3005,7 @@ func (a *app) command(msg string) bool {
 	}
 	var e error
 	bad := func() {
-		a.line(a.tr("命令或参数不正确，请查看 /help。", "Unknown command or invalid arguments. See /help.", "コマンドまたは引数が不正です。/help を確認してください。"))
+		a.line(a.tr("命令或参数不正确，请查看 ", "Unknown command or invalid arguments. See ", "コマンドまたは引数が不正です。") + a.displayCommand("/help"))
 	}
 	command := strings.ToLower(words[0])
 	if command == "/thinking" {
@@ -3014,7 +3021,7 @@ func (a *app) command(msg string) bool {
 	}
 	if a.editor != nil {
 		previous := a.editor.MenuCommand
-		a.editor.MenuCommand = msg
+		a.editor.MenuCommand = a.displayCommand(msg)
 		a.editor.MenuBackLabel = a.tr("返回上级", "Back", "前のメニューに戻る")
 		defer func() {
 			a.editor.MenuCommand = previous
@@ -3044,7 +3051,7 @@ func (a *app) command(msg string) bool {
 			defer func() {
 				a.controlOutput = nil
 				if len(feedback) > 0 {
-					_, _ = a.editor.SelectMenu(command, feedback, a.menuOptions(false))
+					_, _ = a.editor.SelectMenu(a.displayCommand(command), feedback, a.menuOptions(false))
 				}
 			}()
 		}
@@ -3577,9 +3584,12 @@ func (a *app) command(msg string) bool {
 		a.showHelp()
 	default:
 		if suggestions := a.suggestCommands(command); len(suggestions) > 0 {
+			for i, s := range suggestions {
+				suggestions[i] = a.displayCommand(s)
+			}
 			a.line(fmt.Sprintf(
-				a.tr("未知命令 %s · 相近命令：%s · 输入 / 打开菜单", "Unknown command %s · Did you mean: %s · Type / for menu", "不明なコマンド %s · 候補：%s · / でメニュー"),
-				command, strings.Join(suggestions, ", "),
+				a.tr("未知命令 %s · 相近命令：%s · Space 打开菜单", "Unknown command %s · Did you mean: %s · Space for menu", "不明なコマンド %s · 候補：%s · Space でメニュー"),
+				a.displayCommand(command), strings.Join(suggestions, ", "),
 			))
 		} else {
 			bad()

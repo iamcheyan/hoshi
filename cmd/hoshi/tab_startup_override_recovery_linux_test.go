@@ -134,8 +134,9 @@ func TestTabRecoveryDoesNotReplayStartupModelFlags(t *testing.T) {
 	wait("initial", func(s string) bool { return strings.Contains(s, "model-a") })
 	prompt("first")
 	expect("A", "model-a")
-	// /model switches the current tab's model; the original endpoint remains A.
-	prompt("/model model-b")
+	// :model switches the current tab's model; the original endpoint remains A.
+	send("-l", ":model model-b")
+	send("Enter")
 	wait("switched", func(s string) bool { return strings.Contains(s, "model-b") })
 	prompt("second")
 	expect("A", "model-b")

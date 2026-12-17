@@ -11,7 +11,7 @@ import (
 
 func (a *app) enqueueMessage(parts []terminal.Part, followUp bool) {
 	// Tab actions belong to the host and must never enter the model queue.
-	if tabEnabled() && len(parts) == 1 && parts[0].Image == nil && parts[0].Paste == nil && parts[0].File == nil {
+	if (a.editor == nil || !a.editor.ModalEditing) && tabEnabled() && len(parts) == 1 && parts[0].Image == nil && parts[0].Paste == nil && parts[0].File == nil {
 		text := strings.TrimSpace(parts[0].Text)
 		if strings.HasPrefix(text, "/") && !strings.ContainsAny(text, "\r\n") {
 			words, err := splitCommandWords(text)

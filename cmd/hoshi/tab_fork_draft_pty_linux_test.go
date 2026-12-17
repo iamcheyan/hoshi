@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -133,6 +132,11 @@ func TestForkDraftTabsPTY(t *testing.T) {
 		p.typeText(text)
 		p.keys("Enter")
 	}
+	command := func(text string) {
+		t.Helper()
+		p.typeText(":" + text)
+		p.keys("Enter")
+	}
 	idle := func(tab tabstate.Tab) bool { return tab.Status == tabstate.StatusIdle }
 	settled := func(tab tabstate.Tab) bool { return idle(tab) && tab.Leaf != "" }
 	draft := func(tab tabstate.Tab) bool {
@@ -182,19 +186,19 @@ func TestForkDraftTabsPTY(t *testing.T) {
 	assertGit(1)
 
 	p.keys("M-Left")
-	submit("/tabfork")
-	slash := waitTab(2, draft)
-	if slash.ParentLeaf != later.Leaf {
-		t.Fatal("/tabfork did not use the current parent checkpoint")
+	command("tabfork")
+	fork := waitTab(2, draft)
+	if fork.ParentLeaf != later.Leaf {
+		t.Fatal(":tabfork did not use the current parent checkpoint")
 	}
 	assertGit(1)
 	assertQuiet()
 	p.waitScreen("second fork editor", func(s string) bool {
 		return strings.Count(strings.SplitN(s, "\n", 2)[0], "Fork") == 2 && strings.Contains(s, "Ask a question") && !strings.Contains(s, "fixture-fork-reply")
 	})
-	submit("slash-fork-first-prompt")
+	submit("command-fork-first-prompt")
 	awaitHandoff("later-parent-message", "alt-fork-first-prompt")
-	awaitPrompt("slash-fork-first-prompt", true)
+	awaitPrompt("command-fork-first-prompt", true)
 	waitTab(2, settled)
 	assertGit(2)
 
@@ -214,7 +218,7 @@ func TestForkDraftTabsPTY(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	submit("/resume --all")
+	command("resume --all")
 	p.waitText("historical-fork-choice")
 	p.typeText("historical-fork-choice")
 	p.keys("C-t")
@@ -237,13 +241,8 @@ func TestForkDraftTabsPTY(t *testing.T) {
 	assertGit(3)
 
 	const task = `--help @missing "keep these quotes"`
-	command := filepath.Join(p.dir, "task-command")
-	p.write(command, "/tabfork "+task)
 	failHandoff.Store(true)
-	p.keys("i")
-	p.mustRun("load-buffer", command)
-	p.mustRun("paste-buffer", "-p", "-r", "-d")
-	p.keys("Enter")
+	command("tabfork " + task)
 	awaitHandoff("historical-fork-first-prompt", "after-historical-selection")
 	taskFailed := waitTab(4, func(tab tabstate.Tab) bool { return tab.Status == tabstate.StatusFailed })
 	assertGit(4)

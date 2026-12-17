@@ -74,6 +74,7 @@ type transcriptView struct {
 	newRowsBelow                int
 	fullscreenReading           bool
 	focusedReading              bool
+	command                     *commandLine
 	searchQuery                 string
 	searchEditing               bool
 	searchBackward              bool
@@ -330,7 +331,7 @@ func (e *Editor) browseTranscriptUntil(fd int, pause <-chan BusyPause, stop <-ch
 			err = errors.Join(err, restoreReaderChrome())
 		}
 		e.contextReader = false
-		if fullscreenReading || (viewState != nil && (viewState.searchEditing || viewState.searchQuery != "")) {
+		if fullscreenReading || (viewState != nil && (viewState.command != nil || viewState.searchEditing || viewState.searchQuery != "")) {
 			err = errors.Join(err, restoreReaderChrome())
 		}
 		if e.resumeReader != nil && e.InAltScreen {
@@ -478,8 +479,9 @@ redraw:
 		if readOnlyComposer && visible > 1 {
 			visible--
 		}
-		searchShown := v.searchEditing || v.searchQuery != ""
-		if (searchShown && fullscreenReading || ownsComposer && v.searchEditing) && visible > 1 {
+		editing := v.command != nil || v.searchEditing
+		searchShown := editing || v.searchQuery != ""
+		if (searchShown && fullscreenReading || ownsComposer && editing) && visible > 1 {
 			visible--
 		}
 		if ((!e.InAltScreen && !fullscreenReading) || notice != "") && visible > 1 {
@@ -574,7 +576,7 @@ redraw:
 			if hits, first := searchRowMatches(matches, absolute); len(hits) != 0 {
 				row = highlightSearch(row, hits, first, len(matches), w, e.Color)
 			}
-			if e.ModalEditing && v.cursorActive && absolute == v.row && !e.mouseSelecting && !v.searchEditing {
+			if e.ModalEditing && v.cursorActive && absolute == v.row && !e.mouseSelecting && !editing {
 				row = documentCursorCell(row, searchScreenColumn(matches, absolute, v.column, w), w)
 			}
 			lines[i] = row
@@ -674,7 +676,10 @@ redraw:
 			}
 			fmt.Fprintf(&frame, "\x1b7\x1b[%d;1H%s%s\x1b[0m\x1b8", height, style, badge)
 		}
-		if v.searchEditing {
+		if v.command != nil {
+			line, col := v.command.render(w)
+			fmt.Fprintf(&frame, "\x1b[%d;1H\x1b[2K%s\x1b[%d;%dH\x1b[6 q\x1b[?25h", searchRow, line, searchRow, col)
+		} else if v.searchEditing {
 			fmt.Fprintf(&frame, "\x1b[%d;%dH\x1b[6 q\x1b[?25h", searchRow, min(w, 2+visibleWidth(v.searchQuery)))
 		} else if !e.ModalEditing && v.row >= v.top && v.row < v.top+visible {
 			fmt.Fprintf(&frame, "\x1b[%d;%dH\x1b[2 q\x1b[?25h", topRows+v.row-v.top+1, min(w, searchScreenColumn(matches, v.row, v.column, w)+1))
@@ -779,7 +784,7 @@ redraw:
 			interrupt()
 			continue
 		}
-		if e.LiveTranscript && k == 15 && !menu.open && !v.searchEditing {
+		if e.LiveTranscript && k == 15 && !menu.open && !editing {
 			e.ReadOnlyToolsExpanded = !e.ReadOnlyToolsExpanded
 			rows := e.transcriptRows(width)
 			if !slices.Equal(rows, v.rows) {
@@ -789,7 +794,7 @@ redraw:
 			previous = nil
 			continue
 		}
-		if readOnlyComposer && !menu.open && !v.searchEditing {
+		if readOnlyComposer && !menu.open && !editing {
 			if composerFocused && k != 4 {
 				if k == 0x1b {
 					composerFocused = false
@@ -826,13 +831,28 @@ redraw:
 			previous = nil
 			continue
 		}
-		if menu.open {
-			if k == keyMousePress {
-				if index := readerPopup.popupMouseIndex(text); index >= 0 && index < len(readerPopup.suggestions) {
-					menu.selected, k = index, '\r'
+		if v.command != nil || menu.open {
+			var value string
+			if v.command != nil {
+				var closed bool
+				value, closed = v.command.handle(e, k, text)
+				if !closed {
+					continue
 				}
+				v.command = nil
+				previous = nil
+				if err := restoreReaderChrome(); err != nil {
+					return err
+				}
+			} else {
+				if k == keyMousePress {
+					if index := readerPopup.popupMouseIndex(text); index >= 0 && index < len(readerPopup.suggestions) {
+						menu.selected, k = index, '\r'
+					}
+				}
+				value = menu.handle(k, text, readerPopup.suggestions)
 			}
-			if value := menu.handle(k, text, readerPopup.suggestions); value != "" {
+			if value != "" {
 				if stop == nil {
 					if value == "/quit" {
 						e.QuitRequested = true
@@ -849,6 +869,12 @@ redraw:
 				readerPopup.popupHeight, readerPopup.popupScroll = 0, 0
 				readerPopup.popupRows = nil
 			}
+			continue
+		}
+		if e.ModalEditing && !v.visual && k == keyText && text == ":" {
+			pendingMotion = ""
+			v.command = &commandLine{history: len(e.colonHistory)}
+			v.command.suggest(e)
 			continue
 		}
 		if k == keyText && text == " " && e.hasLeaderMenu() {

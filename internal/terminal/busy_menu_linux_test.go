@@ -10,7 +10,7 @@ import (
 )
 
 func TestBusyMenuPTY(t *testing.T) {
-	for _, source := range []string{"leader", "slash"} {
+	for _, source := range []string{"leader", "colon"} {
 		t.Run(source, func(t *testing.T) {
 			master, slave := openScrollPTY(t)
 			if err := unix.IoctlSetWinsize(int(slave.Fd()), unix.TIOCSWINSZ, &unix.Winsize{Row: 24, Col: 80}); err != nil {
@@ -22,13 +22,13 @@ func TestBusyMenuPTY(t *testing.T) {
 			e.Transcript = func(int) string { return "conversation" }
 			e.BusyQueue = func([]Part, bool) { t.Error("unexpected submission") }
 			var saved []Part
-			ready, keys := "Generating", "/tabfork\r\r"
+			policy := DefaultBrowserPolicy()
+			e.ModalEditing, e.BrowserPolicy = true, &policy
+			keys, want := ":settings\r\r", "/settings"
 			if source == "leader" {
-				policy := DefaultBrowserPolicy()
-				e.ModalEditing, e.BrowserPolicy = true, &policy
 				e.LeaderSuggestions = func() []Completion { return []Completion{{Value: "/tabfork ", Label: "/tabfork Fork"}} }
 				saved = []Part{{Text: "unfinished"}}
-				ready, keys = "conversation", " pf\r"
+				keys, want = " pf\r", "/tabfork"
 			}
 			var pending <-chan BusyMenuResult
 			show := func(menu BusyMenuResult) {
@@ -48,7 +48,7 @@ func TestBusyMenuPTY(t *testing.T) {
 				selected <- i
 			}
 			e.BusyCommand = func(cmd string) {
-				if cmd != "/tabfork" {
+				if cmd != want {
 					t.Errorf("unexpected command %q", cmd)
 				}
 				show(parent)
@@ -63,7 +63,7 @@ func TestBusyMenuPTY(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			waitForPTYSequence(t, master, ready)
+			waitForPTYSequence(t, master, "conversation")
 			send(keys) // Enter is already buffered when the reader hands off input.
 			waitForPTYSequence(t, master, "Nested options")
 			send("\x1b")
@@ -90,7 +90,7 @@ func TestBusyMenuPTY(t *testing.T) {
 			case <-time.After(2 * time.Second):
 				t.Fatal("busy reader blocked")
 			}
-			if source == "leader" && (len(saved) != 1 || saved[0].Text != "unfinished") || source == "slash" && len(saved) != 0 {
+			if source == "leader" && (len(saved) != 1 || saved[0].Text != "unfinished") || source == "colon" && len(saved) != 0 {
 				t.Fatalf("draft after menu: %+v", saved)
 			}
 		})

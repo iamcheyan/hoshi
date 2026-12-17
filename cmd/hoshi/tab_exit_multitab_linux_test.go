@@ -113,8 +113,7 @@ func TestTabExitKeepsOtherActiveRequest(t *testing.T) {
 	}
 	send("M-Right")
 	time.Sleep(300 * time.Millisecond)
-	send("i")
-	send("-l", "/quit")
+	send("-l", ":quit")
 	send("Enter")
 	wait("other tab selected", func(s string) bool { return strings.Contains(s, "Main") && !strings.Contains(s, " New ") })
 	select {

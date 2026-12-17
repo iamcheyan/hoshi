@@ -188,8 +188,7 @@ func TestStartupDiagnosticsSharedPTY(t *testing.T) {
 	}
 	p.mustRun("send-keys", "-t", private, "M-q")
 	diagnosticScreen(p, private, "PTY-EXIT=0")
-	p.mustRun("send-keys", "-t", native, "i")
-	p.mustRun("send-keys", "-t", native, "-l", "/quit")
+	p.mustRun("send-keys", "-t", native, "-l", ":quit")
 	p.mustRun("send-keys", "-t", native, "Enter")
 	for _, name := range []string{"first", "second"} {
 		if !strings.Contains(diagnosticScreen(p, name, "PTY-EXIT=0"), startupLogHint) {

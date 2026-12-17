@@ -148,11 +148,18 @@ func (a *app) runTabCommand(words []string, source *store.Session) bool {
 	return true
 }
 
+func (a *app) displayCommand(s string) string {
+	if a.editor != nil && a.editor.ModalEditing && strings.HasPrefix(s, "/") && !strings.HasPrefix(s, "/skill:") {
+		return ":" + s[1:]
+	}
+	return s
+}
+
 func (a *app) showHelp() {
 	commands := a.slashCommands()
 	rows := make([]infoRow, 0, len(commands))
 	for _, c := range commands {
-		rows = append(rows, infoRow{c.name, c.desc})
+		rows = append(rows, infoRow{a.displayCommand(c.name), c.desc})
 	}
 	a.info(a.tr("命令", "Commands", "コマンド"), rows...)
 	a.showHotkeys()
@@ -190,7 +197,8 @@ func (a *app) showHotkeys() {
 		infoRow{"Space Tab n / Tab / d", tr("新建标签页 · 标签列表 · 关闭当前标签页", "New tab · list tabs · close the active tab", "新しいタブ · タブ一覧 · 現在のタブを閉じる")},
 		infoRow{"Space h k · Space q q", tr("快捷键帮助 · 退出 Hoshi", "Show shortcuts · quit Hoshi", "ショートカットを表示 · Hoshi を終了")},
 		infoRow{"×", tr("该命令在当前页面不可用", "Command unavailable on the current page", "現在のページでは使用できないコマンド")},
-		infoRow{"Tab", tr("INSERT：补全命令", "INSERT: complete a command", "INSERT：コマンドを補完")},
+		infoRow{": · Tab · ↑/↓", tr("NORMAL：命令栏 · 补全 · 命令历史", "NORMAL: command line · complete · command history", "NORMAL：コマンド入力・補完・履歴")},
+		infoRow{"/ · ? · n/N", tr("向下/向上搜索 · 同向/反向跳转", "Search forward/backward · repeat/reverse", "前方・後方検索、同方向・逆方向に移動")},
 		infoRow{"Ctrl+T", tr("切换推理模式", "Cycle thinking mode", "思考モードを切り替える")},
 		infoRow{"Esc", tr("切换输入与阅读；菜单中关闭菜单", "Toggle input and reading; dismiss an open menu", "入力と閲覧を切り替え、メニューを閉じる")},
 		infoRow{"Vim", tr("h/l 左右移动，方向键逐步移动，j/k 翻页，g/G 到首尾，Esc 或 A 返回输入", "Move with h/l or arrows, page with j/k, jump with g/G, return with Esc or A", "h/l または矢印で移動、j/k でページ移動、g/G で先頭・末尾、Esc または A で入力に戻る")},

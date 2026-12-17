@@ -46,6 +46,7 @@ func (a *app) infoPopup(msg string) (title string, items []terminal.Choice) {
 	case "/tokens":
 		view.showUsage()
 	case "/help", "/":
+		view.editor = &terminal.Editor{ModalEditing: a.editor != nil && a.editor.ModalEditing}
 		view.showHelp()
 	case "/queue":
 		view.queued = a.queuedMessages()
@@ -68,7 +69,7 @@ func (a *app) infoPopup(msg string) (title string, items []terminal.Choice) {
 			items = append(items, terminal.Choice{Label: line, Detail: line})
 		}
 	}
-	return title, items
+	return a.displayCommand(title), items
 }
 
 // Unlike runMCP list, don't start subprocesses or contact servers during a turn.
