@@ -9,10 +9,7 @@ import (
 
 func TestNewTabDoesNotInheritParentTranscript(t *testing.T) {
 	root := t.TempDir()
-	state, err := tabstate.Open(root, t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	state := tabstate.NewWindow(root)
 	parent := tabstate.Tab{Worktree: root, SessionPath: "/parent/session.jsonl", Leaf: "parent-leaf"}
 	if err := state.Add(&parent); err != nil {
 		t.Fatal(err)

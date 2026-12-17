@@ -13,11 +13,10 @@ import (
 
 	cvt "charm.land/cvt"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/iamcheyan/hoshi/internal/tabstate"
+	"slices"
 )
 
 func TestTabLeaderMenuPTY(t *testing.T) {
-	t.Setenv("HOSHI_SHARED_TABS", "1") // inspect the persistent layout
 	var requests atomic.Int32
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -74,6 +73,7 @@ func TestTabLeaderMenuPTY(t *testing.T) {
 		return strings.Contains(s, "New") && strings.Contains(s, "Ask a question") && !strings.Contains(s, "SPC")
 	})
 
+	sessions := p.sessionPaths()
 	refs, worktrees := p.refs(), p.worktrees()
 	p.keys("i")
 	p.typeText("leader-draft-text")
@@ -147,9 +147,8 @@ func TestTabLeaderMenuPTY(t *testing.T) {
 	p.waitText("Color theme: blue")
 	p.keys("Enter")
 	p.waitText("leader-draft-text")
-	list, err := p.state.List(false)
-	if err != nil || len(list) != 2 || list[1].Worktree != p.work || list[1].SessionPath != "" || list[1].Status != tabstate.StatusIdle {
-		t.Fatalf("menu commands changed the blank tab: %+v, %v", list, err)
+	if got := p.sessionPaths(); !slices.Equal(got, sessions) {
+		t.Fatalf("menu commands changed blank tab sessions: %v -> %v", sessions, got)
 	}
 	if files, err := filepath.Glob(filepath.Join(p.work, "hoshi-*.html")); err != nil || len(files) != 0 {
 		t.Fatalf("draft exported a session: %v, %v", files, err)

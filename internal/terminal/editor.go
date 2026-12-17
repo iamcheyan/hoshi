@@ -114,8 +114,7 @@ type Editor struct {
 	// OnIdle polls background work while the user is editing.
 	OnIdle func() string
 	// OnThemeTick applies pending control state on the UI input owner.
-	OnThemeTick        func() bool
-	PrivatePromptReady func() bool
+	OnThemeTick func() bool
 	// BusyQueue receives a submitted line while a model request is running.
 	// followUp distinguishes Alt+Enter from ordinary Enter.
 	BusyQueue func(parts []Part, followUp bool)
@@ -750,9 +749,6 @@ func (e *Editor) TakeReaderDraft() []Part {
 // if it writes to the terminal, it should end its message with a newline.
 // Read restores terminal mode before returning. The caller owns any later
 // streaming and its signal handling.
-// ErrPrivatePrompt yields the main editor to an independently submitted task.
-var ErrPrivatePrompt = errors.New("private prompt ready")
-
 func (e *Editor) Read(initial []Part, paste func() (chat.Image, error), onError func(error)) ([]Part, error) {
 	return e.read(initial, paste, onError, false)
 }
@@ -804,12 +800,6 @@ func (e *Editor) read(initial []Part, paste func() (chat.Image, error), onError 
 
 	label := e.draftLabel
 	d := newDraft(initial)
-	checkPrivate := func() error {
-		if !textOnly && len(d.cells) == 0 && e.PrivatePromptReady != nil && e.PrivatePromptReady() {
-			return ErrPrivatePrompt
-		}
-		return nil
-	}
 	h := len(e.history)
 	var saved draft
 	var search *historySearch
@@ -837,9 +827,6 @@ func (e *Editor) read(initial []Part, paste func() (chat.Image, error), onError 
 		return nil
 	}
 	resizeComposer := func() error {
-		if err := checkPrivate(); err != nil {
-			return err
-		}
 		if e.OnThemeTick != nil {
 			e.OnThemeTick()
 		}
@@ -920,11 +907,6 @@ func (e *Editor) read(initial []Part, paste func() (chat.Image, error), onError 
 		}
 		resized := false
 		for interactive && !e.input.hasPending() && !e.input.ready(100) {
-			if search == nil {
-				if err := checkPrivate(); err != nil {
-					return nil, err
-				}
-			}
 			if e.OnThemeTick != nil && e.OnThemeTick() {
 				resized = true
 				break

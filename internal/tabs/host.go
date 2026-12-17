@@ -66,16 +66,8 @@ type host struct {
 	listIndex, listOffset, scroll int
 	messageKey                    string
 	pending                       []byte
-	pendingAt                     time.Time
 	paste                         bool
 	pasteSession                  *Session
-	pasteInput                    []byte
-	inputNotice                   string
-	writeInput                    func(*Session, []byte)
-	skipClipboard                 bool
-	allowClipboard                func(string) bool
-	privateView                   func(View, []string) bool
-	contentWidth, contentHeight   int
 	mouseSession                  *Session
 	mouseButtons                  uint8
 	rows                          []string
@@ -177,7 +169,6 @@ func Run(ctx context.Context, in, out *os.File, controller Controller) (err erro
 			}
 			if len(event.data) > 0 {
 				h.pending = append(h.pending, event.data...)
-				h.pendingAt = time.Now()
 				h.consume(false)
 				if len(h.pending) != 0 {
 					keyDeadline.Reset(40 * time.Millisecond)
@@ -237,14 +228,6 @@ func (h *host) tick() bool {
 	if h.controller.Tick() {
 		return true
 	}
-	if c, ok := h.controller.(FrontendController); ok {
-		for _, action := range c.TakeActions() {
-			if action.Action == "list" {
-				h.views, h.active = h.controller.Views()
-				h.openList()
-			}
-		}
-	}
 	if c, ok := h.controller.(CloseRequester); ok {
 		if id := c.TakeClose(); id != "" {
 			h.views, h.active = h.controller.Views()
@@ -280,17 +263,10 @@ func (h *host) selected() *View {
 }
 func (h *host) send(b []byte) {
 	if v := h.selected(); v != nil && v.Session != nil {
-		h.sendTo(v.Session, b)
+		_ = v.Session.WriteInput(b)
 	}
 }
 
-func (h *host) sendTo(session *Session, b []byte) {
-	if h.writeInput != nil {
-		h.writeInput(session, b)
-		return
-	}
-	_ = session.WriteInput(b)
-}
 func (h *host) requestClose(id string) {
 	for _, v := range h.views {
 		if v.ID != id || !v.Open {
@@ -344,16 +320,12 @@ func (h *host) consume(flush bool) {
 				return
 			}
 			if h.pasteSession != nil {
-				if h.writeInput == nil {
-					h.sendTo(h.pasteSession, h.pending[:n])
-				} else {
-					h.bufferPaste(h.pending[:n], found)
-				}
+				_ = h.pasteSession.WriteInput(h.pending[:n])
 			}
 			h.pending = h.pending[n:]
 			if found {
 				h.paste = false
-				h.pasteInput, h.pasteSession = nil, nil
+				h.pasteSession = nil
 			}
 			continue
 		}
@@ -419,40 +391,17 @@ func (h *host) consume(flush bool) {
 		if string(seq) == bracketedPasteStart {
 			h.paste = true
 			h.pasteSession = nil
-			if !h.list && h.closeID == "" && h.inputNotice == "" {
+			if !h.list && h.closeID == "" {
 				if v := h.selected(); v != nil && v.Message == "" {
 					h.pasteSession = v.Session
 				}
 			}
 			if h.pasteSession != nil {
-				if h.writeInput == nil {
-					h.sendTo(h.pasteSession, seq)
-				} else {
-					// Buffer shared input until the entire bracketed paste is available.
-					h.pasteInput = append(h.pasteInput[:0], seq...)
-				}
+				_ = h.pasteSession.WriteInput(seq)
 			}
 			continue
 		}
 		h.handle(seq)
-	}
-}
-
-// Discard the entire oversized paste. consume still drains its bracketed
-// payload, and the local notice guards the composer from trailing keystrokes.
-func (h *host) bufferPaste(chunk []byte, complete bool) {
-	size := len(h.pasteInput) + len(chunk) - len(bracketedPasteStart)
-	if complete {
-		size -= len(bracketedPasteEnd)
-	}
-	if size > maxSharedPaste {
-		h.pasteInput, h.pasteSession = nil, nil
-		h.inputNotice = fmt.Sprintf("Paste exceeds the %d MiB limit. Press Esc to continue.", maxSharedPaste>>20)
-		return
-	}
-	h.pasteInput = append(h.pasteInput, chunk...)
-	if complete {
-		h.sendTo(h.pasteSession, h.pasteInput)
 	}
 }
 
@@ -479,15 +428,6 @@ func (h *host) handle(b []byte) {
 				h.controller.Action("close-stop", id)
 			}
 			h.views, h.active = h.controller.Views()
-		}
-		return
-	}
-	if h.inputNotice != "" {
-		switch s {
-		case "\x1b":
-			h.inputNotice = ""
-		case "\x1bq":
-			h.action("quit", h.active)
 		}
 		return
 	}
@@ -530,11 +470,7 @@ func (h *host) handle(b []byte) {
 				// even over the chrome or after a tab/overlay change.
 				if h.mouseButtons != 0 && (button&32 != 0 || s[len(s)-1] == 'm') && button&64 == 0 {
 					if h.mouseSession != nil {
-						if h.contentWidth > 0 {
-							x = min(x, h.contentWidth)
-							y = min(y, h.contentHeight+1)
-						}
-						h.sendTo(h.mouseSession, []byte(fmt.Sprintf("\x1b[<%d;%d;%d%c", button, x, max(1, y-1), s[len(s)-1])))
+						_ = h.mouseSession.WriteInput([]byte(fmt.Sprintf("\x1b[<%d;%d;%d%c", button, x, max(1, y-1), s[len(s)-1])))
 					}
 					if s[len(s)-1] == 'm' {
 						h.mouseButtons &^= 1 << uint(button&3)
@@ -612,9 +548,6 @@ func (h *host) handle(b []byte) {
 					if button == 65 {
 						h.scroll += 3
 					}
-					return
-				}
-				if h.contentWidth > 0 && (x > h.contentWidth || y-1 > h.contentHeight) {
 					return
 				}
 				if button&64 == 0 && button&32 == 0 && button&3 != 3 && s[len(s)-1] == 'M' {
@@ -895,14 +828,12 @@ func (h *host) bar() string {
 func (h *host) draw(out io.Writer) error {
 	// Consume clipboard requests once, including those from hidden children.
 	// Only the currently selected child's request reaches the physical terminal.
-	if !h.skipClipboard {
-		for _, v := range h.views {
-			if v.Session != nil {
-				clipboard := v.Session.takeClipboard()
-				if v.ID == h.active && v.Open && len(clipboard) > 0 && (h.allowClipboard == nil || h.allowClipboard(v.ID)) {
-					if _, err := out.Write(clipboard); err != nil {
-						return err
-					}
+	for _, v := range h.views {
+		if v.Session != nil {
+			clipboard := v.Session.takeClipboard()
+			if v.ID == h.active && v.Open && len(clipboard) > 0 {
+				if _, err := out.Write(clipboard); err != nil {
+					return err
 				}
 			}
 		}
@@ -913,9 +844,7 @@ func (h *host) draw(out io.Writer) error {
 	t := theme.Current()
 	v := h.selected()
 	var message, status, key string
-	if h.inputNotice != "" {
-		message, status, key = h.inputNotice, "failed", "\x00"+h.inputNotice
-	} else if v != nil && v.Message != "" {
+	if v != nil && v.Message != "" {
 		message, status, key = v.Message, v.Status, v.ID+"\x00"+v.Message
 	}
 	switch {
@@ -928,7 +857,7 @@ func (h *host) draw(out io.Writer) error {
 			}
 			rows[y] = paint(role, ansi.Truncate(lines[y-1], h.width, "…"))
 		}
-	case h.list && h.inputNotice == "":
+	case h.list:
 		h.clampListOffset()
 		for y := 1; y < h.height && h.listOffset+y-1 < len(h.views); y++ {
 			i := h.listOffset + y - 1
@@ -980,7 +909,6 @@ func (h *host) draw(out io.Writer) error {
 			}
 			rows[y] = paint(role, line)
 		}
-	case v != nil && h.privateView != nil && h.privateView(*v, rows):
 	case v != nil && v.Session != nil:
 		body := strings.Split(strings.ReplaceAll(v.Session.render(), "\r\n", "\n"), "\n")
 		for y := 1; y < h.height && y-1 < len(body); y++ {

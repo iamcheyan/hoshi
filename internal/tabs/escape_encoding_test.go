@@ -3,15 +3,23 @@ package tabs
 import (
 	"strings"
 	"testing"
+
+	"github.com/charmbracelet/x/xpty"
 )
+
+type recordingPTY struct {
+	xpty.Pty
+	input strings.Builder
+}
+
+func (p *recordingPTY) Write(b []byte) (int, error) { return p.input.Write(b) }
 
 func TestStandaloneEscapeEncoding(t *testing.T) {
 	for _, enabled := range []bool{false, true} {
 		h, c := testHost()
-		session := &Session{EncodeEscape: enabled}
-		c.views[0].Session = session
-		var received strings.Builder
-		h.writeInput = func(_ *Session, b []byte) { received.Write(b) }
+		pty := &recordingPTY{}
+		c.views[0].Session = &Session{PTY: pty, EncodeEscape: enabled}
+		received := &pty.input
 		feed(h, "\x1b")
 		if received.Len() != 0 {
 			t.Fatal("escape sent before decision")

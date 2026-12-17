@@ -13,10 +13,7 @@ import (
 
 func TestCloseStopCancelsInitializationAndClosesChild(t *testing.T) {
 	root := t.TempDir()
-	state, err := tabstate.Open(root, t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	state := tabstate.NewWindow(root)
 	tab := tabstate.Tab{Name: "initializing", Worktree: root, Status: tabstate.StatusInitializing}
 	if err := state.Add(&tab); err != nil {
 		t.Fatal(err)

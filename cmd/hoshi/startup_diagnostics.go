@@ -19,11 +19,11 @@ func openStartupLog(role string, started time.Time) *startupdiag.Log {
 		return nil
 	}
 	base := filepath.Join(state, "diagnostics")
-	if role == "frontend" {
-		log, _ := startupdiag.New(base, role, started)
+	if role == "child" {
+		log, _ := startupdiag.OpenChild(base, os.Getenv(startupLogRunEnv), started)
 		return log
 	}
-	log, _ := startupdiag.Open(base, os.Getenv(startupLogRunEnv), role, started)
+	log, _ := startupdiag.New(base, started)
 	return log
 }
 

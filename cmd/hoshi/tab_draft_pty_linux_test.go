@@ -16,15 +16,14 @@ import (
 	"testing"
 	"time"
 
+	pisession "github.com/iamcheyan/hoshi/internal/session"
 	"github.com/iamcheyan/hoshi/internal/store"
-	"github.com/iamcheyan/hoshi/internal/tabstate"
 )
 
 type draftTabPTY struct {
 	t                                         *testing.T
 	dir, work, sessions, binary, socket, tmux string
 	env                                       []string
-	state                                     *tabstate.Store
 }
 
 func newDraftTabPTY(t *testing.T, endpoint string) *draftTabPTY {
@@ -42,7 +41,7 @@ func newDraftTabPTY(t *testing.T, endpoint string) *draftTabPTY {
 		}
 	}
 	p := &draftTabPTY{t: t, dir: dir, work: work, sessions: sessions, binary: filepath.Join(dir, "hoshi"), socket: filepath.Join(dir, "socket"), tmux: tmux}
-	p.env = []string{"HOSHI_SHARED_TABS=" + os.Getenv("HOSHI_SHARED_TABS"), "PATH=" + os.Getenv("PATH"), "HOME=" + home, "XDG_CONFIG_HOME=" + config, "XDG_STATE_HOME=" + stateDir,
+	p.env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "XDG_CONFIG_HOME=" + config, "XDG_STATE_HOME=" + stateDir,
 		"PI_CODING_AGENT_DIR=" + filepath.Join(home, "pi"), "TERM=xterm-256color", "GIT_CONFIG_NOSYSTEM=1"}
 	settings := fmt.Sprintf("[chat]\nprovider=\"openai\"\n[openai]\nendpoint=%q\nmodel_id=\"draft-fixture\"\n[ui]\nlanguage=\"en\"\nfullscreen=true\n", endpoint+"/v1/chat/completions")
 	p.write(filepath.Join(config, "hoshi", "config.toml"), settings)
@@ -50,10 +49,6 @@ func newDraftTabPTY(t *testing.T, endpoint string) *draftTabPTY {
 	p.git(work, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "initial")
 	if out, err := exec.Command("go", "build", "-o", p.binary, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v: %s", err, out)
-	}
-	p.state, err = tabstate.Open(work, filepath.Join(stateDir, "hoshi", "tabs", "workspaces", tabKey(work)))
-	if err != nil {
-		t.Fatal(err)
 	}
 	t.Cleanup(func() { _, _ = p.run("kill-server") })
 	return p
@@ -133,6 +128,29 @@ func (p *draftTabPTY) start() {
 	p.waitText("draft-fixture")
 }
 
+// Window layouts are process-local. Look up durable sessions by content, not tab order.
+func (p *draftTabPTY) waitSession(text string) pisession.Info {
+	p.t.Helper()
+	for deadline := time.Now().Add(8 * time.Second); time.Now().Before(deadline); time.Sleep(40 * time.Millisecond) {
+		for _, info := range pisession.ListSessions(p.sessions) {
+			if strings.Contains(info.AllText, text) {
+				return info
+			}
+		}
+	}
+	p.t.Fatalf("no transcript containing %q", text)
+	return pisession.Info{}
+}
+
+func (p *draftTabPTY) sessionPaths() []string {
+	p.t.Helper()
+	paths, err := filepath.Glob(filepath.Join(p.sessions, "*.jsonl"))
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	return paths
+}
+
 func (p *draftTabPTY) restart() {
 	p.t.Helper()
 	p.keys("M-q")
@@ -153,7 +171,6 @@ func draftPTYReply(w http.ResponseWriter, text string) {
 }
 
 func TestDraftTabPTYRetriesFirstSubmission(t *testing.T) {
-	t.Setenv("HOSHI_SHARED_TABS", "1") // inspect the persistent layout
 	requests := make(chan json.RawMessage, 8)
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -233,13 +250,8 @@ func TestDraftTabPTYRetriesFirstSubmission(t *testing.T) {
 	write(sessions, "blocks session publication")
 	keys("Enter")
 	waitText("Tab initialization failed. Draft kept")
-	list, err := p.state.List(false)
-	if err != nil || len(list) != 2 {
-		t.Fatalf("read draft state: %v, tabs: %d", err, len(list))
-	}
-	failed := list[1]
-	if failed.Status != tabstate.StatusFailed || failed.Worktree == "" || failed.SessionPath != "" {
-		t.Fatalf("unexpected state after failed initialization: %+v", failed)
+	if refs() != originalRefs || worktrees() != originalWorktrees {
+		t.Fatal("failed draft changed the checkout")
 	}
 	select {
 	case <-requests:
@@ -299,19 +311,12 @@ func TestDraftTabPTYRetriesFirstSubmission(t *testing.T) {
 		t.Fatalf("retry did not send the prompt: %s", mustRun("capture-pane", "-p"))
 	}
 	waitText("draft-fixture-ok")
-	list, err = p.state.List(false)
-	if err != nil || len(list) != 2 {
-		t.Fatalf("read activated tab: %v, tabs: %d", err, len(list))
+	active := p.waitSession("draft-fixture-ok")
+	opened, err := store.OpenPiPath(active.Path)
+	if err != nil || opened.Cwd != work {
+		t.Fatalf("new session cwd differs from %q: %q, %v", work, opened.Cwd, err)
 	}
-	active := list[1]
-	if active.ID != failed.ID || active.Snapshot != failed.Snapshot || active.Worktree != failed.Worktree || active.Fork {
-		t.Fatalf("retry replaced the draft or its snapshot: %+v", active)
-	}
-	opened, err := store.OpenPiPath(active.SessionPath)
-	if err != nil || opened.Cwd != active.Worktree {
-		t.Fatalf("new session cwd differs from %q: %q, %v", active.Worktree, opened.Cwd, err)
-	}
-	if active.Worktree != work || active.Branch != "" || active.Snapshot != "" || refs() != originalRefs || worktrees() != originalWorktrees {
+	if refs() != originalRefs || worktrees() != originalWorktrees {
 		t.Fatal("new session changed the shared checkout or created a branch")
 	}
 	select {

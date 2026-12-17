@@ -7,10 +7,7 @@ import (
 )
 
 func TestTabViewsPreserveForkState(t *testing.T) {
-	state, err := tabstate.Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	state := tabstate.NewWindow(t.TempDir())
 	for _, tab := range []tabstate.Tab{{Name: "ordinary"}, {Name: "fork", Fork: true}} {
 		if err := state.Add(&tab); err != nil {
 			t.Fatal(err)

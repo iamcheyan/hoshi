@@ -12,10 +12,7 @@ func TestTabCleanExitKeepsOtherTab(t *testing.T) {
 	for _, activeExit := range []bool{true, false} {
 		t.Run(map[bool]string{true: "active", false: "background"}[activeExit], func(t *testing.T) {
 			root := t.TempDir()
-			st, err := tabstate.Open(root, t.TempDir())
-			if err != nil {
-				t.Fatal(err)
-			}
+			st := tabstate.NewWindow(root)
 			a, b := tabstate.Tab{Name: "A"}, tabstate.Tab{Name: "B"}
 			if err := st.Add(&a); err != nil {
 				t.Fatal(err)
@@ -58,10 +55,7 @@ func TestTabCleanExitKeepsOtherTab(t *testing.T) {
 
 func TestTabFailedExitRemainsVisible(t *testing.T) {
 	root := t.TempDir()
-	st, err := tabstate.Open(root, t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	st := tabstate.NewWindow(root)
 	tab := tabstate.Tab{Name: "A"}
 	if err := st.Add(&tab); err != nil {
 		t.Fatal(err)

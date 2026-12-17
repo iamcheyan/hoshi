@@ -41,10 +41,7 @@ func TestDraftTabCreationDoesNotCreateGitResources(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			state, err := tabstate.Open(root, t.TempDir())
-			if err != nil {
-				t.Fatal(err)
-			}
+			state := tabstate.NewWindow(root)
 			parent := tabstate.Tab{Name: "Main", Worktree: root, Settings: tabstate.Settings{Model: "test-model", Harness: store.HarnessReadOnly}}
 			if err := state.Add(&parent); err != nil {
 				t.Fatal(err)

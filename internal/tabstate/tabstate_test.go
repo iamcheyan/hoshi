@@ -1,21 +1,14 @@
 package tabstate
 
 import (
-	"os"
 	"path/filepath"
 	"sync"
 	"testing"
-
-	"github.com/iamcheyan/hoshi/internal/testutil"
 )
 
 func TestStoreLifecycleAndRecovery(t *testing.T) {
 	dir := t.TempDir()
-	store, err := Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	testutil.RequirePrivate(t, filepath.Join(dir, ".hoshi", "tabstate"), true)
+	store := NewWindow(dir)
 
 	tab := Tab{Name: "first", SessionPath: "/sessions/a", Worktree: filepath.Join(dir, "tree"), Branch: "feature/a", Status: StatusRunning}
 	if err := store.Add(&tab); err != nil {
@@ -31,7 +24,7 @@ func TestStoreLifecycleAndRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if loaded.Version != Version || loaded.ActiveTab != tab.ID {
+	if loaded.Workspace != dir || loaded.ActiveTab != tab.ID {
 		t.Fatalf("unexpected state: %+v", loaded)
 	}
 	if loaded.Tabs[0].Status != StatusInterrupted {
@@ -53,36 +46,10 @@ func TestStoreLifecycleAndRecovery(t *testing.T) {
 	}
 }
 
-func TestCorruptStateIsNeverOverwritten(t *testing.T) {
-	dir := t.TempDir()
-	store, err := Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Add(&Tab{Name: "safe"}); err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(dir, ".hoshi", "tabstate", "state.json")
-	if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.Load(); err == nil {
-		t.Fatal("expected corruption error")
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(data) != "{" {
-		t.Fatalf("corrupt state was overwritten: %q", data)
-	}
-}
-
 func TestConcurrentUpdatesPreserveBothChanges(t *testing.T) {
-	dir := t.TempDir()
-	one, _ := Open(dir)
+	store := NewWindow(t.TempDir())
 	tab := Tab{Name: "shared"}
-	if err := one.Add(&tab); err != nil {
+	if err := store.Add(&tab); err != nil {
 		t.Fatal(err)
 	}
 	var wg sync.WaitGroup
@@ -90,18 +57,13 @@ func TestConcurrentUpdatesPreserveBothChanges(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			s, err := Open(dir)
-			if err != nil {
-				t.Error(err)
-				return
-			}
-			if err := s.Update(tab.ID, func(tab *Tab) error { tab.Name += string(rune('a' + i)); return nil }); err != nil {
+			if err := store.Update(tab.ID, func(tab *Tab) error { tab.Name += string(rune('a' + i)); return nil }); err != nil {
 				t.Error(err)
 			}
 		}(i)
 	}
 	wg.Wait()
-	state, err := one.Load()
+	state, err := store.Load()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +74,7 @@ func TestConcurrentUpdatesPreserveBothChanges(t *testing.T) {
 
 func TestMissingWorktree(t *testing.T) {
 	dir := t.TempDir()
-	store, _ := Open(dir)
+	store := NewWindow(dir)
 	path := filepath.Join(dir, "gone")
 	tab := Tab{Worktree: path}
 	if err := store.Add(&tab); err != nil {

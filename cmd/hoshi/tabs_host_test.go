@@ -17,12 +17,9 @@ import (
 
 func TestTabOneShotAndStatus(t *testing.T) {
 	root := t.TempDir()
-	st, err := tabstate.Open(root, t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	st := tabstate.NewWindow(root)
 	tab := tabstate.Tab{Worktree: root, Settings: tabstate.Settings{Harness: store.HarnessReadOnly}}
-	if err = st.Add(&tab); err != nil {
+	if err := st.Add(&tab); err != nil {
 		t.Fatal(err)
 	}
 	c := &tabController{state: st, tasks: map[string]string{tab.ID: "one"}}
@@ -90,10 +87,7 @@ func TestTabForkPinsParentHarnessDespiteOtherTabPreferences(t *testing.T) {
 		t.Fatal(err)
 	}
 	base := &app{cfg: cfg, session: store.Session{Model: "test-model"}}
-	st, err := tabstate.Open(root, t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	st := tabstate.NewWindow(root)
 	parent := tabstate.Tab{Name: "A", Worktree: root, Settings: tabstate.Settings{Model: base.session.Model}}
 	if err := st.Add(&parent); err != nil {
 		t.Fatal(err)

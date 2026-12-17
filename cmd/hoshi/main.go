@@ -36,10 +36,6 @@ func main() { os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)) }
 
 func run(args []string, in *os.File, out, stderr io.Writer) (exitCode int) {
 	started := time.Now()
-	detachedTabHost := len(args) > 0 && args[0] == tabHostCommand
-	if detachedTabHost {
-		args = args[1:]
-	}
 	tabTask := takeTabTask()
 	tabLeaf := takeTabLeaf()
 	if len(args) > 0 && args[0] == webServiceCommand {
@@ -120,15 +116,12 @@ func run(args []string, in *os.File, out, stderr io.Writer) (exitCode int) {
 	positionals, err := parseStartupFlags(flags, args)
 	var diag *startupdiag.Log
 	if debugStartup {
-		role := "frontend"
-		switch {
-		case detachedTabHost:
-			role = "owner"
-		case os.Getenv("HOSHI_TAB_CHILD") == "1":
+		role := "host"
+		if os.Getenv("HOSHI_TAB_CHILD") == "1" {
 			role = "child"
 		}
 		diag = openStartupLog(role, started)
-		defer func() { finishStartupLog(diag, exitCode, role == "frontend", stderr) }()
+		defer func() { finishStartupLog(diag, exitCode, role == "host", stderr) }()
 		diag.Number("process.start", "pid", os.Getpid())
 		diag.Result("cli.parse", started, err)
 	}
@@ -238,25 +231,16 @@ func run(args []string, in *os.File, out, stderr io.Writer) (exitCode int) {
 		}
 	}
 	hasTerminal := in != nil && term.IsTerminal(int(in.Fd()))
-	interactive := (hasTerminal || detachedTabHost) && !startup.print && prompt == "" && stdinFlag == ""
+	interactive := hasTerminal && !startup.print && prompt == "" && stdinFlag == ""
 	if startup.resume && !interactive {
 		fmt.Fprintln(stderr, "--resume requires an interactive terminal")
 		return 2
 	}
 	outputFile, outputIsFile := out.(*os.File)
-	workspaceTabs := interactive && (detachedTabHost || outputIsFile && term.IsTerminal(int(outputFile.Fd()))) &&
+	workspaceTabs := interactive && outputIsFile && term.IsTerminal(int(outputFile.Fd())) &&
 		os.Getenv("HOSHI_TAB_CHILD") != "1" && os.Getenv("TERM") != "dumb" &&
 		!manageModels && !current && !startup.list && !startup.selectsSession() && startup.name == "" && len(positionals) == 0 &&
 		!noTabs && !noFullscreen && h.Enabled && cfg.Fullscreen
-	if workspaceTabs && !detachedTabHost && os.Getenv("HOSHI_SHARED_TABS") == "1" {
-		if attached, err := attachTabHost(in, outputFile, diag); attached {
-			if err != nil {
-				fmt.Fprintln(stderr, clean(err.Error()))
-				return 1
-			}
-			return 0
-		}
-	}
 	if !current && !manageModels && !startup.list && !interactive && stdinFlag == "" && in != nil && !hasTerminal && len(positionals) == 0 {
 		// A pipe is a convenient one-shot input source.
 		stdinFlag = "-"
@@ -268,7 +252,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) (exitCode int) {
 	editor := terminal.New(in, out)
 	firstSetup := !current && !startup.list && !startup.selectsSession() && model == "" && !cfg.ProviderConfigured &&
 		cfg.Region == "" && cfg.Profile == "" && len(cfg.Models) == 0
-	if firstSetup && interactive && !detachedTabHost {
+	if firstSetup && interactive {
 		ui := app{lang: lang, editor: editor}
 		services := []string{
 			ui.tr("本机 Ollama · 选择或下载模型", "Local Ollama · Select or download a model", "ローカル Ollama · モデル選択・ダウンロード"),
@@ -454,23 +438,11 @@ func run(args []string, in *os.File, out, stderr io.Writer) (exitCode int) {
 		if startup.sessionDir == "" && h.PiDir != hoshiSessionDirForTab(cwd) {
 			hostArgs = append(hostArgs, "--session-dir", h.PiDir)
 		}
-		if detachedTabHost {
-			hostErr = runDetachedTabHost(a, hostArgs, diag)
-		} else if os.Getenv("HOSHI_SHARED_TABS") == "1" {
-			hostErr = runTabHost(hostArgs, in, outputFile, diag)
-		} else {
-			hostErr = runWindowTabs(a, hostArgs, in, outputFile, diag)
-		}
-		if hostErr != nil {
+		if hostErr := runWindowTabs(a, hostArgs, in, outputFile, diag); hostErr != nil {
 			fmt.Fprintln(stderr, clean(hostErr.Error()))
 			return 1
 		}
 		return 0
-	}
-	if detachedTabHost {
-		diag.Event("owner.workspace_ineligible")
-		fmt.Fprintln(stderr, "workspace tabs require a model, history, and fullscreen mode")
-		return 1
 	}
 	a.editor.Suggest = a.commandSuggestions
 	a.editor.TabNavigation = tabEnabled()
@@ -899,18 +871,6 @@ func run(args []string, in *os.File, out, stderr io.Writer) (exitCode int) {
 	a.editor.VimMode = cfg.VimMode
 	policy := terminal.DefaultBrowserPolicy()
 	a.editor.BrowserPolicy = &policy
-	privateInbox, privateResults := a.startPrivatePrompts(themeCtx)
-	var privateTask privatePrompt
-	if privateInbox != nil {
-		a.editor.PrivatePromptReady = func() bool {
-			select {
-			case privateTask = <-privateInbox:
-				return true
-			default:
-				return false
-			}
-		}
-	}
 	a.editor.PaintBottom()
 	for {
 		if a.session.ExternalPi || a.sessionSnapshot {
@@ -925,19 +885,6 @@ func run(args []string, in *os.File, out, stderr io.Writer) (exitCode int) {
 		}
 		a.tabReport("idle")
 		parts, e := a.editor.Read(a.draft, a.paste, func(e error) { a.problem(e) })
-		if errors.Is(e, terminal.ErrPrivatePrompt) {
-			keepRunning := a.dispatchPrivate(privateTask)
-			if len(a.draft) == 1 && a.draft[0].Text == privateTask.Text && a.draft[0].Transient {
-				a.draft, a.draftInline = nil, nil
-			}
-			privateResults <- privateResult{privateTask.ID, a.requestFailed}
-			if !keepRunning {
-				showResumeHint = true
-				return 0
-			}
-			a.editor.PaintBottom()
-			continue
-		}
 		if errors.Is(e, io.EOF) {
 			showResumeHint = true
 			return 0
@@ -987,7 +934,6 @@ type app struct {
 	color            bool
 	requestFailed    bool
 	literalInput     bool
-	privateDispatch  bool
 	branch           string
 	branchAt         time.Time
 	indexMu          sync.Mutex
@@ -2419,10 +2365,8 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		}
 	} else if status == "interrupted" && answerShown {
 		a.draft = nil
-	} else if !a.privateDispatch {
-		a.draft = parts
 	} else {
-		a.draft = nil
+		a.draft = parts
 	}
 	if interrupted {
 		if queued := a.restoreQueuedParts(); len(queued) > 0 {

@@ -15,10 +15,7 @@ func TestChildCloseRequestAndStopPreserveData(t *testing.T) {
 	if err := os.WriteFile(session, []byte("session"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	st, err := tabstate.Open(root, t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	st := tabstate.NewWindow(root)
 	tab := tabstate.Tab{Name: "running", Worktree: root, SessionPath: session, Status: tabstate.StatusInitializing}
 	if err := st.Add(&tab); err != nil {
 		t.Fatal(err)

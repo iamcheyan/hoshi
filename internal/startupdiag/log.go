@@ -1,4 +1,4 @@
-// Package startupdiag records opt-in process and workspace startup events.
+// Package startupdiag records opt-in startup events for a host and its tab children.
 package startupdiag
 
 import (
@@ -29,7 +29,7 @@ type Log struct {
 	failed  bool
 }
 
-func New(base, role string, started time.Time) (*Log, error) {
+func New(base string, started time.Time) (*Log, error) {
 	if err := os.MkdirAll(base, 0700); err != nil {
 		return nil, err
 	}
@@ -38,14 +38,18 @@ func New(base, role string, started time.Time) (*Log, error) {
 	if err := mkdirPrivate(dir); err != nil {
 		return nil, err
 	}
-	log, err := Open(base, name, role, started)
+	log, err := open(base, name, "host", started)
 	if err != nil {
 		_ = os.Remove(dir)
 	}
 	return log, err
 }
 
-func Open(base, name, role string, started time.Time) (*Log, error) {
+func OpenChild(base, name string, started time.Time) (*Log, error) {
+	return open(base, name, "child", started)
+}
+
+func open(base, name, role string, started time.Time) (*Log, error) {
 	id, ok := strings.CutPrefix(name, runPrefix)
 	if !ok || len(id) < 26 || strings.ContainsFunc(id, func(r rune) bool {
 		return !(r >= 'A' && r <= 'Z' || r >= '2' && r <= '7')

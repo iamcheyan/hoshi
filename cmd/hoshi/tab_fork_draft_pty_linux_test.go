@@ -14,11 +14,9 @@ import (
 
 	"github.com/iamcheyan/hoshi/internal/pimsg"
 	pisession "github.com/iamcheyan/hoshi/internal/session"
-	"github.com/iamcheyan/hoshi/internal/tabstate"
 )
 
 func TestForkDraftTabsPTY(t *testing.T) {
-	t.Setenv("HOSHI_SHARED_TABS", "1") // inspect the persistent layout
 	type request struct {
 		Messages []struct {
 			Role, Content string
@@ -58,23 +56,6 @@ func TestForkDraftTabsPTY(t *testing.T) {
 	defer backend.Close()
 	defer releaseParent()
 	p := newDraftTabPTY(t, backend.URL)
-	waitTab := func(index int, ready func(tabstate.Tab) bool) tabstate.Tab {
-		t.Helper()
-		var list []tabstate.Tab
-		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); {
-			var err error
-			list, err = p.state.List(true)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(list) > index && ready(list[index]) {
-				return list[index]
-			}
-			time.Sleep(40 * time.Millisecond)
-		}
-		t.Fatalf("tab %d not ready: %+v\n%s", index, list, p.mustRun("capture-pane", "-p"))
-		return tabstate.Tab{}
-	}
 	awaitRequest := func() request {
 		t.Helper()
 		select {
@@ -137,35 +118,27 @@ func TestForkDraftTabsPTY(t *testing.T) {
 		p.typeText(":" + text)
 		p.keys("Enter")
 	}
-	idle := func(tab tabstate.Tab) bool { return tab.Status == tabstate.StatusIdle }
-	settled := func(tab tabstate.Tab) bool { return idle(tab) && tab.Leaf != "" }
-	draft := func(tab tabstate.Tab) bool {
-		return idle(tab) && tab.Fork && tab.DraftSource == p.work && tab.Worktree == "" && tab.SessionPath == ""
+	waitDraft := func() {
+		p.waitScreen("fork draft", func(s string) bool {
+			return strings.Contains(s, "Fork") && strings.Contains(s, "Ask a question") && !strings.Contains(s, "fixture-fork-reply")
+		})
 	}
 
 	p.start()
 	submit("parent-checkpoint-one")
 	awaitPrompt("parent-checkpoint-one", false)
 	p.keys("M-f")
-	waitTab(1, draft)
+	waitDraft()
 	assertGit(0)
 	assertQuiet()
 	releaseParent()
-	parent := waitTab(0, settled)
-	alt := waitTab(1, func(tab tabstate.Tab) bool { return draft(tab) && tab.CheckpointTab == "" })
-	if alt.ParentSession != parent.SessionPath || alt.ParentLeaf != parent.Leaf {
-		t.Fatal("Alt+F failed to pin the completed parent checkpoint")
-	}
-
 	p.keys("M-Left")
+	p.waitText("fixture-fork-reply")
 	submit("later-parent-message")
 	awaitPrompt("later-parent-message", false)
-	later := waitTab(0, func(tab tabstate.Tab) bool { return settled(tab) && tab.Leaf != parent.Leaf })
+	p.waitScreen("second parent reply", func(s string) bool { return strings.Count(s, "fixture-fork-reply") == 2 })
 	p.keys("M-Right")
-	p.restart()
-	if restored := waitTab(1, draft); restored.ID != alt.ID || restored.ParentLeaf != parent.Leaf {
-		t.Fatal("restored draft lost its checkpoint")
-	}
+	waitDraft()
 	assertGit(0)
 	assertQuiet()
 
@@ -173,24 +146,21 @@ func TestForkDraftTabsPTY(t *testing.T) {
 	submit("alt-fork-first-prompt")
 	awaitHandoff("parent-checkpoint-one", "later-parent-message")
 	p.waitText("Draft kept for retry")
-	failed := waitTab(1, func(tab tabstate.Tab) bool { return tab.Status == tabstate.StatusFailed })
+	failed := p.worktrees()
 	assertGit(1)
 	assertQuiet()
 	p.keys("i", "Enter")
 	awaitHandoff("parent-checkpoint-one", "later-parent-message")
 	awaitPrompt("alt-fork-first-prompt", true)
-	activated := waitTab(1, settled)
-	if activated.ID != failed.ID || activated.Snapshot != failed.Snapshot || activated.ParentLeaf != parent.Leaf {
-		t.Fatal("retry changed the fork identity, snapshot or checkpoint")
+	p.waitText("fixture-fork-reply")
+	if p.worktrees() != failed {
+		t.Fatal("retry changed the fork worktree")
 	}
 	assertGit(1)
 
 	p.keys("M-Left")
 	command("tabfork")
-	fork := waitTab(2, draft)
-	if fork.ParentLeaf != later.Leaf {
-		t.Fatal(":tabfork did not use the current parent checkpoint")
-	}
+	waitDraft()
 	assertGit(1)
 	assertQuiet()
 	p.waitScreen("second fork editor", func(s string) bool {
@@ -199,7 +169,7 @@ func TestForkDraftTabsPTY(t *testing.T) {
 	submit("command-fork-first-prompt")
 	awaitHandoff("later-parent-message", "alt-fork-first-prompt")
 	awaitPrompt("command-fork-first-prompt", true)
-	waitTab(2, settled)
+	p.waitText("fixture-fork-reply")
 	assertGit(2)
 
 	// Pick a historical session in the real reader, then append to that source
@@ -214,7 +184,7 @@ func TestForkDraftTabsPTY(t *testing.T) {
 	if _, err = external.AppendModelChange("openai", "draft-fixture"); err != nil {
 		t.Fatal(err)
 	}
-	leaf, err := external.AppendMessage(pimsg.UserMessage("historical-goal", nil, time.Now().UnixMilli()))
+	_, err = external.AppendMessage(pimsg.UserMessage("historical-goal", nil, time.Now().UnixMilli()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,10 +192,7 @@ func TestForkDraftTabsPTY(t *testing.T) {
 	p.waitText("historical-fork-choice")
 	p.typeText("historical-fork-choice")
 	p.keys("C-t")
-	historical := waitTab(3, func(tab tabstate.Tab) bool { return idle(tab) && tab.Fork && tab.Worktree == "" })
-	if historical.ParentLeaf != leaf || historical.ParentSession != external.Path() {
-		t.Fatalf("expected historical checkpoint %q in %q, got %+v", leaf, external.Path(), historical)
-	}
+	waitDraft()
 	if _, err = external.AppendMessage(pimsg.UserMessage("after-historical-selection", nil, time.Now().UnixMilli())); err != nil {
 		t.Fatal(err)
 	}
@@ -237,32 +204,38 @@ func TestForkDraftTabsPTY(t *testing.T) {
 	submit("historical-fork-first-prompt")
 	awaitHandoff("historical-goal", "after-historical-selection")
 	awaitPrompt("historical-fork-first-prompt", true)
-	waitTab(3, settled)
+	p.waitText("fixture-fork-reply")
 	assertGit(3)
 
 	const task = `--help @missing "keep these quotes"`
 	failHandoff.Store(true)
 	command("tabfork " + task)
 	awaitHandoff("historical-fork-first-prompt", "after-historical-selection")
-	taskFailed := waitTab(4, func(tab tabstate.Tab) bool { return tab.Status == tabstate.StatusFailed })
+	p.waitText("failed")
+	taskFailed := p.worktrees()
 	assertGit(4)
 	assertQuiet()
 	p.keys("M-r")
 	awaitHandoff("historical-fork-first-prompt", "after-historical-selection")
 	awaitPrompt(task, true)
-	taskTab := waitTab(4, settled)
-	if taskTab.Snapshot != taskFailed.Snapshot {
+	p.waitText("fixture-fork-reply")
+	taskTab := p.waitSession(task)
+	if taskFailed != p.worktrees() {
 		t.Fatal("eager fork retry created another snapshot")
 	}
 	assertGit(4)
 	assertQuiet()
 
-	p.restart()
-	p.waitText(task)
+	p.keys("M-Left")
+	p.waitText("historical-fork-first-prompt")
+	p.keys("M-Right")
+	p.waitScreen("back on task fork", func(s string) bool {
+		return strings.Contains(s, "fixture-fork-reply") && !strings.Contains(s, "historical-fork-first-prompt")
+	})
 	submit("resumed-task-tab-prompt")
 	awaitPrompt("resumed-task-tab-prompt", true)
-	if resumed := waitTab(4, func(tab tabstate.Tab) bool { return settled(tab) && tab.Leaf != taskTab.Leaf }); resumed.SessionPath != taskTab.SessionPath {
-		t.Fatal("restored fork started another session")
+	if resumed := p.waitSession("resumed-task-tab-prompt"); resumed.Path != taskTab.Path {
+		t.Fatal("switched fork started another session")
 	}
 	assertGit(4)
 	assertQuiet()

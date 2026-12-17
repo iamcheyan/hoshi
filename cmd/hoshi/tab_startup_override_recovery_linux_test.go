@@ -54,7 +54,7 @@ func TestTabRecoveryDoesNotReplayStartupModelFlags(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(config, "config.toml"), []byte(cfg), 0600); err != nil {
 		t.Fatal(err)
 	}
-	env := []string{"HOSHI_SHARED_TABS=1", "PATH=" + os.Getenv("PATH"), "HOME=" + home, "XDG_CONFIG_HOME=" + filepath.Join(home, ".config"), "XDG_STATE_HOME=" + filepath.Join(home, ".local", "state"), "TERM=xterm-256color", "GIT_CONFIG_NOSYSTEM=1"}
+	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "XDG_CONFIG_HOME=" + filepath.Join(home, ".config"), "XDG_STATE_HOME=" + filepath.Join(home, ".local", "state"), "TERM=xterm-256color", "GIT_CONFIG_NOSYSTEM=1"}
 	git := func(args ...string) {
 		t.Helper()
 		c := exec.Command("git", args...)
@@ -140,7 +140,7 @@ func TestTabRecoveryDoesNotReplayStartupModelFlags(t *testing.T) {
 	wait("switched", func(s string) bool { return strings.Contains(s, "model-b") })
 	prompt("second")
 	expect("A", "model-b")
-	// Find the isolated tab child beneath the frontend and workspace owner.
+	// The window host is the pane process; the active tab is its direct child.
 	out, e := run("display-message", "-p", "#{pane_pid}")
 	if e != nil {
 		t.Fatal(e)
@@ -154,15 +154,15 @@ func TestTabRecoveryDoesNotReplayStartupModelFlags(t *testing.T) {
 		}
 		return children[0]
 	}
-	owner := onlyChild(strings.TrimSpace(string(out)))
-	kill := exec.Command("kill", "-KILL", onlyChild(owner))
+	kill := exec.Command("kill", "-KILL", onlyChild(strings.TrimSpace(string(out))))
 	if out, e := kill.CombinedOutput(); e != nil {
 		t.Fatalf("kill child: %v %s", e, out)
 	}
-	time.Sleep(time.Second)
+	wait("child exit", func(s string) bool { return strings.Contains(s, "Tab process exited") })
 	send("M-r")
-	wait("retry", func(s string) bool { return strings.Contains(s, "model-a") || strings.Contains(s, "model-b") })
-	time.Sleep(time.Second)
+	wait("retry", func(s string) bool {
+		return strings.Contains(s, "model-b") && !strings.Contains(s, "Tab process exited")
+	})
 	prompt("after retry")
 	expect("A", "model-b")
 }
