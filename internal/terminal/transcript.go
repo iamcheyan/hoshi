@@ -429,6 +429,9 @@ func (e *Editor) browseTranscriptUntil(fd int, pause <-chan BusyPause, stop <-ch
 	lastTranscriptRefresh := time.Now()
 redraw:
 	for {
+		if stop != nil && e.BusyMenuPending != nil && e.BusyMenuPending() {
+			return nil
+		}
 		select {
 		case <-stop:
 			v.fullscreenReading, v.focusedReading = fullscreenReading, focusedReading
@@ -823,6 +826,11 @@ redraw:
 			continue
 		}
 		if menu.open {
+			if k == keyMousePress {
+				if index := readerPopup.popupMouseIndex(text); index >= 0 && index < len(readerPopup.suggestions) {
+					menu.selected, k = index, '\r'
+				}
+			}
 			if value := menu.handle(k, text, readerPopup.suggestions); value != "" {
 				if stop == nil {
 					if value == "/quit" {
@@ -834,9 +842,6 @@ redraw:
 				}
 				if e.BusyCommand != nil {
 					e.BusyCommand(value)
-					if value == "/model" {
-						return nil
-					}
 				}
 			}
 			if !menu.open {

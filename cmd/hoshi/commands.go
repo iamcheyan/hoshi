@@ -337,6 +337,16 @@ func (a *app) commandOptions(command string, args []string) ([]string, bool) {
 		}
 		return args, true
 	}
+	if title, labels, values, initial := a.settingOptions(command); len(values) > 0 {
+		idx, err := a.editor.SelectSetting(title, labels, initial)
+		if err != nil || idx < 0 || idx >= len(values) {
+			return nil, false
+		}
+		if command == "/index" && values[idx] == "clear" && !a.confirm(labels[idx], labels[idx]) {
+			return nil, false
+		}
+		return []string{values[idx]}, true
+	}
 	switch command {
 	case "/login":
 		label := a.codexLoginLabel()
@@ -356,91 +366,6 @@ func (a *app) commandOptions(command string, args []string) ([]string, bool) {
 			}
 		}
 		return []string{[]string{"codex", "xai"}[idx]}, true
-	case "/lang":
-		languages := []string{"zh", "en", "ja"}
-		idx, err := a.editor.SelectSetting(a.tr("选择界面语言", "Choose interface language", "表示言語を選択")+" · "+a.lang,
-			[]string{"zh · 简体中文", "en · English", "ja · 日本語"}, slices.Index(languages, a.lang))
-		if err != nil {
-			return nil, false
-		}
-		return []string{languages[idx]}, true
-	case "/eco":
-		modes := []string{"off", "on"}
-		current := 0
-		if a.cfg.Eco {
-			current = 1
-		}
-		idx, err := a.editor.SelectSetting("ECO", modes, current)
-		if err != nil {
-			return nil, false
-		}
-		return []string{modes[idx]}, true
-	case "/think":
-		modes := []string{"off", "on", "auto"}
-		idx, err := a.editor.SelectSetting(a.tr("选择推理模式", "Choose thinking mode", "思考モードを選択")+" · "+string(a.cfg.Thinking), []string{
-			"off · " + a.tr("关闭", "Off", "無効"),
-			"on · " + a.tr("开启", "On", "有効"),
-			"auto · " + a.tr("模型默认", "Model default", "モデル既定"),
-		}, slices.Index(modes, string(a.cfg.Thinking)))
-		if err != nil {
-			return nil, false
-		}
-		return []string{modes[idx]}, true
-	case "/harness":
-		modes := []string{store.HarnessChat, store.HarnessReadOnly, store.HarnessFull}
-		idx, err := a.editor.SelectSetting("Harness · "+a.harnessMode(), []string{
-			"chat · " + a.tr("纯聊天", "Chat only", "チャット専用"),
-			"readonly · " + a.tr("只读工具（默认）", "Read-only tools (default)", "読み取り専用（既定）"),
-			"full · " + a.tr("完整工具权限", "Full tool access", "すべてのツール権限"),
-		}, slices.Index(modes, a.harnessMode()))
-		if err != nil || idx < 0 || idx >= len(modes) {
-			return nil, false
-		}
-		return []string{modes[idx]}, true
-	case "/web":
-		modes := []string{"start", "stop", "restart", "status"}
-		idx, err := a.editor.SelectSetting(a.webServiceStatus(), []string{
-			"start · " + a.tr("开启", "Start", "開始"),
-			"stop · " + a.tr("关闭", "Stop", "停止"),
-			"restart · " + a.tr("重新启动", "Restart", "再起動"),
-			"status · " + a.tr("查看状态", "Status", "状態を確認"),
-		}, 3)
-		if err != nil || idx < 0 || idx >= len(modes) {
-			return nil, false
-		}
-		return []string{modes[idx]}, true
-	case "/style":
-		modes := []string{"brief", "normal", "detailed"}
-		current := a.cfg.Style
-		if current == "" {
-			current = "normal"
-		}
-		idx, err := a.editor.SelectSetting(a.tr("回答风格", "Response style", "回答スタイル")+" · "+a.styleLabel(current), []string{
-			"brief · " + a.tr("简洁（直给结论、零废话）", "Brief (direct answer, no filler)", "簡潔（結論優先、無駄なし）"),
-			"normal · " + a.tr("标准（模型默认，0 额外 Token）", "Normal (model default, 0 extra tokens)", "標準（モデル既定、追加トークンなし）"),
-			"detailed · " + a.tr("详细（展开原理、边界与示例）", "Detailed (reasoning, edge cases & examples)", "詳細（理由・境界条件・具体例を展開）"),
-		}, slices.Index(modes, current))
-		if err != nil {
-			return nil, false
-		}
-		return []string{modes[idx]}, true
-	case "/index":
-		modes := []string{"status", "enable"}
-		labels := []string{a.tr("查看状态", "View status", "状態を見る"), a.tr("开启工作区检索", "Enable workspace search", "ワークスペース検索を有効にする")}
-		if a.cfg.Index.Enabled {
-			modes = []string{"status", "build", "clear", "disable"}
-			labels = []string{labels[0], a.tr("建立或刷新索引", "Build or refresh the index", "索引を作成・更新"), a.tr("清除当前项目索引", "Clear this project’s index", "このプロジェクトの索引を削除"), a.tr("关闭工作区检索", "Disable workspace search", "ワークスペース検索を無効にする")}
-		} else if a.cfg.Index.Endpoint == "" {
-			labels[1] = a.tr("开启本机检索（首次下载约 38 MB）", "Enable local search (first download about 38 MB)", "ローカル検索を有効にする（初回約 38 MB）")
-		}
-		idx, err := a.editor.SelectSetting(a.tr("工作区检索 · 帮模型查找项目文件中的相关片段", "Workspace search · finds relevant passages in project files", "ワークスペース検索 · プロジェクト内の関連箇所を探す"), labels)
-		if err != nil {
-			return nil, false
-		}
-		if modes[idx] == "clear" && !a.confirm(labels[idx], labels[idx]) {
-			return nil, false
-		}
-		return []string{modes[idx]}, true
 	case "/plugins":
 		a.pluginSettings()
 		return nil, false
@@ -887,49 +812,16 @@ func (a *app) sessionInfo() {
 func (a *app) settingsMenu() {
 	selected := 0
 	for {
-		model := a.effectiveModel()
-		if model == "" {
-			model = a.tr("未设置", "Not set", "未設定")
-		}
-		type setting struct{ name, label, value string }
-		thinking := a.cfg.Thinking
-		if thinking == "" {
-			thinking = chat.ThinkingAuto
-		}
-		commands := []setting{
-			{"/model", a.tr("模型", "Model", "モデル"), model},
-			{"/resume", a.tr("切换会话", "Switch session", "会話を切り替え"), ""},
-			{"/eco", a.tr("本地节能模式", "Local ECO mode", "ローカル ECO モード"), a.onOff(a.cfg.Eco)},
-			{"/thinking", a.tr("推理模式", "Thinking", "推論モード"), string(thinking)},
-			{"/harness", a.tr("工具权限", "Tool permissions", "ツール権限"), a.harnessMode()},
-			{"/style", a.tr("回答风格", "Response style", "回答スタイル"), a.styleLabel(a.cfg.Style)},
-			{"/plugins", a.tr("插件", "Plugins", "プラグイン"), ""},
-			{"/web", a.tr("本地网页聊天", "Local web chat", "ローカル Web チャット"), a.onOff(webServiceRunning(a.cfg))},
-			{"/lang", a.tr("界面语言", "Language", "表示言語"), a.lang},
-			{"/theme", a.tr("配色主题", "Color theme", "カラーテーマ"), a.cfg.Theme},
-			{"/config", a.tr("查看配置", "View configuration", "設定内容を表示"), ""},
-		}
-		if pluginIsInstalled("xerj") {
-			commands = append(commands, setting{"/xerj", "XERJ", a.xerjModeLabel()})
-		}
-		descriptions := make(map[string]string)
-		for _, entry := range a.slashCommands() {
-			description, _, _ := strings.Cut(entry.desc, " [")
-			descriptions[entry.name] = description
-		}
-		items := make([]terminal.Choice, len(commands))
-		for i, c := range commands {
-			items[i] = terminal.Choice{Label: c.label, Search: c.name, Right: c.value, Detail: descriptions[c.name]}
-		}
+		items := a.settingsChoices()
 		i, err := a.editor.SelectMenu(a.tr("设置", "Settings", "設定"), items, a.menuOptions(false), selected)
 		if err != nil {
 			return
 		}
 		selected = i
-		if commands[i].name == "/xerj" {
+		if items[i].Search == "/xerj" {
 			a.xerjSettings()
 		} else {
-			a.command(commands[i].name)
+			a.command(items[i].Search)
 		}
 		a.editor.PaintBottom()
 	}

@@ -120,6 +120,8 @@ type Editor struct {
 	BusyQueue func(parts []Part, followUp bool)
 	// BusyCommand handles a slash command without submitting it as a prompt.
 	BusyCommand func(string)
+	// BusyMenuPending reports a request without consuming it, so the reader can yield input.
+	BusyMenuPending func() bool
 	// BusyMenu polls for a menu request on the busy input goroutine.
 	BusyMenu    func() <-chan BusyMenuResult
 	BusyRestore func() []Part

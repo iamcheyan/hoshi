@@ -65,6 +65,21 @@ func (s *screen) pickerLabel(row int) string {
 	return "[" + pickerAlphabet[row:row+1] + "] "
 }
 
+func (s *screen) popupMouseIndex(text string) int {
+	col, row, ok := mousePosition(text)
+	index := row - s.popupTop
+	if s.popupLargeDrawn {
+		index -= s.popupListOffset
+	}
+	if !ok || col < s.popupLeft-1 || col >= s.popupLeft-1+s.popupWidth || index < 0 || index >= s.popupContentHeight {
+		return -1
+	}
+	if index == 0 && s.popupPinFirst {
+		return 0
+	}
+	return s.popupScroll + index
+}
+
 func (s *screen) pickerIndex(text string) int {
 	if !s.pickerKeys || len(text) != 1 {
 		return -1
@@ -262,6 +277,9 @@ func (s *screen) drawLargePopup(width, height int) error {
 		var b strings.Builder
 		b.WriteString("\x1b7")
 		for i, text := range rows {
+			if i < len(s.popupRows) && s.popupRows[i] == text {
+				continue
+			}
 			fmt.Fprintf(&b, "\x1b[%d;%dH%s", top+i, left, text)
 		}
 		b.WriteString("\x1b8")

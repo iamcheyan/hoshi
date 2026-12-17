@@ -137,8 +137,8 @@ func TestBusyQuitCancelsAndSkipsDeferredCommands(t *testing.T) {
 			if a.session.Name != "fixture" {
 				t.Fatal("deferred mutation ran on quit")
 			}
-			if !strings.Contains(out.String(), "Commands") || !strings.Contains(out.String(), "Queued command: /name") {
-				t.Fatalf("missing immediate help or deferred notice: %q", out.String())
+			if strings.Contains(out.String(), "Commands") || strings.Contains(out.String(), "Queued command:") {
+				t.Fatalf("busy controls leaked into transcript: %q", out.String())
 			}
 			if len(a.session.Turns) != 1 || a.session.Turns[0].Status != "interrupted" {
 				t.Fatalf("turn not saved as interrupted: %+v", a.session.Turns)

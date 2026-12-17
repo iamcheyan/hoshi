@@ -18,10 +18,10 @@ func busyBrowserAction(policy *BrowserPolicy, k key, text string) string {
 	return ""
 }
 
-// WatchBusyBrowser handles transcript navigation, draft edits, queue submission,
-// and interruption while a model is running.
-// BusyPause transfers input ownership after the busy reader acknowledges it.
+// BusyMenuResult describes a picker owned by the busy input loop.
 type BusyMenuResult struct {
+	Title             string // Empty retains the model picker defaults.
+	Back              func() // Called after Escape closes a nested menu; may request its parent.
 	Choices           []Choice
 	Initial           int
 	Select            func(int)
@@ -31,11 +31,14 @@ type BusyMenuResult struct {
 	OnError           func()
 }
 
+// BusyPause transfers input ownership after the busy reader acknowledges it.
 type BusyPause struct {
 	Paused bool
 	Ack    chan struct{}
 }
 
+// WatchBusyBrowser handles transcript navigation, draft edits, queue submission,
+// and interruption while a model is running.
 func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pause <-chan BusyPause, before, after func(), interrupt func(), saved *[]Part, uiLock func() func()) error {
 	if e == nil || e.in == nil || (e.BrowserPolicy == nil && e.OnScroll == nil && e.OnScrollLines == nil && e.BusyQueue == nil) || e.Transcript == nil || !term.IsTerminal(int(e.in.Fd())) {
 		return nil
@@ -94,6 +97,8 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 		s.popupFavoriteTab = false
 		menuFiltered = nil
 		s.popupQuery = ""
+		s.popupTitle, s.popupControls, s.popupSearchHint = "", "", ""
+		s.popupScroll = 0
 		s.pickerKeys, explicitSearch = false, false
 		s.popupLarge = false
 		s.popupChoices = nil
@@ -112,7 +117,7 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 			return nil
 		}
 		s.suggestions = nil
-		if complete && e.Suggest != nil && selectionAnchor < 0 && d.plainSingleLine() && d.pos == len(d.cells) && (!e.ModalEditing || strings.HasPrefix(strings.TrimSpace(d.plainText()), "/")) {
+		if menu == nil && complete && e.Suggest != nil && selectionAnchor < 0 && d.plainSingleLine() && d.pos == len(d.cells) && (!e.ModalEditing || strings.HasPrefix(strings.TrimSpace(d.plainText()), "/")) {
 			current := d.plainText()
 			if current != dismissed {
 				s.suggestions = e.Suggest(current)
@@ -120,31 +125,6 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 		}
 		selected = min(selected, max(0, len(s.suggestions)-1))
 		s.selected = selected
-		if menu != nil {
-			s.suggestions = make([]Completion, len(menuFiltered))
-			s.popupChoices = make([]Choice, len(menuFiltered))
-			for i, index := range menuFiltered {
-				choice := menu.Choices[index]
-				s.suggestions[i] = Completion{Label: choice.Label}
-				s.popupChoices[i] = choice
-			}
-			if len(menuFiltered) == 0 {
-				s.suggestions = []Completion{{Label: "No matching models"}}
-				s.popupChoices = []Choice{{Label: "No matching models"}}
-			}
-			s.popupQuery = menuQuery
-			s.pickerKeys = menuQuery == "" && !explicitSearch
-			if explicitSearch {
-				s.popupQuery = "/" + menuQuery
-			}
-			s.popupSearchHint = "Search models or providers..."
-			s.popupLarge = true
-			s.popupTitle = "Switch model"
-			s.popupTabs = [2]string{"All", "Favorites"}
-			s.popupFavoriteTab = favoritesOnly
-			s.popupControls = "↑↓ Move · Enter Select · Ctrl+F Favorite · Tab Filter · Esc Cancel"
-			s.selected = menuSelected
-		}
 		lead := prompt
 		if !e.BusyStarted.IsZero() && e.BusyLabel != "" {
 			elapsed := time.Since(e.BusyStarted)
@@ -161,7 +141,50 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 		}
 		s.passiveCursor = e.ModalEditing && !s.composerFocus
 		s.steadyCursor = true
-		return s.redraw(lead, d.cells, d.pos, e.draftLabel)
+		if err := s.redraw(lead, d.cells, d.pos, e.draftLabel); err != nil {
+			return err
+		}
+		if menu != nil {
+			s.suggestions = make([]Completion, len(menuFiltered))
+			s.popupChoices = make([]Choice, len(menuFiltered))
+			for i, index := range menuFiltered {
+				choice := menu.Choices[index]
+				s.suggestions[i] = Completion{Label: choice.Label}
+				s.popupChoices[i] = choice
+			}
+			if len(menuFiltered) == 0 {
+				empty := "No matches"
+				if menu.Title == "" {
+					empty = "No matching models"
+				}
+				s.suggestions = []Completion{{Label: empty}}
+				s.popupChoices = []Choice{{Label: empty}}
+			}
+			s.popupQuery = menuQuery
+			s.pickerKeys = menuQuery == "" && !explicitSearch
+			if explicitSearch {
+				s.popupQuery = "/" + menuQuery
+			}
+			s.popupLarge = true
+			s.popupTitle, s.popupSearchHint = menu.Title, "Search..."
+			if menu.Title == "" {
+				s.popupTitle, s.popupSearchHint = "Switch model", "Search models or providers..."
+			}
+			s.popupControls = "↑↓ Move · Enter Select"
+			if menu.ToggleFavorite != nil {
+				s.popupTabs = [2]string{"All", "Favorites"}
+				s.popupFavoriteTab = favoritesOnly
+				s.popupControls += " · Ctrl+F Favorite · Tab Filter"
+			}
+			if menu.Back != nil {
+				s.popupControls += " · Esc Back"
+			} else {
+				s.popupControls += " · Esc Cancel"
+			}
+			s.selected = menuSelected
+			return s.drawPopup(nil, s.lastWidth, s.lastHeight)
+		}
+		return nil
 	}
 	repaint := func() error { return drawDraft(true) }
 	if err := repaint(); err != nil {
@@ -275,7 +298,7 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 			continue
 		default:
 		}
-		if normal {
+		if normal && menu == nil && menuWait == nil {
 			s.composerFocus = false
 			s.composerRows = nil
 			if err := drawDraft(false); err != nil {
@@ -303,6 +326,8 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 			if err := repaint(); err != nil {
 				return err
 			}
+			// Poll for a reader command's menu before consuming buffered keys.
+			continue
 		}
 		if e.input.r.Buffered() == 0 {
 			ready, waitErr := waitTerminalInput(fd, 75*time.Millisecond)
@@ -350,9 +375,13 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 				continue
 			}
 			if k == 0x1b {
+				current := menu
 				unlock := uiLock()
 				closeMenu()
 				unlock()
+				if current != nil && current.Back != nil {
+					current.Back()
+				}
 				if err := repaint(); err != nil {
 					return err
 				}
@@ -367,9 +396,23 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 						menuSelected, k = index, '\r'
 					}
 				}
+				if k == keyMousePress {
+					index := s.popupMouseIndex(text)
+					if index < 0 || index >= len(menuFiltered) {
+						continue
+					}
+					menuSelected, k = index, '\r'
+				}
 				switch k {
-				case '\t':
-					favoritesOnly = !favoritesOnly
+				case keyWheelUp:
+					menuSelected = max(0, menuSelected-1)
+				case keyWheelDown:
+					menuSelected = min(max(0, len(menuFiltered)-1), menuSelected+1)
+				case '\t', keyLeft, keyRight:
+					if menu.ToggleFavorite == nil {
+						continue
+					}
+					favoritesOnly = k == keyRight || k == '\t' && !favoritesOnly
 					menuSelected = 0
 					filterMenu()
 				case 6:

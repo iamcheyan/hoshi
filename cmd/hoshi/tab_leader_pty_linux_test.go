@@ -145,6 +145,7 @@ func TestTabLeaderMenuPTY(t *testing.T) {
 	p.typeText("blue")
 	p.keys("Enter")
 	p.waitText("Color theme: blue")
+	p.keys("Enter")
 	p.waitText("leader-draft-text")
 	list, err := p.state.List(false)
 	if err != nil || len(list) != 2 || list[1].Worktree != p.work || list[1].SessionPath != "" || list[1].Status != tabstate.StatusIdle {

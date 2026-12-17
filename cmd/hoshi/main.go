@@ -1003,6 +1003,7 @@ type app struct {
 	notifications    []taskNotification
 	favoriteModels   map[string]bool
 	busyBrowserPause func(bool)
+	controlOutput    func(string)
 	busyGenerating   bool
 	queueMu          sync.Mutex
 	queued           []queuedMessage
@@ -1117,6 +1118,10 @@ func (a *app) showDeliveredPrompts(prompts []chat.Prompt, busyBrowsing bool) {
 
 // line prints application text, not the user's message or the model's reply.
 func (a *app) line(s string) {
+	if a.controlOutput != nil {
+		a.controlOutput(s)
+		return
+	}
 	s = strings.TrimLeft(s, " ")
 	if !strings.HasPrefix(s, "▸") {
 		s = "▸ " + s
@@ -1490,7 +1495,7 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 			transient = transient || part.Transient
 		}
 		if a.editor != nil && !transient {
-			if a.tabDraft {
+			if a.tabDraft && !a.interactive {
 				a.problem(a.editor.EchoSubmission(parts))
 			}
 			a.editor.RememberCommand(msg)
@@ -1832,11 +1837,16 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	stopCurrentSpinner := func() { setSpinner(func() {}) }
 	var busyDraft []terminal.Part
 	var pendingCommands []func() bool
-	var busyMenu <-chan terminal.BusyMenuResult
+	controls := liveControls{active: a, mu: &uiMu}
 	quitAfterCancel := false
 	if a.editor != nil {
-		a.editor.BusyMenu = func() <-chan terminal.BusyMenuResult { result := busyMenu; busyMenu = nil; return result }
-		defer func() { a.editor.BusyMenu = nil }()
+		a.editor.BusyMenuPending = func() bool { return controls.pending != nil }
+		a.editor.BusyMenu = func() <-chan terminal.BusyMenuResult {
+			result := controls.pending
+			controls.pending = nil
+			return result
+		}
+		defer func() { a.editor.BusyMenu = nil; a.editor.BusyMenuPending = nil }()
 		a.editor.BusyCommand = func(msg string) {
 			uiMu.Lock()
 			defer uiMu.Unlock()
@@ -1848,7 +1858,7 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 			if len(words) == 0 {
 				return
 			}
-			if a.runTabCommand(words, nil) {
+			if a.runTabCommand(words, nil) || controls.handle(msg, words, nil) {
 				return
 			}
 			switch strings.ToLower(words[0]) {
@@ -1863,7 +1873,7 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 			case "/queue":
 				if len(words) >= 2 && words[1] == "restore" {
 					pendingCommands = append(pendingCommands, func() bool { return a.command(msg) })
-					a.line(fmt.Sprintf("Queued command: %s (runs after this response)", words[0]))
+					controls.notice(words[0], a.tr("回答结束后恢复草稿", "Restore draft after this response", "応答後に下書きを復元"))
 				} else {
 					a.queueCommand(words[1:])
 				}
@@ -1877,14 +1887,11 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 				if len(words) > 1 {
 					stopCurrentSpinner()
 					a.command(msg)
-					break
 				}
-				pendingCommands = append(pendingCommands, func() bool { return a.command(msg) })
-				a.line(fmt.Sprintf("Queued command: %s (runs after this response)", words[0]))
 			case "/model":
 				if len(words) != 1 {
 					pendingCommands = append(pendingCommands, func() bool { return a.command(msg) })
-					a.line(fmt.Sprintf("Queued command: %s (runs after this response)", words[0]))
+					controls.notice("/model", strings.Join(words[1:], " "))
 					break
 				}
 				// Discovery uses a snapshot and never owns terminal input.
@@ -1897,7 +1904,7 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 				}
 				needFavorites := a.favoriteModels == nil
 				results := make(chan terminal.BusyMenuResult, 1)
-				busyMenu = results
+				controls.pending = results
 				go func() {
 					if needFavorites {
 						if prefs, err := snapshot.prefs.RuntimePreferences(); err == nil {
@@ -1970,7 +1977,7 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 								}
 								return true
 							})
-							a.line("Model change queued: " + id + " (runs after this response)")
+							controls.notice("/model", id)
 							return
 						}
 						if index < 0 || index >= len(available) {
@@ -1990,25 +1997,18 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 							}
 							return true
 						})
-						a.line("Model change queued: " + choice.id + " (runs after this response)")
+						controls.notice("/model", choice.id)
 					}
 					results <- result
 				}()
-			case "/think", "/thinking", "/harness", "/style":
-				if a.busyReadOnlyCommand(words) {
-					break
-				}
-				// Never run an interactive selector on the busy input thread.
-				// It would prevent authorization from taking input ownership and
-				// would hold uiMu across an unbounded terminal read.
-				pendingCommands = append(pendingCommands, func() bool { return a.command(msg) })
-				a.line(fmt.Sprintf("Queued command: %s (runs after this response)", words[0]))
+			case "/clean", "/fullscreen":
+				a.command(msg)
 			default:
 				if a.busyReadOnlyCommand(words) {
 					return
 				}
 				pendingCommands = append(pendingCommands, func() bool { return a.command(msg) })
-				a.line(fmt.Sprintf("Queued command: %s (runs after this response)", words[0]))
+				controls.notice(words[0], a.tr("此操作将在本轮回答结束后执行。", "This action will run after the current response.", "応答後に実行します。"))
 			}
 		}
 		defer func() { a.editor.BusyCommand = nil }()
@@ -2433,6 +2433,7 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	if len(busyDraft) > 0 {
 		a.draft = busyDraft
 	}
+	controls.finish()
 	if quitAfterCancel {
 		return false
 	}
@@ -3027,6 +3028,31 @@ func (a *app) command(msg string) bool {
 				a.editor.MenuBackRequested = false
 			}
 		}()
+	}
+	if a.editor != nil && a.interactive && !a.busyGenerating {
+		if title, items := a.infoPopup(msg); len(items) > 0 {
+			_, _ = a.editor.SelectMenu(title, items, a.menuOptions(false))
+			return true
+		}
+	}
+	if a.interactive && a.editor != nil && !a.busyGenerating && a.controlOutput == nil {
+		switch command {
+		case "/think", "/style", "/harness", "/theme", "/lang", "/eco", "/clean", "/fullscreen", "/web", "/queue", "/reload", "/name", "/export", "/image", "/index":
+			var feedback []terminal.Choice
+			a.controlOutput = func(text string) {
+				for line := range strings.SplitSeq(clean(text), "\n") {
+					if strings.TrimSpace(line) != "" {
+						feedback = append(feedback, terminal.Choice{Label: line})
+					}
+				}
+			}
+			defer func() {
+				a.controlOutput = nil
+				if len(feedback) > 0 {
+					_, _ = a.editor.SelectMenu(command, feedback, a.menuOptions(false))
+				}
+			}()
+		}
 	}
 	if a.editor != nil {
 		var ok bool

@@ -1,7 +1,6 @@
 package terminal
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -155,7 +154,8 @@ func (s *screen) redraw(lead string, cells []cell, cursor int, label func(cell) 
 	}
 	s.lastWidth, s.lastHeight = width, height
 	fullscreen := s.composer > 0
-	if s.popupHeight > 0 {
+	// Keep the busy picker overlay between spinner ticks and search keystrokes.
+	if s.popupHeight > 0 && !s.popupLarge {
 		if err := s.clearPopup(); err != nil {
 			return err
 		}
@@ -368,7 +368,6 @@ func (s *screen) redraw(lead string, cells []cell, cursor int, label func(cell) 
 	s.composerRows = newComposerRows
 	s.rows, s.row, s.col, s.menuRows = len(rows), row, col, len(menu)
 
-	err = errors.Join(err, s.clearPopup())
 	return err
 }
 

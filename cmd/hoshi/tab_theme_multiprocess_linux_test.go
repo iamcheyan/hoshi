@@ -179,6 +179,7 @@ func TestTabThemeAcrossProcesses(t *testing.T) {
 	keys("-l", "/theme blue")
 	keys("Enter")
 	wait(func(s string) bool { return strings.Contains(s, "Color theme: blue") })
+	keys("Enter")
 	keys("M-Left")
 	// Blue's composer background is distinct from the default; ANSI output from
 	// tmux exposes the actual rendered child screen, not merely the host bar.
@@ -206,6 +207,7 @@ func TestTabThemeAcrossProcesses(t *testing.T) {
 	keys("-l", "/theme default")
 	keys("Enter")
 	wait(func(s string) bool { return strings.Contains(s, "Color theme: default") })
+	keys("Enter")
 	keys("M-Left")
 	checkDefaultColors(wait(func(s string) bool {
 		_, body, _ := strings.Cut(s, "\n")
@@ -220,6 +222,7 @@ func TestTabThemeAcrossProcesses(t *testing.T) {
 	keys("-l", "/theme blue")
 	keys("Enter")
 	wait(func(s string) bool { return strings.Contains(s, "Color theme: blue") })
+	keys("Enter")
 	keys("M-Left")
 	wait(func(s string) bool {
 		_, body, _ := strings.Cut(s, "\n")

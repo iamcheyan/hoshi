@@ -499,22 +499,11 @@ func (e *Editor) selectItemsInline(title string, items []Choice, options, search
 			if !popup {
 				continue
 			}
-			col, row, ok := mousePosition(text)
-			index := row - popupScreen.popupTop
-			if popupScreen.popupLargeDrawn {
-				index -= popupScreen.popupListOffset
-			}
-			if !ok || col < popupScreen.popupLeft-1 || col >= popupScreen.popupLeft-1+popupScreen.popupWidth || index < 0 || index >= popupScreen.popupContentHeight {
+			index := popupScreen.popupMouseIndex(text)
+			if index < 0 || index >= len(filtered) {
 				continue
 			}
-			selected = popupScreen.popupScroll + index
-			if index == 0 && popupScreen.popupPinFirst {
-				selected = 0
-			}
-			if selected >= len(filtered) {
-				continue
-			}
-			choice := filtered[selected]
+			choice := filtered[index]
 			label, _, _ := strings.Cut(options[choice], "\x00")
 			if err := finish("✓ " + label); err != nil {
 				return -1, err
