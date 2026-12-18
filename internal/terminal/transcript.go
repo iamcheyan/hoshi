@@ -498,7 +498,7 @@ redraw:
 		}
 		contentWidth := w
 		gutterWidth := 0
-		if e.RelativeLineNumbers && e.ModalEditing && w >= 40 {
+		if e.RelativeLineNumbers && w >= 20 {
 			gutterWidth = relativeGutterWidth(height)
 			contentWidth -= gutterWidth
 		}

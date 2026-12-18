@@ -688,6 +688,20 @@ func TestRelativeNumberGutterRendersNeovimStyleDistanceAndCurrentLine(t *testing
 	}
 }
 
+func TestRelativeLineNumbersRenderInReadOnlyReader(t *testing.T) {
+	ed, out := withKeys(t, "q")
+	ed.InAltScreen = true
+	ed.RelativeLineNumbers = true
+	ed.BrowserPolicy = loadBrowserPolicy(t)
+	ed.Transcript = func(int) string { return "one\ntwo\nthree" }
+	if err := ed.browseTranscript(-1); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), " 1 two") {
+		t.Fatalf("read-only reader missing relative gutter row; output=%q", out.String())
+	}
+}
+
 func TestReaderKeepsExistingAlternateScreen(t *testing.T) {
 	ed, out := withKeys(t, "kq")
 	ed.InAltScreen = true
