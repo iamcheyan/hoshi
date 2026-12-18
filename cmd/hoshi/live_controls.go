@@ -33,7 +33,7 @@ func (c *liveControls) finish() {
 	}
 	a, n := c.active, c.next
 	a.cfg.RelativeNumber = n.cfg.RelativeNumber
-	a.cfg.Thinking, a.cfg.Style, a.cfg.Harness, a.cfg.Eco, a.lang = n.cfg.Thinking, n.cfg.Style, n.cfg.Harness, n.cfg.Eco, n.lang
+	a.cfg.Thinking, a.cfg.Style, a.cfg.Harness, a.lang = n.cfg.Thinking, n.cfg.Style, n.cfg.Harness, n.lang
 }
 func (c *liveControls) handle(msg string, words []string, back func()) bool {
 	a := c.active
@@ -86,7 +86,7 @@ func (c *liveControls) handle(msg string, words []string, back func()) bool {
 		}
 	}
 	view := a
-	if cmd == "/config" || cmd == "/eco" {
+	if cmd == "/config" {
 		view = n
 	}
 	if title, items := view.infoPopup(msg); len(items) > 0 {
@@ -99,7 +99,7 @@ func (c *liveControls) handle(msg string, words []string, back func()) bool {
 	}
 	if len(words) > 1 {
 		switch cmd {
-		case "/set", "/think", "/style", "/harness", "/eco", "/lang", "/tabbar":
+		case "/set", "/think", "/style", "/harness", "/lang", "/tabbar":
 			var out, errs bytes.Buffer
 			n.out = &out
 			n.printErrors = &errs

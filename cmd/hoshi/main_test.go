@@ -402,7 +402,7 @@ func TestSessionInfoResumeNameAndNew(t *testing.T) {
 	}
 }
 
-func TestECOIsLocalModelOnlyAndPersistsToggle(t *testing.T) {
+func TestLocalModelOutputDefaultsToProvider(t *testing.T) {
 	root := t.TempDir()
 	preferences := store.Store{Root: root, Enabled: true}
 	a := app{cfg: store.Settings{Provider: "openai", Endpoint: "http://127.0.0.1:8080/v1/chat/completions"}, prefs: preferences, out: io.Discard, lang: "en"}
@@ -414,11 +414,8 @@ func TestECOIsLocalModelOnlyAndPersistsToggle(t *testing.T) {
 		t.Fatal("remote endpoint should not count as local")
 	}
 	a.command("/eco on")
-	if !a.cfg.Eco {
-		t.Fatal("ECO command did not enable the mode")
-	}
 	got, err := preferences.RuntimePreferences()
-	if err != nil || got.Eco == nil || !*got.Eco {
-		t.Fatalf("ECO preference = %+v, %v", got.Eco, err)
+	if err != nil || got.Eco != nil {
+		t.Fatalf("removed ECO command unexpectedly persisted a setting: %+v, %v", got.Eco, err)
 	}
 }

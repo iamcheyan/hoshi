@@ -27,18 +27,18 @@ func TestLiveSettingsMenu(t *testing.T) {
 		}
 		a.editor.BusyCommand("/settings")
 		m := next()
-		if len(m.Choices) < 6 || m.Choices[5].Search != "/style" {
+		if len(m.Choices) < 6 || m.Choices[4].Search != "/style" {
 			t.Fatal("settings missing")
 		}
-		m.Select(5)
+		m.Select(4)
 		next().Select(0)
 		if a.cfg.Style != "normal" || ctx.Err() != nil {
 			t.Fatal("active request changed")
 		}
-		if next().Choices[5].Right == m.Choices[5].Right {
+		if next().Choices[4].Right == m.Choices[4].Right {
 			t.Fatal("new style not visible")
 		}
-		for _, cmd := range []string{"/session", "/config", "/help", "/tokens", "/queue", "/theme", "/thinking", "/lang", "/harness", "/eco"} {
+		for _, cmd := range []string{"/session", "/config", "/help", "/tokens", "/queue", "/theme", "/thinking", "/lang", "/harness"} {
 			a.editor.BusyCommand(cmd)
 			if len(next().Choices) == 0 {
 				t.Fatal(cmd)

@@ -572,19 +572,10 @@ func (a *app) workspaceRichToolHandlerWithUpdates(ctx context.Context, call chat
 		return chat.ToolOutput{}, err
 	}
 	limits := normalToolLimits
-	eco := a.ecoActive()
-	if eco {
-		limits = ecoToolLimits(a.modelContextWindow())
-		share := max(256, limits.readChars/chat.ToolBatchSize(ctx))
-		limits.readChars, limits.grepChars, limits.lsChars, limits.findChars = share, share, share, share
-	}
 	limits.allowOutside = a.cfg.ReadOutside
 	if call.Name == "write" || call.Name == "edit" || call.Name == "shell" {
 		if a.cfg.Harness != store.HarnessFull {
 			return chat.ToolOutput{}, errors.New("write and shell tools require the full harness")
-		}
-		if eco && call.Name == "shell" {
-			return fullToolHandlerWithLimits(ctx, call, a.authorizeFullTool, update, limits.readChars, limits.readDefault)
 		}
 		return fullToolHandlerWithProgress(ctx, call, a.authorizeFullTool, update)
 	}
@@ -613,15 +604,6 @@ func (a *app) workspaceRichToolHandlerWithUpdates(ctx context.Context, call chat
 	}
 	text, err := workspaceToolHandlerWithLimits(ctx, call, limits)
 	return chat.ToolOutput{Text: text}, err
-}
-
-func ecoToolLimits(window int) toolLimits {
-	budget := 4096
-	if window > 0 {
-		budget = min(8192, max(256, window/2))
-	}
-	return toolLimits{readDefault: 120, readChars: budget, lsDefault: 60, lsChars: budget,
-		findDefault: 80, findChars: budget, grepDefault: 20, grepChars: budget, grepLineChars: 240}
 }
 
 func formatToolCardArguments(call chat.ToolCall) string {

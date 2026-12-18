@@ -1146,8 +1146,6 @@ func (a *app) toolsEnabled() bool {
 	return a.cfg.Harness != store.HarnessChat && a.cfg.Tools && a.cfg.Style != store.StyleChatOnly && a.cfg.Provider != chat.NPUProvider
 }
 
-func (a *app) ecoActive() bool { return a.cfg.Eco && a.isLocalModel() }
-
 func (a *app) isLocalModel() bool {
 	if a.cfg.Provider == chat.NPUProvider {
 		return true
@@ -1562,12 +1560,6 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	var conversation store.PiConversation
 	localModel := a.isLocalModel()
 	maxOutput := a.cfg.MaxOutput
-	if localModel && !a.cfg.MaxOutputConfigured && maxOutput == 0 {
-		maxOutput = 2048
-		if window := a.modelContextWindow(); window > 0 {
-			maxOutput = min(maxOutput, max(1, window/8))
-		}
-	}
 	// Associate the completed turn with the model in use when it started,
 	// rather than a later selection made while the request is running.
 	turnModel := a.effectiveModel()
@@ -1650,9 +1642,6 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 			toolNames[i] = tool.Name
 		}
 		projectBudget, topLevelLimit := 0, 32
-		if a.ecoActive() {
-			projectBudget = 3 << 10
-		}
 		if localModel {
 			topLevelLimit = 0
 		}
@@ -1702,9 +1691,6 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		}
 	}
 	req.System = appendSystemInstruction(req.System, styleInstruction(a.cfg.Style))
-	if a.ecoActive() && (a.cfg.Style == "" || a.cfg.Style == "normal") {
-		req.System = appendSystemInstruction(req.System, "Conserve context. Answer directly. Read only relevant file ranges and use offset/limit for large files. Avoid repeating prior content.")
-	}
 	if a.session.Cwd == "" {
 		a.session.Cwd = a.cwd()
 	}
@@ -2902,15 +2888,7 @@ func (a *app) busyReadOnlyCommand(words []string) bool {
 	case "/name":
 		a.line(a.session.Name)
 	case "/eco":
-		state := a.tr("关闭", "off", "無効")
-		if a.cfg.Eco {
-			state = a.tr("开启", "on", "有効")
-		}
-		if a.cfg.Eco && !a.isLocalModel() {
-			a.line(a.tr("ECO 已保存为开启，切换到本地模型后生效。", "ECO is saved as on and will apply when you switch to a local model.", "ECO は有効に設定され、ローカルモデルに切り替えると適用されます。"))
-		} else {
-			a.line(a.tr("本地模型 ECO：", "Local-model ECO: ", "ローカルモデル ECO：") + state)
-		}
+		a.line(a.tr("ECO 模式已移除。", "ECO mode has been removed.", "ECO モードは削除されました。"))
 	case "/web":
 		a.line(fmt.Sprintf("Web service: %s · %s", a.onOff(a.cfg.WebEnabled), webServiceDetails(a.cfg.WebAddr)))
 	default:
@@ -2925,7 +2903,7 @@ func externalPiCommandAllowed(command string) bool {
 	switch command {
 	case "/exit", "/quit", "/q", "/fork", "/clone", "/new", "/resume", "/switch",
 		"/clean", "/fullscreen", "/session", "/settings", "/history", "/search", "/tabbar",
-		"/clear", "/changes", "/show", "/tokens", "/export", "/eco", "/lang",
+		"/clear", "/changes", "/show", "/tokens", "/export", "/lang",
 		"/think", "/theme", "/harness", "/style", "/config", "/", "/help",
 		"/rename", "/delete", "/index", "/xerj", "/plugins", "/web", "/reload",
 		"/mcp", "/login", "/update", "/queue":
@@ -2983,7 +2961,7 @@ func (a *app) command(msg string) bool {
 	}
 	if a.interactive && a.editor != nil && !a.busyGenerating && a.controlOutput == nil {
 		switch command {
-		case "/set", "/think", "/style", "/harness", "/theme", "/tabbar", "/lang", "/eco", "/clean", "/fullscreen", "/web", "/queue", "/reload", "/name", "/export", "/image", "/index":
+		case "/set", "/think", "/style", "/harness", "/theme", "/tabbar", "/lang", "/clean", "/fullscreen", "/web", "/queue", "/reload", "/name", "/export", "/image", "/index":
 			var feedback []terminal.Choice
 			a.controlOutput = func(text string) {
 				for line := range strings.SplitSeq(clean(text), "\n") {
@@ -3315,29 +3293,7 @@ func (a *app) command(msg string) bool {
 	case "/editor":
 		a.editMessage(strings.Join(args, " "))
 	case "/eco":
-		if len(args) == 1 && (args[0] == "on" || args[0] == "off") {
-			enabled := args[0] == "on"
-			if err := a.prefs.UpdateRuntimePreferences(func(p *store.RuntimePreferences) error {
-				p.Eco = &enabled
-				return nil
-			}); err != nil {
-				a.problem(err)
-				break
-			}
-			a.cfg.Eco = enabled
-		} else if len(args) != 0 && !(len(args) == 1 && args[0] == "status") {
-			a.line(a.tr("用法：/eco [on|off|status]", "Usage: /eco [on|off|status]", "使い方：/eco [on|off|status]"))
-			break
-		}
-		state := a.tr("关闭", "off", "無効")
-		if a.cfg.Eco {
-			state = a.tr("开启", "on", "有効")
-		}
-		if a.cfg.Eco && !a.isLocalModel() {
-			a.line(a.tr("ECO 已保存为开启，切换到本地模型后生效。", "ECO is saved as on and will apply when you switch to a local model.", "ECO は有効に設定され、ローカルモデルに切り替えると適用されます。"))
-		} else {
-			a.line(a.tr("本地模型 ECO：", "Local-model ECO: ", "ローカルモデル ECO：") + state)
-		}
+		a.line(a.tr("ECO 模式已移除。", "ECO mode has been removed.", "ECO モードは削除されました。"))
 	case "/lang":
 		if len(args) == 0 {
 			a.line(a.lang + " · zh 简体中文 / en English / ja 日本語")

@@ -82,7 +82,6 @@ Attach the `.log` files from that run to your report. The frontend, newly starte
 | **Web Chat** | Use `Space w` or `/web start` to start a local background service, `/web status` to see its address and `/web stop` to stop it. Browse chats across workspaces and open one to see its directory. No tools are enabled. |
 | **Provider Auto-discovery** | Detects API keys in environment variables, queries model lists in parallel |
 | **Web Search** | Tavily · Brave · SearXNG |
-| **ECO Mode** | `/eco` adds adaptive context compaction for small local models |
 | **Self-update** | `hoshi update` or `/update`, SHA-256 verified |
 
 ### Key Bindings
@@ -114,7 +113,6 @@ Attach the `.log` files from that run to your report. The frontend, newly starte
 | `/compact` | Compact history into a summary |
 | `/tokens` · `/changes` | Token usage · file changes this turn |
 | `/index` | Workspace search (XERJ) |
-| `/eco on\|off\|status` | Local-model ECO mode |
 | `/export` · `/update` · `/lang` | Export · update · language |
 | `/theme` | Choose `default`, `blue`, or `kanagawa`. Unknown names use `default`. |
 

@@ -18,6 +18,8 @@ import (
 	"github.com/aws/smithy-go/logging"
 	"github.com/aws/smithy-go/metrics"
 	"github.com/aws/smithy-go/tracing"
+
+	"github.com/iamcheyan/hoshi/internal/pimsg"
 )
 
 type sdkReader struct {
@@ -45,6 +47,34 @@ func sdkEvents(err error, events ...types.ConverseStreamOutput) *sdkReader {
 
 func sdkStream(r *sdkReader) *bedrockruntime.ConverseStreamEventStream {
 	return bedrockruntime.NewConverseStreamEventStream(func(es *bedrockruntime.ConverseStreamEventStream) { es.Reader = r })
+}
+
+func TestBedrockReplaysUnsignedTruncatedThinkingAsText(t *testing.T) {
+	user := pimsg.UserMessage("question", nil, 1)
+	assistant := pimsg.Message{Role: pimsg.RoleAssistant, StopReason: "length", Provider: "bedrock", API: "bedrock-converse-stream", Model: "anthropic.claude-haiku-5-5"}
+	assistant.SetContentBlocks([]pimsg.Content{
+		{Type: pimsg.BlockThinking, Thinking: "partial reasoning"},
+		{Type: pimsg.BlockText, Text: "partial answer"},
+	})
+	input, err := bedrockInput(Request{Provider: "bedrock", API: "bedrock-converse-stream", Model: assistant.Model, Context: []pimsg.Message{user, assistant}, Text: "continue"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(input.Messages) != 3 {
+		t.Fatalf("expected replayed user, assistant and continuation messages, got %#v", input.Messages)
+	}
+	content := input.Messages[1].Content
+	if len(content) != 2 {
+		t.Fatalf("assistant replay has unexpected blocks: %#v", content)
+	}
+	first, ok := content[0].(*types.ContentBlockMemberText)
+	if !ok || first.Value != "partial reasoning" {
+		t.Fatalf("unsigned truncated reasoning should replay as text, got %#v", content[0])
+	}
+	second, ok := content[1].(*types.ContentBlockMemberText)
+	if !ok || second.Value != "partial answer" {
+		t.Fatalf("assistant answer text was not preserved: %#v", content[1])
+	}
 }
 
 func TestBedrockVisionRequestAndTextEvents(t *testing.T) {

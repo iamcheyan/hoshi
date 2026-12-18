@@ -55,7 +55,7 @@ func TestCreateTabHandoffUsesBoundedNoToolRequestsAndPreservesParent(t *testing.
 		t.Fatalf("expected one bounded call, got %d calls", len(backend.requests))
 	}
 	for _, req := range backend.requests {
-		if len(req.Tools) != 0 || req.MaxOutput != tabHandoffMaxOutput || req.Model != "test-model" {
+		if len(req.Tools) != 0 || req.MaxOutput != 0 || req.Model != "test-model" {
 			t.Fatalf("unsafe or misconfigured request: %+v", req)
 		}
 	}

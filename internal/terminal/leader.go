@@ -38,7 +38,7 @@ var leaderGroups = []leaderGroup{
 	}},
 	{"u", "󰸉", "UI and options", "界面与选项", "UI とオプション", []leaderBinding{
 		{key: "t", name: "theme"}, {key: "E", name: "lang"}, {key: "f", name: "clean"},
-		{key: "c", name: "clear"}, {key: "s", name: "style"}, {key: "e", name: "eco"}, {key: "h", name: "harness"},
+		{key: "c", name: "clear"}, {key: "s", name: "style"}, {key: "h", name: "harness"},
 	}},
 	{"c", "󰭹", "Conversation", "对话内容", "会話内容", []leaderBinding{
 		{key: "i", name: "image"}, {key: "e", name: "editor"}, {key: "s", name: "show"},

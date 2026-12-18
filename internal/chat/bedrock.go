@@ -216,10 +216,14 @@ func bedrockInput(req Request) (*bedrockruntime.ConverseStreamInput, error) {
 				}
 				assistant.Content = append(assistant.Content, &types.ContentBlockMemberReasoningContent{Value: &types.ReasoningContentBlockMemberRedactedContent{Value: data}})
 			} else if block.Thinking != "" {
-				reasoning := types.ReasoningTextBlock{Text: aws.String(block.Thinking)}
-				if block.ThinkingSignature != "" {
-					reasoning.Signature = aws.String(block.ThinkingSignature)
+				// Bedrock requires Anthropic reasoning text to carry its signature.
+				// A response cut off at max_tokens may not have emitted one; Pi's
+				// adapter replays that partial reasoning as ordinary text instead.
+				if block.ThinkingSignature == "" {
+					assistant.Content = append(assistant.Content, &types.ContentBlockMemberText{Value: block.Thinking})
+					continue
 				}
+				reasoning := types.ReasoningTextBlock{Text: aws.String(block.Thinking), Signature: aws.String(block.ThinkingSignature)}
 				assistant.Content = append(assistant.Content, &types.ContentBlockMemberReasoningContent{Value: &types.ReasoningContentBlockMemberReasoningText{Value: reasoning}})
 			}
 		}

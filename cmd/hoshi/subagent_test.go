@@ -283,7 +283,7 @@ func TestSubagentBudgetsThroughToolLoop(t *testing.T) {
 						Content json.RawMessage `json:"content"`
 					} `json:"messages"`
 				}
-				if err := json.NewDecoder(r.Body).Decode(&input); err != nil || input.MaxTokens != subagentMaxTokens {
+				if err := json.NewDecoder(r.Body).Decode(&input); err != nil || input.MaxTokens != 0 {
 					t.Errorf("provider max tokens = %d, %v", input.MaxTokens, err)
 				}
 				results := 0
@@ -309,7 +309,7 @@ func TestSubagentBudgetsThroughToolLoop(t *testing.T) {
 			}))
 			defer srv.Close()
 			toolCalls := 0
-			req := chat.Request{Model: "model", Tools: slices.Clone(workspaceTools[:1]), MaxOutput: subagentMaxTokens, SerialTools: true,
+			req := chat.Request{Model: "model", Tools: slices.Clone(workspaceTools[:1]), MaxOutput: 0, SerialTools: true,
 				ToolHandler: func(context.Context, chat.ToolCall) (string, error) {
 					toolCalls++
 					if tc.name == "transcript" {

@@ -125,7 +125,6 @@ hoshi --name "读书笔记" @notes.md "概括第三章"
 | **网页聊天** | 在终端用 `Space w` 或 `:web start` 启动本机后台服务，`:web status` 查看地址，`:web stop` 停止。左栏汇集各工作区会话，打开后显示所属目录。仅聊天，不调用工具。 |
 | **供应商自动发现** | 环境变量中的 API Key 自动识别，并行查询模型列表 |
 | **联网搜索** | Tavily · Brave · SearXNG |
-| **ECO 模式** | `:eco` 为本地小模型提供自适应上下文压缩 |
 | **自更新** | `hoshi update` 或 `:update`，SHA-256 校验 |
 
 ### 按键约定
@@ -158,7 +157,6 @@ hoshi --name "读书笔记" @notes.md "概括第三章"
 | `:compact` | 压缩上下文摘要 |
 | `:tokens` · `:changes` | Token 用量 · 本轮文件变更 |
 | `:index` | 工作区检索（XERJ） |
-| `:eco on\|off\|status` | 本地模型节能模式 |
 | `:export` · `:update` · `:lang` · `:theme` | 导出 · 更新 · 语言 · 主题 |
 
 ## 供应商

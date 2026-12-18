@@ -42,7 +42,6 @@ func (a *app) commandCatalog(tabs, xerj, skills bool) []slashCommand {
 		indexState = a.tr("开启", "on", "有効")
 	}
 	commands := []slashCommand{
-		{"/eco", a.tr("本地模型节能模式", "Local-model ECO mode", "ローカルモデル ECO モード") + " [" + a.onOff(a.cfg.Eco) + "]", []string{"on", "off", "status"}},
 		{"/harness", a.tr("工具权限", "Tool permissions", "ツール権限") + " [" + a.harnessMode() + "]", []string{store.HarnessChat, store.HarnessReadOnly, store.HarnessFull}},
 		{"/settings", a.tr("打开设置菜单", "Open settings menu", "設定メニューを開く"), nil},
 		{"/set", a.tr("更改界面选项", "Set UI options", "UI オプションを設定") + " [relativenumber]", []string{"relativenumber", "norelativenumber", "relativenumber!"}},

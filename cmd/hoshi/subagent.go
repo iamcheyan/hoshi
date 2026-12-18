@@ -18,7 +18,6 @@ const (
 	subagentTimeout       = time.Minute
 	subagentMaxRounds     = 6
 	subagentMaxCalls      = 12
-	subagentMaxTokens     = 1024
 	subagentMaxTaskBytes  = 8 << 10
 	subagentMaxToolBytes  = 8 << 10
 	subagentMaxReplyBytes = 8 << 10
@@ -63,23 +62,14 @@ func (a *app) subagentHandler(parent chat.Request, tools []chat.ToolDefinition) 
 	}
 	price, priced := a.modelPrice(parent.Model)
 	limits := normalToolLimits
-	if a.ecoActive() {
-		limits = ecoToolLimits(a.modelContextWindow())
-	}
 	limits.allowOutside = a.cfg.ReadOutside
 	limits.readChars = min(limits.readChars, subagentMaxToolBytes)
 	limits.lsChars = min(limits.lsChars, subagentMaxToolBytes)
 	limits.findChars = min(limits.findChars, subagentMaxToolBytes)
 	limits.grepChars = min(limits.grepChars, subagentMaxToolBytes)
-	maxOutput := subagentMaxTokens
-	if parent.MaxOutput > 0 {
-		maxOutput = min(maxOutput, parent.MaxOutput)
-	}
-	// Copy only model routing and limits. Backend.Send builds its own in-memory
-	// tool turns. No parent context, session hooks, or tool callbacks are copied.
 	child := chat.Request{
 		Model: parent.Model, Provider: parent.Provider, API: parent.API,
-		MaxOutput: maxOutput, MaxToolRounds: subagentMaxRounds - 1, Thinking: chat.ThinkingOff, SerialTools: false,
+		MaxOutput: parent.MaxOutput, MaxToolRounds: subagentMaxRounds - 1, Thinking: chat.ThinkingOff, SerialTools: false,
 		System: "Investigate the delegated task and return a concise summary with relevant file and line references. When multiple read-only lookups are needed, issue tool calls in parallel.",
 	}
 	// Keep execution permissions independent of the advertised schemas.

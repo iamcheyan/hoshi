@@ -20,7 +20,7 @@ func (a *app) infoPopup(msg string) (title string, items []terminal.Choice) {
 	title = strings.ToLower(words[0])
 	if len(words) == 2 {
 		switch title {
-		case "/web", "/index", "/eco":
+		case "/web", "/index":
 			if words[1] != "status" {
 				return "", nil
 			}
@@ -59,7 +59,7 @@ func (a *app) infoPopup(msg string) (title string, items []terminal.Choice) {
 		view.showChanges()
 	case "/mcp", "/mcp list":
 		view.showConfiguredMCP()
-	case "/name", "/eco status":
+	case "/name":
 		view.busyReadOnlyCommand(words)
 	default:
 		return "", nil

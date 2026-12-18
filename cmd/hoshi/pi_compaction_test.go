@@ -1,12 +1,19 @@
 package main
 
-import "testing"
+import (
+	"testing"
 
-func TestECOCompactionBudgetAdaptsToContextWindow(t *testing.T) {
-	for _, test := range []struct{ window, reserve, recent int }{{8192, 1024, 2048}, {32768, 4096, 8192}, {0, 2048, 4096}} {
-		reserve, recent := ecoCompactionBudget(test.window)
-		if reserve != test.reserve || recent != test.recent {
-			t.Fatalf("window %d budget = %d/%d, want %d/%d", test.window, reserve, recent, test.reserve, test.recent)
-		}
+	"github.com/iamcheyan/hoshi/internal/store"
+)
+
+func TestPiConversationPreservesExplicitCompactionSettings(t *testing.T) {
+	reserve, recent := 1200, 2400
+	settings := store.PiRunSettings{}
+	settings.Compaction.ReserveTokens = &reserve
+	settings.Compaction.KeepRecentTokens = &recent
+	a := app{cfg: store.Settings{PiRun: settings}}
+	got := a.piConversation()
+	if got.Settings.Compaction.ReserveTokens != &reserve || got.Settings.Compaction.KeepRecentTokens != &recent {
+		t.Fatalf("Pi compaction settings were changed: %+v", got.Settings.Compaction)
 	}
 }

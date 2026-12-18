@@ -43,7 +43,6 @@ func (a *app) settingsChoices() []terminal.Choice {
 	items := []terminal.Choice{
 		{Search: "/model", Label: a.tr("模型", "Model", "モデル"), Right: model},
 		{Search: "/resume", Label: a.tr("切换会话", "Switch session", "会話を切り替え")},
-		{Search: "/eco", Label: a.tr("本地节能模式", "Local ECO mode", "ローカル ECO モード"), Right: a.onOff(a.cfg.Eco)},
 		{Search: "/thinking", Label: a.tr("推理模式", "Thinking", "推論モード"), Right: string(thinking)},
 		{Search: "/harness", Label: a.tr("工具权限", "Tool permissions", "ツール権限"), Right: a.harnessMode()},
 		{Search: "/style", Label: a.tr("回答风格", "Response style", "回答スタイル"), Right: a.styleLabel(a.cfg.Style)},
@@ -93,13 +92,6 @@ func (a *app) settingOptions(command string) (title string, labels, values []str
 		labels = []string{"zh · 简体中文", "en · English", "ja · 日本語"}
 		values = []string{"zh", "en", "ja"}
 		initial = slices.Index(values, a.lang)
-	case "/eco":
-		title = "ECO"
-		values = []string{"off", "on"}
-		labels = values
-		if a.cfg.Eco {
-			initial = 1
-		}
 	case "/think", "/thinking":
 		title = a.tr("选择推理模式", "Choose thinking mode", "思考モードを選択") + " · " + string(a.cfg.Thinking)
 		values = []string{"off", "on", "auto"}

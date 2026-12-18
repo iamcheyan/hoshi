@@ -161,7 +161,7 @@ func TestSubagentSoftLandingReturnsSummary(t *testing.T) {
 	req := chat.Request{
 		Model:     "m1",
 		Tools:     workspaceTools[:1],
-		MaxOutput: subagentMaxTokens,
+		MaxOutput: 0,
 		ToolHandler: func(context.Context, chat.ToolCall) (string, error) {
 			return "a.go", nil
 		},

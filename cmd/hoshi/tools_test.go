@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -1018,40 +1017,7 @@ func TestChatOnlyStylePausesToolsAndPersists(t *testing.T) {
 	}
 }
 
-func TestECOToolOutputLimitsScaleWithContextWindow(t *testing.T) {
-	limits := ecoToolLimits(8192)
-	if limits.readDefault != 120 || limits.readChars != 4096 || limits.grepDefault != 20 {
-		t.Fatalf("unexpected ECO limits: %+v", limits)
-	}
-	if got := piToolLimit(nil, limits.readDefault); got != 120 {
-		t.Fatalf("default read limit = %d", got)
-	}
-	unknown := ecoToolLimits(0)
-	if unknown.readChars != 4096 {
-		t.Fatalf("unknown window fallback = %d chars", unknown.readChars)
-	}
-}
-
-func TestECOProjectContextBudgetPreservesDocumentStructure(t *testing.T) {
-	previous, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, "AGENTS.md"), []byte(strings.Repeat("instruction line\n", 600)), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chdir(root); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chdir(previous) })
-	got := projectContextPromptWithBudget(1024)
-	if len(got) > 1100 || !strings.Contains(got, "<project_context path=") || !strings.Contains(got, "</project_context>") || !strings.Contains(got, "omitted in ECO mode") {
-		t.Fatalf("ECO project context wasn't bounded safely (%d bytes): %q", len(got), got)
-	}
-}
-
-func TestECOReadLongFileAndContinue(t *testing.T) {
+func TestStandardToolPaginationIsIndependentOfECOSettings(t *testing.T) {
 	t.Chdir(t.TempDir())
 	rows := make([]string, 1542)
 	for i := range rows {
@@ -1061,32 +1027,14 @@ func TestECOReadLongFileAndContinue(t *testing.T) {
 	if err := os.WriteFile("source.go", []byte(strings.Join(rows, "\n")), 0600); err != nil {
 		t.Fatal(err)
 	}
-	a := app{cfg: store.Settings{Provider: "openai", Endpoint: "http://localhost:8080/v1/chat/completions", Eco: true}}
-	read := func(args string) string {
-		t.Helper()
-		out, err := a.workspaceRichToolHandler(context.Background(), chat.ToolCall{Name: "read", Arguments: args})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return out.Text
-	}
-	if page := read("{\"path\":\"source.go\"}"); strings.Contains(page, "next page") || !strings.Contains(page, "offset=121") {
-		t.Fatal(page)
-	}
-	if page := read("{\"path\":\"source.go\",\"offset\":121,\"limit\":1}"); !strings.Contains(page, "\n121 | next page\n") {
-		t.Fatal(page)
-	}
-	a.cfg.Eco = false
-	full := read("{\"path\":\"source.go\"}")
-	numbered := strings.Split(full, "\n")[1:]
-	for i, row := range rows {
-		if i >= len(numbered) || numbered[i] != fmt.Sprintf("%d | %s", i+1, row) {
-			t.Fatalf("normal read lost content at line %d", i+1)
-		}
+	a := app{cfg: store.Settings{Provider: "openai", Endpoint: "http://localhost:8080/v1/chat/completions"}}
+	out, err := a.workspaceRichToolHandler(context.Background(), chat.ToolCall{Name: "read", Arguments: `{"path":"source.go"}`})
+	if err != nil || !strings.Contains(out.Text, "121 | next page") || !strings.Contains(out.Text, "1542 | source") || strings.Contains(out.Text, "offset=121") {
+		t.Fatalf("standard read unexpectedly truncated the file (error=%v, chars=%d)", err, len(out.Text))
 	}
 }
 
-func TestECOUsesSmallerRequestsForLocalModels(t *testing.T) {
+func TestLocalModelsUseProviderDefaultOutputLimit(t *testing.T) {
 	t.Chdir(t.TempDir())
 	backend := &toolCapableTestBackend{}
 	a := app{cfg: store.Settings{Provider: "openai", Endpoint: "http://localhost:8080/v1/chat/completions", Eco: true, Tools: true, Thinking: chat.ThinkingOn,
@@ -1094,20 +1042,8 @@ func TestECOUsesSmallerRequestsForLocalModels(t *testing.T) {
 		backend: backend, out: io.Discard, session: store.Store{}.New("fixture", "test.model")}
 	a.dispatch([]terminal.Part{{Text: "Inspect the source"}})
 	req := backend.requests[0]
-	if req.MaxOutput != 1024 || req.Thinking != chat.ThinkingOn || !requestHasTool(req, "read") {
-		t.Fatalf("unexpected ECO request: %+v", req)
-	}
-	a.cfg.MaxOutputConfigured = true
-	a.dispatch([]terminal.Part{{Text: "Explain it"}})
-	if got := backend.requests[1].MaxOutput; got != 0 {
-		t.Fatalf("explicit provider default became %d", got)
-	}
-	a.cfg.MaxOutputConfigured = false
-	a.cfg.Endpoint = "https://example.com/v1/chat/completions"
-	a.dispatch([]terminal.Part{{Text: "Explain it again"}})
-	req = backend.requests[2]
-	if req.MaxOutput != 0 || strings.Contains(req.System, "Conserve context") {
-		t.Fatalf("ECO applied to remote request: %+v", req)
+	if req.MaxOutput != 0 || req.Thinking != chat.ThinkingOn || !requestHasTool(req, "read") {
+		t.Fatalf("local request should defer output limit to provider: %+v", req)
 	}
 }
 
@@ -1122,7 +1058,7 @@ func TestLocalPromptStableAcrossWorkspaceChangesWithECOOff(t *testing.T) {
 	}
 	a.dispatch([]terminal.Part{{Text: "hello"}})
 	first, next, follow := backend.requests[0], backend.requests[1], backend.requests[2]
-	if len(first.Tools) != 0 || !requestHasTool(next, "read") || !requestHasTool(follow, "read") || follow.MaxOutput != 2048 {
+	if len(first.Tools) != 0 || !requestHasTool(next, "read") || !requestHasTool(follow, "read") || follow.MaxOutput != 0 {
 		t.Fatal("unexpected local default routing or output limit")
 	}
 	if next.System != follow.System || strings.Contains(next.System, "Top-level entries:") {
