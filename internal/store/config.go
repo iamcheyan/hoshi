@@ -632,7 +632,7 @@ func parseConfig(raw map[string]any, o Options) (Settings, error) {
 	}
 	s.Language = r.text(fallback(ui, "language", "zh"), "ui.language", true)
 	s.VimMode = r.boolean(fallback(ui, "vim_mode", false), "ui.vim_mode")
-	s.RelativeNumber = r.boolean(fallback(ui, "relative_number", false), "ui.relative_number")
+	s.RelativeNumber = r.boolean(fallback(ui, "relative_number", true), "ui.relative_number")
 	s.Fullscreen = r.boolean(fallback(ui, "fullscreen", true), "ui.fullscreen")
 	if o.Fullscreen != nil {
 		s.Fullscreen = *o.Fullscreen

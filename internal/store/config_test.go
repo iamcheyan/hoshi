@@ -744,10 +744,15 @@ func TestRelativeNumberConfigAndRuntimePreference(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	initial, err := Load(Options{})
-	if err != nil || initial.RelativeNumber {
+	if err != nil || !initial.RelativeNumber {
 		t.Fatalf("default relative numbers = %v, error=%v", initial.RelativeNumber, err)
 	}
 	path := filepath.Join(t.TempDir(), "config.toml")
+	writeTestFile(t, path, "[ui]\nrelative_number = false\n")
+	disabledConfig, err := Load(Options{ConfigPath: path})
+	if err != nil || disabledConfig.RelativeNumber {
+		t.Fatalf("configured relative numbers = %v, error=%v", disabledConfig.RelativeNumber, err)
+	}
 	writeTestFile(t, path, "[ui]\nrelative_number = true\n")
 	configured, err := Load(Options{ConfigPath: path})
 	if err != nil || !configured.RelativeNumber {

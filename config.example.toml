@@ -32,7 +32,7 @@ language = "zh"          # 界面语言：zh（简体中文）、en（英语）�
 # theme = "default"      # Choose default, blue, or kanagawa. Unknown names use default.
 # fullscreen = true      # 全屏界面（类似 nvim）；设为 false 或启动加 --no-fullscreen 回到旧的滚动流
 # vim_mode = false       # 开启后用 Esc 浏览当前会话
-# relative_number = false # Vim/Neovim 风格相对行号，可用 :set relativenumber 开启
+# relative_number = true  # Vim/Neovim 风格相对行号；可用 :set norelativenumber 关闭
 
 [history]
 enabled = true
