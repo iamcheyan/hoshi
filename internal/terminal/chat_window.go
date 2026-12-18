@@ -763,10 +763,13 @@ func (v *ChatWindow) documentWithOptionsLocked(width int, starts *[]int, focused
 	var rows []string
 	headers := make(map[int]chatEntry)
 	if v.Title != nil {
-		rows = append(rows, v.Title(width), "")
+		if title := v.Title(width); strings.TrimSpace(ansi.Strip(title)) != "" {
+			rows = append(rows, title, "")
+		}
 	}
 	previousActivity := false
 	previousStatus := false
+	conversationStarted := false
 	collapsed := false
 	summaryRow, summaryHeight := -1, 0
 	var calls []ActivityCall
@@ -800,6 +803,10 @@ func (v *ChatWindow) documentWithOptionsLocked(width int, starts *[]int, focused
 		if starts != nil {
 			*starts = append(*starts, len(rows))
 		}
+		if !conversationStarted && entry.activity == nil && entry.group == nil && entry.diff == nil && entry.isBlankText() {
+			continue
+		}
+		conversationStarted = true
 		if entry.status != previousStatus && len(rows) > 0 && strings.TrimSpace(ansi.Strip(rows[len(rows)-1])) != "" && (entry.status || entry.activity != nil || entry.group != nil || entry.diff != nil || !entry.isBlankText()) {
 			rows = append(rows, "")
 		}
@@ -860,7 +867,7 @@ func (v *ChatWindow) documentWithOptionsLocked(width int, starts *[]int, focused
 	if starts != nil {
 		*starts = append(*starts, len(rows))
 	}
-	if v.partial != "" {
+	if v.partial != "" && (len(rows) > 0 || strings.TrimSpace(ansi.Strip(v.partial)) != "") {
 		if previousStatus && len(rows) > 0 && strings.TrimSpace(ansi.Strip(rows[len(rows)-1])) != "" && strings.TrimSpace(ansi.Strip(v.partial)) != "" {
 			rows = append(rows, "")
 		}

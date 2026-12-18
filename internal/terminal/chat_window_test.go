@@ -26,6 +26,26 @@ func TestEnsureBlankLine(t *testing.T) {
 	}
 }
 
+func TestChatWindowDropsAllLeadingBlankConversationLines(t *testing.T) {
+	for _, tc := range []struct {
+		name, title, want string
+	}{
+		{name: "blank title", title: "   ", want: "first message\n\nsecond message"},
+		{name: "visible title", title: "Session", want: "Session\n\nfirst message\n\nsecond message"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out bytes.Buffer
+			v := NewChatWindow(&out, func() (int, int, int) { return 80, 1, 20 })
+			v.Title = func(int) string { return tc.title }
+			_, _ = v.Write([]byte("\n\n \nfirst message\n\nsecond message\n"))
+
+			if got := ansi.Strip(v.Transcript(80)); got != tc.want {
+				t.Fatalf("leading blank lines should be removed without changing internal spacing: %q", got)
+			}
+		})
+	}
+}
+
 func TestSubmittedPromptSeparatedFromAnswer(t *testing.T) {
 	for _, tail := range []string{"回答", "回答\n", "回答\n\n", "回答\n\x1b[0m"} {
 		var out bytes.Buffer
