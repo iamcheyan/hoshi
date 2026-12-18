@@ -58,13 +58,6 @@ func formatLargeColumns(values []string, widths []int) string {
 // Keys follow the visible rows, not the underlying sorted or filtered data.
 const pickerAlphabet = "1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
-func (s *screen) pickerLabel(row int) string {
-	if !s.pickerKeys || row < 0 || row >= len(pickerAlphabet) {
-		return ""
-	}
-	return "[" + pickerAlphabet[row:row+1] + "] "
-}
-
 func (s *screen) popupMouseIndex(text string) int {
 	col, row, ok := mousePosition(text)
 	index := row - s.popupTop
@@ -113,7 +106,7 @@ func (s *screen) drawLargePopup(width, height int) error {
 		h = height
 	}
 	left, top := (width-w)/2+1, (height-h)/2+1
-	listHeight := h - 8
+	listHeight := h - 9
 	s.popupListOffset = 3
 	searchLines := h >= 12
 	if searchLines {
@@ -174,9 +167,6 @@ func (s *screen) drawLargePopup(width, height int) error {
 		rows = append(rows, separator)
 	}
 	indent := "  "
-	if s.pickerKeys {
-		indent += "    "
-	}
 	widths := largeColumnWidths(w - 4 - len(indent))
 	if s.popupSessionColumns {
 		widths = sessionColumnWidths(w - 4 - len(indent))
@@ -198,9 +188,6 @@ func (s *screen) drawLargePopup(width, height int) error {
 			mark := "  "
 			if idx == s.selected {
 				mark = "› "
-			}
-			if idx < len(s.popupChoices) {
-				mark += s.pickerLabel(i)
 			}
 			text = mark + s.suggestions[idx].Label
 			if idx < len(s.popupChoices) {
@@ -264,6 +251,7 @@ func (s *screen) drawLargePopup(width, height int) error {
 		}
 		rows = append(rows, row(text, false))
 	}
+	rows = append(rows, row(s.popupControls, false))
 	rows = append(rows, normal+"╰"+strings.Repeat("─", w-2)+"╯\x1b[0m")
 	if s.paintOverlay == nil && s.popupHeight > 0 && (s.popupTop != top || s.popupLeft != left || s.popupWidth != w || s.popupHeight != h) {
 		if err := s.clearPopup(); err != nil {

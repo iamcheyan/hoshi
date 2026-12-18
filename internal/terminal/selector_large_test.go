@@ -8,6 +8,18 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
+func TestPopupHidesPickerKeysAndKeepsControls(t *testing.T) {
+	var rows []string
+	s := screen{out: io.Discard, popupLarge: true, pickerKeys: true, popupControls: "Enter Select", suggestions: []Completion{{Label: "Alpha"}}, popupChoices: []Choice{{Label: "Alpha"}}, paintOverlay: func(_, _ int, r []string) { rows = r }}
+	if err := s.drawPopup(nil, 80, 24); err != nil {
+		t.Fatal(err)
+	}
+	text := ansi.Strip(strings.Join(rows, "\n"))
+	if strings.Contains(text, "[1]") || !strings.Contains(text, "Enter Select") {
+		t.Fatalf("popup should hide key labels and retain controls: %q", text)
+	}
+}
+
 func TestLargeModelPopupCenteredAndBounded(t *testing.T) {
 	for _, size := range [][2]int{{120, 40}, {40, 14}, {20, 10}} {
 		var rows []string

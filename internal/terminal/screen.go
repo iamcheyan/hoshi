@@ -496,7 +496,7 @@ func (s *screen) drawPopup(_ []string, width, height int) error {
 			} else {
 				mark += " "
 			}
-			text = truncatePlain(mark+s.pickerLabel(i)+singleLine(item.Label), popupWidth-4)
+			text = truncatePlain(mark+singleLine(item.Label), popupWidth-4)
 		}
 		fill := popupWidth - 2 - visibleWidth(text)
 		newRows[i+1] = style + "│" + text + strings.Repeat(" ", max(0, fill)) + border + "│\x1b[0m"

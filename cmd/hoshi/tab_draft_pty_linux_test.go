@@ -220,7 +220,7 @@ func TestDraftTabPTYRetriesFirstSubmission(t *testing.T) {
 	time.Sleep(150 * time.Millisecond) // Keep Escape separate from the following colon.
 	typeText(":help")
 	keys("Enter")
-	waitText("[1] Commands")
+	waitText("Commands")
 	keys("Enter")
 	if refs() != originalRefs || worktrees() != originalWorktrees {
 		t.Fatal("opening the draft, blank input, or :help changed Git")

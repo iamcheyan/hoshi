@@ -52,8 +52,8 @@ func TestSetupAndNextPickerStayInPopup(t *testing.T) {
 			time.Sleep(time.Millisecond)
 		}
 		frame := out.String()[start:]
-		if !strings.Contains(frame, "╭") || !strings.Contains(frame, "[2]") {
-			t.Error(title, "missing popup border or key")
+		if !strings.Contains(frame, "╭") || strings.Contains(frame, "[2]") {
+			t.Error(title, "popup border missing or shortcut label visible")
 		}
 		unix.Write(master, []byte("2"))
 		select {
