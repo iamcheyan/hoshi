@@ -5,9 +5,33 @@ package terminal
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
+
+func TestModalEmptyConversationStartsWithFirstLineHighlighted(t *testing.T) {
+	master, slave := openScrollPTY(t)
+	e := New(slave, slave)
+	policy := DefaultBrowserPolicy()
+	e.ModalEditing, e.Color = true, true
+	e.BrowserPolicy = &policy
+	e.Transcript = func(int) string { return "" }
+	done := make(chan struct{})
+	go func() { _, _ = e.Read(nil, nil, nil); close(done) }()
+	output := waitForPTYSequence(t, master, "\x1b[?2026l")
+	if !strings.Contains(output, transcriptHighlightSeq()) {
+		t.Fatalf("empty conversation did not highlight its first line: %q", output)
+	}
+	if _, err := unix.Write(master, []byte("ihello\r")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("prompt did not submit")
+	}
+}
 
 func TestModalInitialCursorHiddenUntilNavigation(t *testing.T) {
 	master, slave := openScrollPTY(t)

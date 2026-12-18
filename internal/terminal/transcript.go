@@ -513,6 +513,9 @@ redraw:
 			v.rows = e.transcriptRows(width)
 			v.messageSpans = transcriptMessageSpans(v.rows)
 			if v.row < 0 {
+				if e.ModalEditing && len(v.rows) == 1 && strings.TrimSpace(ansi.Strip(v.rows[0])) == "" {
+					v.cursorActive = true
+				}
 				entry := len(v.rows) - 1
 				if e.TranscriptEntryRow != nil {
 					if anchor := e.TranscriptEntryRow(width, visible); anchor >= 0 {
