@@ -399,6 +399,9 @@ func (c *tabController) action(action, id, path, leaf string) {
 		_ = c.state.Close(id)
 		ts, _ := c.state.List(false)
 		c.mu.Lock()
+		if len(ts) == 0 {
+			c.quit = true
+		}
 		if c.active == id {
 			c.active = ""
 			if len(ts) > 0 {

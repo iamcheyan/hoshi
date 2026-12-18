@@ -98,34 +98,12 @@ func (s *screen) BodyBottomRow() int {
 
 // composerControl reserves room for a text button without covering draft cells.
 func (s *screen) composerControl(width int) string {
-	if s.composer <= 0 || width < 24 || (!s.composerFocus && !s.alwaysControl) {
-		return ""
-	}
-	if s.expanded {
-		return "[Restore]"
-	}
-	return "[Expand] "
+	return ""
 }
 
 // toggleComposer shares hit testing between the idle and busy editors.
 func (s *screen) toggleComposer(k key, text string) bool {
-	if s.composer <= 0 {
-		return false
-	}
-	if k != keyExpandComposer {
-		if k != keyMousePress || s.anchor == nil || !s.anchor.active {
-			return false
-		}
-		col, row, ok := mousePosition(text)
-		control := s.composerControl(s.anchor.width)
-		top := s.anchor.height - s.anchor.lines - s.anchor.composer
-		if !ok || control == "" || row != top || col < s.anchor.width-len(control) || col >= s.anchor.width {
-			return false
-		}
-	}
-	s.expanded = !s.expanded
-	s.manualScroll = false
-	return true
+	return false
 }
 
 func (s *screen) reserveSize() {

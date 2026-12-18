@@ -75,10 +75,10 @@ func TestBusyComposerExpansionSelectionPTY(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("busy watcher did not stop")
 	}
-	if len(saved) != 1 || saved[0].Text != "ab!" {
+	if len(saved) != 1 || saved[0].Text != "ab!c" {
 		t.Fatalf("saved=%+v", saved)
 	}
-	if !e.composerExpanded {
-		t.Fatal("expansion not retained")
+	if e.composerExpanded {
+		t.Fatal("removed Alt+Z expansion still changed composer state")
 	}
 }

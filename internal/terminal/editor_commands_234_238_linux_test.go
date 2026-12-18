@@ -110,17 +110,12 @@ func TestIssue238ComposerButtonKeepsSelectionPTY(t *testing.T) {
 			}
 			stopReader := sync.OnceFunc(func() { close(stop) })
 			defer stopReader()
-			waitForPTYSequence(t, master, "[Expand]")
-			// Select a wide character. A complete click includes release and must not
-			// collapse the selection or insert any terminal escape sequence.
+			waitForPTYSequence(t, master, "› ")
+			// Select a wide character. Clicking the removed composer control area
+			// must not change selection or insert terminal escape sequences.
 			if _, err := unix.Write(master, []byte("ab界\x1b[1;2D\x1b[<0;75;24M\x1b[<0;75;24m")); err != nil {
 				t.Fatal(err)
 			}
-			waitForPTYSequence(t, master, "[Restore]")
-			if _, err := unix.Write(master, []byte("\x1b[<0;75;2M\x1b[<0;75;2m")); err != nil {
-				t.Fatal(err)
-			}
-			waitForPTYSequence(t, master, "[Expand]")
 			if _, err := unix.Write(master, []byte("\x1bc")); err != nil {
 				t.Fatal(err)
 			}

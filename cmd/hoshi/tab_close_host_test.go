@@ -35,6 +35,9 @@ func TestChildCloseRequestAndStopPreserveData(t *testing.T) {
 		t.Fatal("request closed tab without confirmation")
 	}
 	c.Action("close-stop", tab.ID)
+	if !c.quit {
+		t.Fatal("closing the last tab must exit the host")
+	}
 	if ctx.Err() == nil {
 		t.Fatal("initialization not canceled")
 	}

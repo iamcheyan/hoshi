@@ -178,7 +178,6 @@ func (a *app) showHotkeys() {
 	a.info(tr("光标与编辑", "Cursor and editing", "カーソルと編集"),
 		infoRow{"← / → · Ctrl+B / F", tr("移动一个字符", "Move one character", "1 文字移動")},
 		infoRow{"Alt+B / F · Alt/Ctrl+← / →", tr("按词移动", "Move by word", "単語単位で移動")},
-		infoRow{"Alt+Z", tr("展开或收起输入框", "Expand or collapse composer", "入力欄を拡大・縮小")},
 		infoRow{"Alt+A · Alt+C", tr("全选输入 · 复制选区", "Select entire draft · copy selection", "入力を全選択 · 選択範囲をコピー")},
 		infoRow{"Shift+←/→/↑/↓ · Shift+Home/End", tr("扩展输入选区；输入或删除替换选区", "Extend selection; typing or deleting replaces it", "選択範囲を拡張。入力・削除で置換")},
 		infoRow{"Home / End · Ctrl+A / E", tr("移到行首或行尾", "Move to the start or end of the line", "行頭・行末へ移動")},

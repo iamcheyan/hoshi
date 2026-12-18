@@ -1,6 +1,10 @@
 package terminal
 
-import "testing"
+import (
+	"github.com/charmbracelet/x/ansi"
+	"strings"
+	"testing"
+)
 
 func TestRelativeGutterUsesThemeAndRightAlignedCell(t *testing.T) {
 	plain := renderRelativeLineNumber(3, 1, 3, false)
@@ -10,6 +14,17 @@ func TestRelativeGutterUsesThemeAndRightAlignedCell(t *testing.T) {
 	current := renderRelativeLineNumber(1, 1, 3, false)
 	if current != " 0 " {
 		t.Fatalf("current gutter=%q, want 0", current)
+	}
+}
+
+func TestCurrentRelativeNumberGutterUsesFocusBackground(t *testing.T) {
+	gutter := renderRelativeLineNumber(4, 4, 3, true)
+	highlighted := highlightTranscriptRow(gutter, 3)
+	if !strings.Contains(highlighted, transcriptHighlightSeq()) {
+		t.Fatalf("current gutter lacks row highlight: %q", highlighted)
+	}
+	if ansi.StringWidth(highlighted) != 3 {
+		t.Fatalf("highlighted gutter width=%d", ansi.StringWidth(highlighted))
 	}
 }
 

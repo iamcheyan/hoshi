@@ -113,7 +113,7 @@ func (s *screen) drawLargePopup(width, height int) error {
 		h = height
 	}
 	left, top := (width-w)/2+1, (height-h)/2+1
-	listHeight := h - 9
+	listHeight := h - 8
 	s.popupListOffset = 3
 	searchLines := h >= 12
 	if searchLines {
@@ -264,7 +264,6 @@ func (s *screen) drawLargePopup(width, height int) error {
 		}
 		rows = append(rows, row(text, false))
 	}
-	rows = append(rows, row(s.popupControls, false))
 	rows = append(rows, normal+"╰"+strings.Repeat("─", w-2)+"╯\x1b[0m")
 	if s.paintOverlay == nil && s.popupHeight > 0 && (s.popupTop != top || s.popupLeft != left || s.popupWidth != w || s.popupHeight != h) {
 		if err := s.clearPopup(); err != nil {

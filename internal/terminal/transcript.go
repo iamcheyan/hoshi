@@ -585,7 +585,8 @@ redraw:
 					}
 				}
 			}
-			if absolute == v.row && (!e.ModalEditing || v.cursorActive) && !v.visual && !v.selectionActive && !v.messageActive && !e.mouseSelecting && !v.viewportDetached && e.Color {
+			rowHighlighted := absolute == v.row && (!e.ModalEditing || v.cursorActive) && !v.visual && !v.selectionActive && !v.messageActive && !e.mouseSelecting && !v.viewportDetached && e.Color
+			if rowHighlighted {
 				row = highlightTranscriptRow(row, width)
 			}
 			if hits, first := searchRowMatches(matches, absolute); len(hits) != 0 {
@@ -595,7 +596,11 @@ redraw:
 				row = documentCursorCell(row, searchScreenColumn(matches, absolute, v.column, contentWidth), contentWidth)
 			}
 			if gutterWidth > 0 {
-				row = renderRelativeLineNumber(absolute, v.row, gutterWidth, e.Color) + row
+				gutter := renderRelativeLineNumber(absolute, v.row, gutterWidth, e.Color)
+				if rowHighlighted {
+					gutter = highlightTranscriptRow(gutter, gutterWidth)
+				}
+				row = gutter + row
 			}
 			lines[i] = row
 		}
