@@ -131,6 +131,13 @@ func (a *app) tabReport(status string) {
 	_ = sendTabEvent(ev)
 }
 
+func (c *tabController) TabBarMode() string {
+	if c.sourceApp == nil {
+		return "auto"
+	}
+	return c.sourceApp.tabBarMode()
+}
+
 func (c *tabController) Views() ([]tabs.View, string) {
 	ts, _ := c.state.List(true)
 	c.mu.Lock()

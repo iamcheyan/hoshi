@@ -99,7 +99,7 @@ func TestTabLeaderMenuPTY(t *testing.T) {
 		t.Fatalf("no foreground color for %q", text)
 		return nil
 	}
-	if got := colorFor("×r"); got != ansi.BrightBlack || colorFor("Start a new session") == got {
+	if got := colorFor("×r"); got != ansi.BrightBlack || colorFor("Open a new tab") == got {
 		t.Fatalf("disabled row has foreground %v, want gray distinct from enabled commands", got)
 	}
 

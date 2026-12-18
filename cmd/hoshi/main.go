@@ -2924,7 +2924,7 @@ func (a *app) busyReadOnlyCommand(words []string) bool {
 func externalPiCommandAllowed(command string) bool {
 	switch command {
 	case "/exit", "/quit", "/q", "/fork", "/clone", "/new", "/resume", "/switch",
-		"/clean", "/fullscreen", "/session", "/settings", "/history", "/search",
+		"/clean", "/fullscreen", "/session", "/settings", "/history", "/search", "/tabbar",
 		"/clear", "/changes", "/show", "/tokens", "/export", "/eco", "/lang",
 		"/think", "/theme", "/harness", "/style", "/config", "/", "/help",
 		"/rename", "/delete", "/index", "/xerj", "/plugins", "/web", "/reload",
@@ -2983,7 +2983,7 @@ func (a *app) command(msg string) bool {
 	}
 	if a.interactive && a.editor != nil && !a.busyGenerating && a.controlOutput == nil {
 		switch command {
-		case "/set", "/think", "/style", "/harness", "/theme", "/lang", "/eco", "/clean", "/fullscreen", "/web", "/queue", "/reload", "/name", "/export", "/image", "/index":
+		case "/set", "/think", "/style", "/harness", "/theme", "/tabbar", "/lang", "/eco", "/clean", "/fullscreen", "/web", "/queue", "/reload", "/name", "/export", "/image", "/index":
 			var feedback []terminal.Choice
 			a.controlOutput = func(text string) {
 				for line := range strings.SplitSeq(clean(text), "\n") {
@@ -3093,6 +3093,20 @@ func (a *app) command(msg string) bool {
 			break
 		}
 		a.sessionInfo()
+	case "/tabbar":
+		if len(args) != 1 || (args[0] != "auto" && args[0] != "show" && args[0] != "hide") {
+			bad()
+			break
+		}
+		mode := args[0]
+		if err := a.prefs.UpdateRuntimePreferences(func(p *store.RuntimePreferences) error {
+			p.TabBarMode = mode
+			return nil
+		}); err != nil {
+			a.problem(err)
+			break
+		}
+		a.line(a.tr("标签栏：", "Tab bar: ", "タブバー：") + a.tabBarModeLabel())
 	case "/set":
 		if len(args) != 1 {
 			bad()

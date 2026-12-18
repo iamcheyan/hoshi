@@ -39,6 +39,11 @@ type ListRequester interface {
 	TakeList() bool
 }
 
+// TabBarModeProvider optionally controls whether the host reserves a row for its tab bar.
+type TabBarModeProvider interface {
+	TabBarMode() string
+}
+
 // CloseRequester forwards a child-originated close request to the host.
 type CloseRequester interface {
 	TakeClose() string
@@ -58,6 +63,8 @@ const (
 type host struct {
 	controller                    Controller
 	width, height                 int
+	chrome                        int
+	contentWidth, contentHeight   int
 	views                         []View
 	active                        string
 	list                          bool
@@ -107,7 +114,6 @@ func Run(ctx context.Context, in, out *os.File, controller Controller) (err erro
 		if w != h.width || ht != h.height {
 			h.width, h.height = w, ht
 			h.rows = nil
-			controller.Resize(w, max(1, ht-1))
 			return true, nil
 		}
 		return false, nil
@@ -121,6 +127,7 @@ func Run(ctx context.Context, in, out *os.File, controller Controller) (err erro
 	}()
 	refresh := func() error {
 		h.views, h.active = controller.Views()
+		h.refreshLayout()
 		var current *Session
 		if v := h.selected(); v != nil {
 			current = v.Session
@@ -139,6 +146,8 @@ func Run(ctx context.Context, in, out *os.File, controller Controller) (err erro
 	if _, err = updateSize(); err != nil {
 		return err
 	}
+	h.views, h.active = controller.Views()
+	h.refreshLayout()
 	if h.tick() {
 		return nil
 	}
@@ -164,7 +173,10 @@ func Run(ctx context.Context, in, out *os.File, controller Controller) (err erro
 				return e
 			} else if resized {
 				h.views, h.active = controller.Views()
-				h.bar()
+				h.refreshLayout()
+				if h.chrome > 0 {
+					h.bar()
+				}
 				h.clampListOffset()
 			}
 			if len(event.data) > 0 {
@@ -224,13 +236,58 @@ func enterTerminal(in, out *os.File) (func(*error), error) {
 	}, nil
 }
 
+func (h *host) chromeRows() int {
+	mode := "show"
+	if p, ok := h.controller.(TabBarModeProvider); ok {
+		if configured := p.TabBarMode(); configured != "" {
+			mode = configured
+		}
+	}
+	open := 0
+	for _, v := range h.views {
+		if v.Open {
+			open++
+		}
+	}
+	switch mode {
+	case "hide":
+		return 0
+	case "show":
+		return 1
+	default:
+		if open > 1 {
+			return 1
+		}
+		return 0
+	}
+}
+
+func (h *host) refreshLayout() {
+	chrome := h.chromeRows()
+	contentWidth := max(1, h.width)
+	contentHeight := max(1, h.height-chrome)
+	if chrome == h.chrome && contentWidth == h.contentWidth && contentHeight == h.contentHeight {
+		return
+	}
+	h.chrome = chrome
+	h.contentWidth, h.contentHeight = contentWidth, contentHeight
+	h.rows = nil
+	h.controller.Resize(contentWidth, contentHeight)
+}
+
 func (h *host) tick() bool {
 	if h.controller.Tick() {
 		return true
 	}
+	h.views, h.active = h.controller.Views()
+	h.refreshLayout()
 	if c, ok := h.controller.(CloseRequester); ok {
 		if id := c.TakeClose(); id != "" {
 			h.views, h.active = h.controller.Views()
+			h.refreshLayout()
+			if h.chrome > 0 {
+				h.bar()
+			}
 			h.requestClose(id)
 		}
 	}
@@ -293,7 +350,8 @@ func (h *host) action(action, id string) {
 	}
 	h.controller.Action(action, id)
 	h.views, h.active = h.controller.Views()
-	if h.width > 0 {
+	h.refreshLayout()
+	if h.chrome > 0 {
 		h.bar()
 	}
 }
@@ -470,7 +528,7 @@ func (h *host) handle(b []byte) {
 				// even over the chrome or after a tab/overlay change.
 				if h.mouseButtons != 0 && (button&32 != 0 || s[len(s)-1] == 'm') && button&64 == 0 {
 					if h.mouseSession != nil {
-						_ = h.mouseSession.WriteInput([]byte(fmt.Sprintf("\x1b[<%d;%d;%d%c", button, x, max(1, y-1), s[len(s)-1])))
+						_ = h.mouseSession.WriteInput([]byte(fmt.Sprintf("\x1b[<%d;%d;%d%c", button, x, max(1, y-h.chrome), s[len(s)-1])))
 					}
 					if s[len(s)-1] == 'm' {
 						h.mouseButtons &^= 1 << uint(button&3)
@@ -481,7 +539,7 @@ func (h *host) handle(b []byte) {
 					return
 				}
 				if button&32 != 0 {
-					if y == 1 {
+					if h.chrome > 0 && y == h.chrome {
 						h.hovered = ""
 						for _, hit := range h.hits {
 							if x > hit.start && x <= hit.end {
@@ -498,7 +556,7 @@ func (h *host) handle(b []byte) {
 						return
 					}
 				}
-				if y == 1 {
+				if h.chrome > 0 && y <= h.chrome {
 					if s[len(s)-1] == 'M' && button == 0 {
 						switch {
 						case x > h.width-min(3, h.width):
@@ -533,7 +591,7 @@ func (h *host) handle(b []byte) {
 						h.listIndex = min(max(0, len(h.views)-1), h.listIndex+1)
 					}
 					if button == 0 && s[len(s)-1] == 'M' {
-						i := h.listOffset + y - 2
+						i := h.listOffset + y - h.chrome - 1
 						if i >= 0 && i < len(h.views) {
 							h.action("select", h.views[i].ID)
 							h.list = false
@@ -558,7 +616,7 @@ func (h *host) handle(b []byte) {
 						h.mouseButtons |= 1 << uint(button&3)
 					}
 				}
-				h.send([]byte(fmt.Sprintf("\x1b[<%d;%d;%d%c", button, x, y-1, s[len(s)-1])))
+				h.send([]byte(fmt.Sprintf("\x1b[<%d;%d;%d%c", button, x, y-h.chrome, s[len(s)-1])))
 				return
 			}
 		}
@@ -589,9 +647,9 @@ func (h *host) handle(b []byte) {
 		case "\x1b[B", "\x1bOB", "j":
 			h.scroll++
 		case "\x1b[5~":
-			h.scroll = max(0, h.scroll-max(1, h.height-2))
+			h.scroll = max(0, h.scroll-max(1, h.height-h.chrome-1))
 		case "\x1b[6~", " ":
-			h.scroll += max(1, h.height-2)
+			h.scroll += max(1, h.height-h.chrome-1)
 		case "\x1b[H", "g":
 			h.scroll = 0
 		case "\x1b[F", "G":
@@ -608,7 +666,7 @@ func (h *host) handle(b []byte) {
 }
 func (h *host) clampListOffset() {
 	h.listIndex = min(max(0, h.listIndex), max(0, len(h.views)-1))
-	visible := max(1, h.height-1)
+	visible := max(1, h.height-h.chrome)
 	maxOffset := max(0, len(h.views)-visible)
 	h.listOffset = min(max(0, h.listOffset), maxOffset)
 	h.listOffset = min(h.listOffset, h.listIndex)
@@ -826,6 +884,7 @@ func (h *host) bar() string {
 }
 
 func (h *host) draw(out io.Writer) error {
+	h.refreshLayout()
 	// Consume clipboard requests once, including those from hidden children.
 	// Only the currently selected child's request reaches the physical terminal.
 	for _, v := range h.views {
@@ -839,7 +898,13 @@ func (h *host) draw(out io.Writer) error {
 		}
 	}
 	rows := make([]string, h.height)
-	rows[0] = h.bar()
+	if h.chrome > 0 {
+		rows[0] = h.bar()
+	} else {
+		h.hits, h.closeHits = nil, nil
+	}
+	start := h.chrome
+	bodyHeight := max(1, h.height-start)
 	cursor := "\x1b[?25l"
 	t := theme.Current()
 	v := h.selected()
@@ -850,17 +915,18 @@ func (h *host) draw(out io.Writer) error {
 	switch {
 	case h.closeID != "":
 		lines := []string{"Close running tab:", "1. Continue in background", "2. Stop and close", "3. Cancel"}
-		for y := 1; y < h.height && y <= len(lines); y++ {
+		for y := start; y < h.height && y-start < len(lines); y++ {
+			line := y - start
 			role := t.Muted
-			if y > 1 && y-2 == h.closeIndex {
+			if line > 0 && line-1 == h.closeIndex {
 				role = t.MenuSelectedFG + ";" + t.MenuSelectedBG
 			}
-			rows[y] = paint(role, ansi.Truncate(lines[y-1], h.width, "…"))
+			rows[y] = paint(role, ansi.Truncate(lines[line], h.width, "…"))
 		}
 	case h.list:
 		h.clampListOffset()
-		for y := 1; y < h.height && h.listOffset+y-1 < len(h.views); y++ {
-			i := h.listOffset + y - 1
+		for y := start; y < h.height && h.listOffset+y-start < len(h.views); y++ {
+			i := h.listOffset + y - start
 			item := h.views[i]
 			state := "closed"
 			if item.Open {
@@ -897,9 +963,9 @@ func (h *host) draw(out io.Writer) error {
 			}
 			lines = append(lines, line)
 		}
-		h.scroll = min(max(0, h.scroll), max(0, len(lines)-max(1, h.height-1)))
-		for y := 1; y < h.height && h.scroll+y-1 < len(lines); y++ {
-			line := lines[h.scroll+y-1]
+		h.scroll = min(max(0, h.scroll), max(0, len(lines)-bodyHeight))
+		for y := start; y < h.height && h.scroll+y-start < len(lines); y++ {
+			line := lines[h.scroll+y-start]
 			role := statusRole(status, t)
 			if strings.HasPrefix(line, "+") {
 				role = t.DiffAdded
@@ -911,22 +977,22 @@ func (h *host) draw(out io.Writer) error {
 		}
 	case v != nil && v.Session != nil:
 		body := strings.Split(strings.ReplaceAll(v.Session.render(), "\r\n", "\n"), "\n")
-		for y := 1; y < h.height && y-1 < len(body); y++ {
-			rows[y] = ansi.Truncate(body[y-1], h.width, "")
+		for y := start; y < h.height && y-start < len(body); y++ {
+			rows[y] = ansi.Truncate(body[y-start], h.width, "")
 		}
 		screen := v.Session.Screen
 		pos := screen.CursorPosition()
-		if !screen.CursorHidden() && pos.Y < h.height-1 {
+		if !screen.CursorHidden() && pos.Y < bodyHeight {
 			style, blink := screen.CursorStyle()
 			shape := int(style)*2 + 1
 			if !blink {
 				shape++
 			}
-			cursor = fmt.Sprintf("\x1b[%d;%dH\x1b[%d q\x1b[?25h", max(0, pos.Y)+2, min(h.width, max(0, pos.X)+1), shape)
+			cursor = fmt.Sprintf("\x1b[%d;%dH\x1b[%d q\x1b[?25h", max(0, pos.Y)+start+1, min(h.width, max(0, pos.X)+1), shape)
 		}
 	default:
-		if h.height > 1 {
-			rows[1] = paint(t.Muted, ansi.Truncate("Alt+n new tab · Alt+t tab list", h.width, "…"))
+		if start < h.height {
+			rows[start] = paint(t.Muted, ansi.Truncate("Alt+n new tab · Alt+t tab list", h.width, "…"))
 		}
 	}
 	var b strings.Builder

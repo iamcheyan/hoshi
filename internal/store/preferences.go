@@ -42,6 +42,7 @@ type RuntimePreferences struct {
 	Style               string   `json:"style,omitempty"`
 	Harness             string   `json:"harness,omitempty"`
 	Theme               string   `json:"theme,omitempty"`
+	TabBarMode          string   `json:"tab_bar_mode,omitempty"`
 	MaxEdge             int      `json:"max_edge,omitempty"`
 	MaxBytes            int      `json:"max_bytes,omitempty"`
 	WebEnabled          *bool    `json:"web_enabled,omitempty"`
@@ -202,6 +203,9 @@ func validatePreferences(p RuntimePreferences) error {
 		if _, ok := theme.Lookup(p.Theme); !ok {
 			return errors.New("invalid theme")
 		}
+	}
+	if p.TabBarMode != "" && p.TabBarMode != "auto" && p.TabBarMode != "show" && p.TabBarMode != "hide" {
+		return errors.New("invalid tab bar mode")
 	}
 	if p.ResponseTimeout != "" {
 		d, err := time.ParseDuration(p.ResponseTimeout)

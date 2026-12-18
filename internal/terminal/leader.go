@@ -14,7 +14,7 @@ type leaderGroup struct {
 
 var leaderShortcuts = []leaderBinding{
 	{" ", "model", "󰚩"}, {"l", "lang", "󰗊"},
-	{"n", "new", "󰐕"}, {"r", "resume", "󰁯"}, {"s", "settings", "󰒓"},
+	{"n", "tabnew", "󰐕"}, {"r", "resume", "󰁯"}, {"s", "settings", "󰒓"},
 	{"t", "thinking", "󰧑"}, {"k", "queue", "󰃭"}, {"i", "session", "󰋼"},
 	{"a", "login", "󰌆"}, {"w", "web", "󰖟"},
 }

@@ -14,7 +14,7 @@ import (
 func TestLeaderPTYCommands(t *testing.T) {
 	for _, tc := range []struct{ name, keys, want string }{
 		{"direct", "  ", "/model"},
-		{"back", " d\x7fn", "/new"},
+		{"back", " d\x7fn", "/tabnew"},
 		{"arrows", " \r", "/model"},
 		{"model alias", " m", "/model"},
 		{"theme", " ut", "/theme"},
@@ -34,7 +34,7 @@ func TestLeaderPTYCommands(t *testing.T) {
 			e.BrowserPolicy = &policy
 			e.Transcript = func(int) string { return "conversation" }
 			e.Suggest = func(string) []Completion {
-				return []Completion{{Value: "/history ", Label: "/history History"}, {Value: "/session ", Label: "/session Info"}, {Value: "/new ", Label: "/new New"}, {Value: "/model ", Label: "/model Model"}, {Value: "/web ", Label: "/web Web chat"}, {Value: "/login ", Label: "/login Sign in"}, {Value: "/quit ", Label: "/quit Quit"}, {Value: "/theme ", Label: "/theme Theme"}, {Value: "/tabs ", Label: "/tabs List tabs"}}
+				return []Completion{{Value: "/history ", Label: "/history History"}, {Value: "/session ", Label: "/session Info"}, {Value: "/tabnew ", Label: "/tabnew New tab"}, {Value: "/model ", Label: "/model Model"}, {Value: "/web ", Label: "/web Web chat"}, {Value: "/login ", Label: "/login Sign in"}, {Value: "/quit ", Label: "/quit Quit"}, {Value: "/theme ", Label: "/theme Theme"}, {Value: "/tabs ", Label: "/tabs List tabs"}}
 			}
 			done := make(chan string, 1)
 			go func() { p, err := e.Read(nil, nil, nil); done <- fmt.Sprint(p, " ", err) }()

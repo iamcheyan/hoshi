@@ -162,7 +162,7 @@ func TestTabThemeAcrossProcesses(t *testing.T) {
 		checkCell("new-tab control", 99, 0, nil, barBG)
 		checkCell("empty document row", 70, 10, nil, black)
 	}
-	wait(func(s string) bool { return strings.Contains(s, "Ask a question") && strings.Contains(s, "Main") })
+	wait(func(s string) bool { return strings.Contains(s, "Ask a question") })
 	keys("i")
 	keys("-l", "palette-probe")
 	keys("Enter")

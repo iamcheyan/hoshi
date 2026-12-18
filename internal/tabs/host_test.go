@@ -11,15 +11,17 @@ import (
 )
 
 type fakeController struct {
-	views   []View
-	active  string
-	actions [][2]string
-	sizes   [][2]int
-	ticks   int
-	tick    func() bool
+	views      []View
+	active     string
+	tabBarMode string
+	actions    [][2]string
+	sizes      [][2]int
+	ticks      int
+	tick       func() bool
 }
 
 func (c *fakeController) Views() ([]View, string) { return c.views, c.active }
+func (c *fakeController) TabBarMode() string      { return c.tabBarMode }
 func (c *fakeController) Action(a, id string) {
 	c.actions = append(c.actions, [2]string{a, id})
 	if a == "select" {
@@ -47,8 +49,8 @@ func (c *fakeController) Tick() bool {
 	return false
 }
 func testHost() (*host, *fakeController) {
-	c := &fakeController{views: []View{{ID: "one", Name: "日本語の長いタブ", Open: true, Status: "running"}, {ID: "two", Name: "second", Open: true, Status: "ready"}, {ID: "closed", Name: "archived", Status: "failed"}}, active: "one"}
-	return &host{controller: c, views: c.views, active: c.active, width: 40, height: 5}, c
+	c := &fakeController{views: []View{{ID: "one", Name: "日本語の長いタブ", Open: true, Status: "running"}, {ID: "two", Name: "second", Open: true, Status: "ready"}, {ID: "closed", Name: "archived", Status: "failed"}}, active: "one", tabBarMode: "show"}
+	return &host{controller: c, views: c.views, active: c.active, width: 40, height: 5, chrome: 1, contentWidth: 40, contentHeight: 4}, c
 }
 func feed(h *host, s string) { h.pending = append(h.pending, []byte(s)...); h.consume(false) }
 
@@ -75,6 +77,38 @@ func TestShortcutsAndSwitching(t *testing.T) {
 		t.Fatal("Ctrl+C became a host action")
 	}
 }
+func TestTabBarModeResizesContent(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		mode string
+		open int
+		want int
+	}{
+		{name: "auto one tab", mode: "auto", open: 1, want: 0},
+		{name: "auto multiple tabs", mode: "auto", open: 2, want: 1},
+		{name: "always show", mode: "show", open: 1, want: 1},
+		{name: "always hide", mode: "hide", open: 2, want: 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h, c := testHost()
+			h.chrome = 0
+			h.contentHeight = 0
+			c.tabBarMode = tt.mode
+			for i := range c.views {
+				c.views[i].Open = i < tt.open
+			}
+			h.views = c.views
+			h.refreshLayout()
+			if got := h.chrome; got != tt.want {
+				t.Fatalf("chrome rows=%d want %d", got, tt.want)
+			}
+			if len(c.sizes) != 1 || c.sizes[0][1] != h.height-tt.want {
+				t.Fatalf("content resize=%v chrome=%d", c.sizes, tt.want)
+			}
+		})
+	}
+}
+
 func TestListReopensClosedAndScrolls(t *testing.T) {
 	h, c := testHost()
 	h.height = 3

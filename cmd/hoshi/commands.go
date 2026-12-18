@@ -46,6 +46,7 @@ func (a *app) commandCatalog(tabs, xerj, skills bool) []slashCommand {
 		{"/harness", a.tr("工具权限", "Tool permissions", "ツール権限") + " [" + a.harnessMode() + "]", []string{store.HarnessChat, store.HarnessReadOnly, store.HarnessFull}},
 		{"/settings", a.tr("打开设置菜单", "Open settings menu", "設定メニューを開く"), nil},
 		{"/set", a.tr("更改界面选项", "Set UI options", "UI オプションを設定") + " [relativenumber]", []string{"relativenumber", "norelativenumber", "relativenumber!"}},
+		{"/tabbar", a.tr("标签栏显示方式", "Tab bar visibility", "タブバーの表示"), []string{"auto", "show", "hide"}},
 		{"/login", a.tr("登录订阅服务", "Sign in to a subscription", "サブスクリプションにログイン"), nil},
 		{"/model", a.tr("选择或下载模型", "Select or download a model", "モデルを選択・ダウンロード"), nil},
 		{"/thinking", a.tr("切换推理模式", "Change thinking mode", "思考モードを変更") + " [" + thinkState + "]", []string{"off", "on", "auto"}},

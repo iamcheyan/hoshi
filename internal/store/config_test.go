@@ -740,6 +740,24 @@ func TestWebServiceConfigAndRuntimePreference(t *testing.T) {
 	}
 }
 
+func TestTabBarRuntimePreferenceValidatesModes(t *testing.T) {
+	prefs := Store{Root: t.TempDir(), Enabled: true}
+	for _, mode := range []string{"auto", "show", "hide"} {
+		if err := prefs.UpdateRuntimePreferences(func(p *RuntimePreferences) error {
+			p.TabBarMode = mode
+			return nil
+		}); err != nil {
+			t.Errorf("mode %q rejected: %v", mode, err)
+		}
+	}
+	if err := prefs.UpdateRuntimePreferences(func(p *RuntimePreferences) error {
+		p.TabBarMode = "sometimes"
+		return nil
+	}); err == nil {
+		t.Fatal("invalid mode accepted")
+	}
+}
+
 func TestRelativeNumberConfigAndRuntimePreference(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("XDG_STATE_HOME", t.TempDir())

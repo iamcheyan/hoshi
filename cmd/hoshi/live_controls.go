@@ -99,7 +99,7 @@ func (c *liveControls) handle(msg string, words []string, back func()) bool {
 	}
 	if len(words) > 1 {
 		switch cmd {
-		case "/set", "/think", "/style", "/harness", "/eco", "/lang":
+		case "/set", "/think", "/style", "/harness", "/eco", "/lang", "/tabbar":
 			var out, errs bytes.Buffer
 			n.out = &out
 			n.printErrors = &errs

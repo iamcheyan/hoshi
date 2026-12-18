@@ -55,7 +55,7 @@ func testTabExitHost(t *testing.T, action string) {
 		if err != nil {
 			t.Fatalf("host exited during startup: %v: %s", err, out)
 		}
-		if strings.Contains(string(out), "fixture") && strings.Contains(string(out), "Main") {
+		if strings.Contains(string(out), "fixture") {
 			break
 		}
 		if time.Now().After(deadline) {

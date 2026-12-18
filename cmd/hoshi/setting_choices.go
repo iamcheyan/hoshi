@@ -11,6 +11,25 @@ import (
 	"github.com/iamcheyan/hoshi/internal/theme"
 )
 
+func (a *app) tabBarMode() string {
+	prefs, err := a.prefs.RuntimePreferences()
+	if err != nil || prefs.TabBarMode == "" {
+		return "auto"
+	}
+	return prefs.TabBarMode
+}
+
+func (a *app) tabBarModeLabel() string {
+	switch a.tabBarMode() {
+	case "show":
+		return a.tr("显示", "Show", "表示")
+	case "hide":
+		return a.tr("隐藏", "Hide", "非表示")
+	default:
+		return a.tr("自动", "Auto", "自動")
+	}
+}
+
 // settingsChoices stores the command to run in each choice's Search field.
 func (a *app) settingsChoices() []terminal.Choice {
 	model := a.effectiveModel()
@@ -33,6 +52,7 @@ func (a *app) settingsChoices() []terminal.Choice {
 		{Search: "/lang", Label: a.tr("界面语言", "Language", "表示言語"), Right: a.lang},
 		{Search: "/theme", Label: a.tr("配色主题", "Color theme", "カラーテーマ"), Right: a.cfg.Theme},
 		{Search: "/set", Label: a.tr("相对行号", "Relative line numbers", "相対行番号"), Right: a.onOff(a.cfg.RelativeNumber)},
+		{Search: "/tabbar", Label: a.tr("标签栏", "Tab bar", "タブバー"), Right: a.tabBarModeLabel()},
 		{Search: "/config", Label: a.tr("查看配置", "View configuration", "設定内容を表示")},
 	}
 	if pluginIsInstalled("xerj") {
@@ -50,6 +70,15 @@ func (a *app) settingsChoices() []terminal.Choice {
 
 func (a *app) settingOptions(command string) (title string, labels, values []string, initial int) {
 	switch command {
+	case "/tabbar":
+		title = a.tr("标签栏", "Tab bar", "タブバー")
+		values = []string{"auto", "show", "hide"}
+		labels = []string{
+			a.tr("自动 · 多个标签时显示", "Auto · show with multiple tabs", "自動 · 複数タブで表示"),
+			a.tr("显示 · 始终显示", "Show · always visible", "表示 · 常に表示"),
+			a.tr("隐藏 · 始终隐藏", "Hide · always hidden", "非表示 · 常に隠す"),
+		}
+		initial = slices.Index(values, a.tabBarMode())
 	case "/set":
 		title = a.tr("相对行号", "Relative line numbers", "相対行番号")
 		values = []string{"relativenumber", "norelativenumber"}

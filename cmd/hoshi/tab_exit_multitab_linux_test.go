@@ -115,7 +115,7 @@ func TestTabExitKeepsOtherActiveRequest(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 	send("-l", ":quit")
 	send("Enter")
-	wait("other tab selected", func(s string) bool { return strings.Contains(s, "Main") && !strings.Contains(s, " New ") })
+	wait("other tab selected", func(s string) bool { return strings.Contains(s, "fixture") && !strings.Contains(s, " New ") })
 	select {
 	case <-canceled:
 		t.Fatal("surviving tab request canceled")
