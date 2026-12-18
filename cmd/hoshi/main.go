@@ -720,6 +720,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) (exitCode int) {
 		}
 	}
 	a.editor.ModalEditing = true
+	a.editor.RelativeLineNumbers = a.cfg.RelativeNumber
 	a.editor.ReadFile = a.readFile
 	a.editor.OnHotkey = a.handleHotkey
 	a.editor.BusyHotkey = func(k byte) bool {
@@ -2982,7 +2983,7 @@ func (a *app) command(msg string) bool {
 	}
 	if a.interactive && a.editor != nil && !a.busyGenerating && a.controlOutput == nil {
 		switch command {
-		case "/think", "/style", "/harness", "/theme", "/lang", "/eco", "/clean", "/fullscreen", "/web", "/queue", "/reload", "/name", "/export", "/image", "/index":
+		case "/set", "/think", "/style", "/harness", "/theme", "/lang", "/eco", "/clean", "/fullscreen", "/web", "/queue", "/reload", "/name", "/export", "/image", "/index":
 			var feedback []terminal.Choice
 			a.controlOutput = func(text string) {
 				for line := range strings.SplitSeq(clean(text), "\n") {
@@ -3092,6 +3093,28 @@ func (a *app) command(msg string) bool {
 			break
 		}
 		a.sessionInfo()
+	case "/set":
+		if len(args) != 1 {
+			bad()
+			break
+		}
+		name := strings.ToLower(args[0])
+		if name != "relativenumber" && name != "norelativenumber" && name != "relativenumber!" {
+			bad()
+			break
+		}
+		enabled := name == "relativenumber"
+		if name == "relativenumber!" {
+			enabled = !a.cfg.RelativeNumber
+		}
+		a.cfg.RelativeNumber = enabled
+		if a.editor != nil {
+			a.editor.RelativeLineNumbers = enabled
+		}
+		if err := a.prefs.UpdateRuntimePreferences(func(p *store.RuntimePreferences) error { p.RelativeNumber = &enabled; return nil }); err != nil {
+			a.problem(err)
+		}
+		a.line(a.tr("相对行号：", "Relative line numbers: ", "相対行番号：") + a.onOff(enabled))
 	case "/settings":
 		if len(args) != 0 {
 			bad()

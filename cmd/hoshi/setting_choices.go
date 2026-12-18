@@ -32,6 +32,7 @@ func (a *app) settingsChoices() []terminal.Choice {
 		{Search: "/web", Label: a.tr("本地网页聊天", "Local web chat", "ローカル Web チャット"), Right: a.onOff(webServiceRunning(a.cfg))},
 		{Search: "/lang", Label: a.tr("界面语言", "Language", "表示言語"), Right: a.lang},
 		{Search: "/theme", Label: a.tr("配色主题", "Color theme", "カラーテーマ"), Right: a.cfg.Theme},
+		{Search: "/set", Label: a.tr("相对行号", "Relative line numbers", "相対行番号"), Right: a.onOff(a.cfg.RelativeNumber)},
 		{Search: "/config", Label: a.tr("查看配置", "View configuration", "設定内容を表示")},
 	}
 	if pluginIsInstalled("xerj") {
@@ -49,6 +50,15 @@ func (a *app) settingsChoices() []terminal.Choice {
 
 func (a *app) settingOptions(command string) (title string, labels, values []string, initial int) {
 	switch command {
+	case "/set":
+		title = a.tr("相对行号", "Relative line numbers", "相対行番号")
+		values = []string{"relativenumber", "norelativenumber"}
+		labels = []string{a.tr("开启", "On", "オン"), a.tr("关闭", "Off", "オフ")}
+		if a.cfg.RelativeNumber {
+			initial = 0
+		} else {
+			initial = 1
+		}
 	case "/lang":
 		title = a.tr("选择界面语言", "Choose interface language", "表示言語を選択") + " · " + a.lang
 		labels = []string{"zh · 简体中文", "en · English", "ja · 日本語"}

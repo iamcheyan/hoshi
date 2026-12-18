@@ -1,0 +1,58 @@
+package terminal
+
+import (
+	"strconv"
+	"strings"
+
+	"github.com/iamcheyan/hoshi/internal/theme"
+)
+
+func relativeLineNumberLabel(row, cursor int) string {
+	if row == cursor {
+		return "0"
+	}
+	return strconv.Itoa(abs(row - cursor))
+}
+
+func relativeGutterWidth(rows int) int {
+	return min(6, len(strconv.Itoa(max(1, rows-1)))+1)
+}
+
+func renderRelativeLineNumber(row, cursor, width int, color bool) string {
+	label := relativeLineNumberLabel(row, cursor)
+	text := strings.Repeat(" ", max(0, width-1-len(label))) + label + " "
+	if color {
+		role := theme.Current().Muted
+		if row == cursor {
+			role = theme.Current().Accent
+		}
+		if role != "" {
+			return "\x1b[" + role + "m" + text + "\x1b[0m"
+		}
+	}
+	return text
+}
+
+func appendCountDigit(current int, digit rune) int {
+	if digit < '0' || digit > '9' || current == 0 && digit == '0' {
+		return current
+	}
+	if current > 1000000 {
+		return current
+	}
+	return min(1000000, current*10+int(digit-'0'))
+}
+
+func effectiveCount(count int) int {
+	if count <= 0 {
+		return 1
+	}
+	return count
+}
+
+func abs(n int) int {
+	if n < 0 {
+		return -n
+	}
+	return n
+}

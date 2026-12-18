@@ -75,6 +75,9 @@ func applyRuntimePreferences(raw map[string]any, p RuntimePreferences) {
 	if p.VimMode != nil {
 		set("ui", "vim_mode", *p.VimMode)
 	}
+	if p.RelativeNumber != nil {
+		set("ui", "relative_number", *p.RelativeNumber)
+	}
 	if p.WebEnabled != nil {
 		set("web", "enabled", *p.WebEnabled)
 	}

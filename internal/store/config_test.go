@@ -740,6 +740,30 @@ func TestWebServiceConfigAndRuntimePreference(t *testing.T) {
 	}
 }
 
+func TestRelativeNumberConfigAndRuntimePreference(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	initial, err := Load(Options{})
+	if err != nil || initial.RelativeNumber {
+		t.Fatalf("default relative numbers = %v, error=%v", initial.RelativeNumber, err)
+	}
+	path := filepath.Join(t.TempDir(), "config.toml")
+	writeTestFile(t, path, "[ui]\nrelative_number = true\n")
+	configured, err := Load(Options{ConfigPath: path})
+	if err != nil || !configured.RelativeNumber {
+		t.Fatalf("configured relative numbers = %v, error=%v", configured.RelativeNumber, err)
+	}
+	prefs := Store{Root: configured.StateDir, Enabled: true}
+	disabled := false
+	if err := prefs.UpdateRuntimePreferences(func(p *RuntimePreferences) error { p.RelativeNumber = &disabled; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := Load(Options{ConfigPath: path})
+	if err != nil || saved.RelativeNumber {
+		t.Fatalf("runtime relative numbers = %v, error=%v", saved.RelativeNumber, err)
+	}
+}
+
 func TestVimModeConfigAndRuntimePreference(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("XDG_STATE_HOME", t.TempDir())

@@ -22,6 +22,8 @@
 
 ## 编辑、补全与历史
 
+`:set relativenumber` 开启 Neovim 风格的相对行号 gutter（当前光标行显示 `0`、其他行显示距离），`:set norelativenumber` 关闭，`:set relativenumber!` 切换。设置写入共享运行时偏好，并可由 `ui.relative_number` 配置。数字前缀支持 `5j`、`3w`、`2Ctrl+D` 和 `12G`；`gg` 到顶端、`G` 到底端，`0` 到行首，计数在 `n` / `N` 搜索重复时也有效。`*` / `#` 搜索光标下的 Unicode 单词。
+
 - `:the` 后按 Tab，匹配主题命令。重复 Tab 在当前候选中循环。输入空格后，有固定参数的命令可继续补全，例如 `:style `。补全不会自动执行，Enter 执行栏中实际文本。
 - `←` / `→`（或 Ctrl+B / Ctrl+F）移动光标；Home / End（或 Ctrl+A / Ctrl+E）跳到两端。Backspace 删除左侧字符，Delete 删除光标处字符，Ctrl+U 删除光标前的内容。
 - `↑` / `↓` 浏览当前编辑器内已提交的命令。输入半条命令再按 ↑，向下回到最新位置可找回刚才的输入。连续相同命令只记一次。历史不写入聊天，也不保证跨进程保存。
@@ -35,6 +37,7 @@
 | --- | --- |
 | `:help` | 查看当前可用命令和按键；可用项随标签、插件和环境变化 |
 | `:settings`、`:config` | 打开设置或查看配置 |
+| `:set relativenumber` / `:set norelativenumber` | 显示或隐藏相对行号；`:set relativenumber!` 切换。数字前缀可重复移动，如 `5j`、`3w`。 |
 | `:model`、`:theme`、`:lang` | 选择模型、主题或语言 |
 | `:style brief`、`:thinking auto` | 直接指定回答风格或推理模式 |
 | `:session`、`:tokens`、`:queue` | 查看会话、用量或待发消息 |

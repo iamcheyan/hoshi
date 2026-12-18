@@ -4,6 +4,7 @@
 
 - **NORMAL**：对话区域接收按键。`j` / `k` 移动，`/` 向下搜索对话，`?` 向上搜索。`n` 沿原方向查找下一处匹配，`N` 反向查找。`Space` 打开命令菜单。`Enter` 或 `i` 进入输入；点击输入区域也可进入。状态标记为 `-- NORMAL --`。
 - **[命令模式](command-mode.md)**：在 NORMAL 按 `:`，输入命令名和参数。按 `Enter` 执行，`Esc` 取消。例如，输入 `:model` 后按 `Enter` 选择模型。
+- 相对行号：运行 `:set relativenumber` 显示当前光标行为 `0`、其余可见行显示到光标的距离；`:set norelativenumber` 关闭，`:set relativenumber!` 切换。支持 `5j`、`3w`、`2Ctrl+D` 等数字前缀移动；`*` / `#` 从光标词开始向前/向后搜索，`n` / `N` 延续查找。
 - **INSERT**：输入框背景高亮。`/` 和 `:` 都是普通文字，输入 `/model` 或 `:model` 只会发送原文。唯一例外是以 `/skill:` 开头的技能调用，例如 `/skill:demo hello`。`Esc` 返回 NORMAL，保留当前草稿。按现有规则提交后回到 NORMAL。
 
 多标签模式下，NORMAL 中 `Shift+H` / `Shift+L` 切换到上一个 / 下一个标签，到首尾时循环；生成期间同样可用。INSERT 中大写字母仍作为文字输入；非标签模式保留 Vim 的 `H` / `L` 视口移动。

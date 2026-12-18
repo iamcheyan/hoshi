@@ -9,6 +9,70 @@ import (
 	"github.com/rivo/uniseg"
 )
 
+func wordUnderCursor(row string, column int) string {
+	plain := ansi.Strip(row)
+	type cell struct {
+		start, end int
+		text       string
+		word       bool
+	}
+	var cells []cell
+	col := 0
+	graphemes := uniseg.NewGraphemes(plain)
+	for graphemes.Next() {
+		text := graphemes.Str()
+		r, _ := utf8.DecodeRuneInString(text)
+		cells = append(cells, cell{col, col + graphemes.Width(), text, unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_'})
+		col += graphemes.Width()
+	}
+	at := -1
+	for i, c := range cells {
+		if column >= c.start && column < c.end {
+			at = i
+			break
+		}
+	}
+	if at < 0 || !cells[at].word {
+		return ""
+	}
+	start, end := at, at+1
+	for start > 0 && cells[start-1].word {
+		start--
+	}
+	for end < len(cells) && cells[end].word {
+		end++
+	}
+	var b strings.Builder
+	for _, c := range cells[start:end] {
+		b.WriteString(c.text)
+	}
+	return b.String()
+}
+
+func (v *transcriptView) searchWordAtCursor(backward bool, visible int) bool {
+	word := wordUnderCursor(v.rows[v.row], v.column)
+	if word == "" {
+		return false
+	}
+	v.searchQuery, v.searchEditing, v.searchBackward = word, false, backward
+	matches := transcriptMatches(v.rows, word)
+	if len(matches) == 0 {
+		return false
+	}
+	step := effectiveCount(v.countPrefix)
+	if backward {
+		step = -step
+	}
+	for i, match := range matches {
+		if match.row == v.row && match.col <= v.column && v.column < match.end {
+			v.searchIndex = i
+			v.searchSelect(step, visible)
+			return true
+		}
+	}
+	return false
+}
+
 func (e *Editor) normalTabCommand(k key, text string, visual bool) string {
 	if !e.TabNavigation || visual || k != keyText {
 		return ""
@@ -29,17 +93,27 @@ func (v *transcriptView) vimScroll(k key, text string, height int, pending *stri
 		return false
 	}
 	height = max(1, height)
+	if k == keyText && len(text) == 1 && ((text[0] >= '1' && text[0] <= '9') || text[0] == '0' && v.countPrefix > 0) {
+		v.countPrefix = appendCountDigit(v.countPrefix, rune(text[0]))
+		return true
+	}
 	if *pending != "" {
 		p := *pending
 		*pending = ""
 		if p == "g" && k == keyText && text == "g" {
-			v.row = 0
-			v.top = 0
+			if v.countPrefix > 0 {
+				v.row = min(len(v.rows)-1, v.countPrefix-1)
+			} else {
+				v.row = 0
+			}
+			v.countPrefix = 0
+			v.top = min(v.top, v.row)
 			v.viewportDetached = false
 			v.move(keyHome, "", 1)
 			return true
 		}
 		if p == "z" && k == keyText {
+			v.countPrefix = 0
 			switch text {
 			case "t":
 				v.top = v.row
@@ -59,20 +133,41 @@ func (v *transcriptView) vimScroll(k key, text string, height int, pending *stri
 		*pending = text
 		return true
 	}
+	if k == keyText && text == "G" {
+		count := v.countPrefix
+		v.countPrefix = 0
+		if count > 0 {
+			v.row = min(len(v.rows)-1, count-1)
+		} else {
+			v.row = len(v.rows) - 1
+		}
+		v.viewportDetached = false
+		v.move(keyHome, "", 1)
+		clampTranscriptViewport(v, height)
+		return true
+	}
+	if k == keyText && text == "0" && v.countPrefix == 0 {
+		v.column, v.preferred = 0, 0
+		return true
+	}
+	count := effectiveCount(v.countPrefix)
+	if k == 4 || k == 21 || k == 6 || k == 2 || k == 5 || k == 25 {
+		v.countPrefix = 0
+	}
 	delta := 0
 	switch k {
 	case 4:
-		delta = max(1, height/2)
+		delta = max(1, height/2) * count
 	case 21:
-		delta = -max(1, height/2)
+		delta = -max(1, height/2) * count
 	case 6:
-		delta = max(1, height-2)
+		delta = max(1, height-2) * count
 	case 2:
-		delta = -max(1, height-2)
+		delta = -max(1, height-2) * count
 	case 5:
-		delta = 1
+		delta = count
 	case 25:
-		delta = -1
+		delta = -count
 	}
 	if delta != 0 {
 		// Live output can leave the remembered cursor above the visible viewport.
@@ -92,7 +187,14 @@ func (v *transcriptView) vimScroll(k key, text string, height int, pending *stri
 		return true
 	}
 	if k == keyText && (text == "w" || text == "b" || text == "e" || text == "^" || text == "{" || text == "}") {
-		v.basicMotion(text)
+		for range count {
+			row, col := v.row, v.column
+			v.basicMotion(text)
+			if v.row == row && v.column == col {
+				break
+			}
+		}
+		v.countPrefix = 0
 		clampTranscriptViewport(v, height)
 		return true
 	}

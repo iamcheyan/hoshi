@@ -32,6 +32,7 @@ func (c *liveControls) finish() {
 		return
 	}
 	a, n := c.active, c.next
+	a.cfg.RelativeNumber = n.cfg.RelativeNumber
 	a.cfg.Thinking, a.cfg.Style, a.cfg.Harness, a.cfg.Eco, a.lang = n.cfg.Thinking, n.cfg.Style, n.cfg.Harness, n.cfg.Eco, n.lang
 }
 func (c *liveControls) handle(msg string, words []string, back func()) bool {
@@ -98,11 +99,14 @@ func (c *liveControls) handle(msg string, words []string, back func()) bool {
 	}
 	if len(words) > 1 {
 		switch cmd {
-		case "/think", "/style", "/harness", "/eco", "/lang":
+		case "/set", "/think", "/style", "/harness", "/eco", "/lang":
 			var out, errs bytes.Buffer
 			n.out = &out
 			n.printErrors = &errs
 			n.command(msg)
+			if cmd == "/set" && a.editor != nil {
+				a.editor.RelativeLineNumbers = n.cfg.RelativeNumber
+			}
 			c.changed = true
 			if errs.Len() > 0 || strings.Contains(out.String(), "Usage:") || strings.Contains(out.String(), "用法") || strings.Contains(out.String(), "使い方") {
 				c.show(terminal.BusyMenuResult{Title: cmd, Choices: []terminal.Choice{{Label: strings.TrimSpace(errs.String() + out.String())}}})

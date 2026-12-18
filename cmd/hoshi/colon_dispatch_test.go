@@ -9,6 +9,26 @@ import (
 	"testing"
 )
 
+func TestRelativeNumberCommandCompletesLikeExOption(t *testing.T) {
+	a := app{lang: "en"}
+	got := a.commandSuggestions("/set rela")
+	if len(got) != 2 || got[0].Value != "/set relativenumber" || got[1].Value != "/set relativenumber!" {
+		t.Fatalf("completion=%#v", got)
+	}
+}
+
+func TestRelativeNumberCommandUpdatesEditorSetting(t *testing.T) {
+	var out bytes.Buffer
+	editor := &terminal.Editor{ModalEditing: true}
+	a := app{cfg: store.Settings{}, prefs: store.Store{}, editor: editor, out: &out, lang: "en"}
+	if !a.command("/set relativenumber") || !a.cfg.RelativeNumber || !editor.RelativeLineNumbers {
+		t.Fatal("relativenumber did not enable reader gutter")
+	}
+	if !a.command("/set norelativenumber") || a.cfg.RelativeNumber || editor.RelativeLineNumbers {
+		t.Fatal("norelativenumber did not disable reader gutter")
+	}
+}
+
 func TestColonDispatchBySource(t *testing.T) {
 	var out bytes.Buffer
 	h := store.Store{}

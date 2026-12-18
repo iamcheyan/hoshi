@@ -670,6 +670,24 @@ func TestReaderFDoesNotSwitchProjection(t *testing.T) {
 	}
 }
 
+func TestRelativeNumberGutterRendersNeovimStyleDistanceAndCurrentLine(t *testing.T) {
+	ed, out := withKeys(t, "q")
+	ed.InAltScreen = true
+	ed.ModalEditing = true
+	ed.RelativeLineNumbers = true
+	ed.Color = false
+	ed.BrowserPolicy = loadBrowserPolicy(t)
+	ed.Transcript = func(int) string { return "one\ntwo\nthree" }
+	if err := ed.browseTranscript(-1); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"2 one", "1 two", "0 three"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("missing relative gutter row %q in %q", want, out.String())
+		}
+	}
+}
+
 func TestReaderKeepsExistingAlternateScreen(t *testing.T) {
 	ed, out := withKeys(t, "kq")
 	ed.InAltScreen = true

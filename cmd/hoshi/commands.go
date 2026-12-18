@@ -45,6 +45,7 @@ func (a *app) commandCatalog(tabs, xerj, skills bool) []slashCommand {
 		{"/eco", a.tr("本地模型节能模式", "Local-model ECO mode", "ローカルモデル ECO モード") + " [" + a.onOff(a.cfg.Eco) + "]", []string{"on", "off", "status"}},
 		{"/harness", a.tr("工具权限", "Tool permissions", "ツール権限") + " [" + a.harnessMode() + "]", []string{store.HarnessChat, store.HarnessReadOnly, store.HarnessFull}},
 		{"/settings", a.tr("打开设置菜单", "Open settings menu", "設定メニューを開く"), nil},
+		{"/set", a.tr("更改界面选项", "Set UI options", "UI オプションを設定") + " [relativenumber]", []string{"relativenumber", "norelativenumber", "relativenumber!"}},
 		{"/login", a.tr("登录订阅服务", "Sign in to a subscription", "サブスクリプションにログイン"), nil},
 		{"/model", a.tr("选择或下载模型", "Select or download a model", "モデルを選択・ダウンロード"), nil},
 		{"/thinking", a.tr("切换推理模式", "Change thinking mode", "思考モードを変更") + " [" + thinkState + "]", []string{"off", "on", "auto"}},
@@ -202,6 +203,7 @@ func (a *app) showHotkeys() {
 		infoRow{"Ctrl+T", tr("切换推理模式", "Cycle thinking mode", "思考モードを切り替える")},
 		infoRow{"Esc", tr("切换输入与阅读；菜单中关闭菜单", "Toggle input and reading; dismiss an open menu", "入力と閲覧を切り替え、メニューを閉じる")},
 		infoRow{"Vim", tr("h/l 左右移动，方向键逐步移动，j/k 翻页，g/G 到首尾，Esc 或 A 返回输入", "Move with h/l or arrows, page with j/k, jump with g/G, return with Esc or A", "h/l または矢印で移動、j/k でページ移動、g/G で先頭・末尾、Esc または A で入力に戻る")},
+		infoRow{"Neovim", tr("相对行号 :set relativenumber；数字+j/k/w/b/e 跳转；* / # 搜索光标词", "Enable :set relativenumber; use counts with j/k/w/b/e; search the word under the cursor with * / #", ":set relativenumber で相対行番号。数字+j/k/w/b/e で移動、* / # でカーソル下の単語を検索")},
 		infoRow{"Ctrl+G", tr("粘贴剪贴板图片", "Paste a clipboard image", "クリップボードの画像を貼り付ける")},
 		infoRow{"@", tr("选择文件", "Choose a file", "ファイルを選ぶ")},
 		infoRow{"Ctrl+X → Ctrl+E", tr("展开光标旁的粘贴块", "Expand the adjacent pasted block", "隣の貼り付けブロックを展開")},
@@ -640,11 +642,26 @@ func (a *app) commandSuggestions(current string) []terminal.Completion {
 		return nil
 	}
 	indent := current[:len(current)-len(lead)]
-	name, _, hasArgs := strings.Cut(strings.ToLower(lead), " ")
+	name, rest, hasArgs := strings.Cut(strings.ToLower(lead), " ")
 	commands := a.slashCommands()
 	var results []terminal.Completion
 	if hasArgs {
-		return nil
+		prefix := strings.TrimSpace(rest)
+		if strings.Contains(prefix, " ") {
+			return nil
+		}
+		for _, command := range commands {
+			if strings.ToLower(command.name) != name {
+				continue
+			}
+			for _, option := range command.subs {
+				if strings.HasPrefix(strings.ToLower(option), prefix) {
+					results = append(results, terminal.Completion{Value: indent + command.name + " " + option, Label: a.displayCommand(command.name) + " " + option})
+				}
+			}
+			break
+		}
+		return results
 	}
 	for _, command := range commands {
 		if strings.HasPrefix(command.name, name) {

@@ -79,6 +79,7 @@ type transcriptView struct {
 	searchEditing               bool
 	searchBackward              bool
 	searchIndex                 int
+	countPrefix                 int
 	messageSpans                []transcriptSpan
 	messageIndex                int
 	messageActive               bool
@@ -217,27 +218,31 @@ func (v *transcriptView) move(k key, text string, page int) bool {
 		}
 	}
 	step := 0
+	count := effectiveCount(v.countPrefix)
+	if k != keyIgnore {
+		v.countPrefix = 0
+	}
 	switch action {
 	case "quit", "export", "browse", "copy":
 		return false
 	case "up":
-		step = -1
+		step = -count
 	case "down":
-		step = 1
+		step = count
 	case "page-up":
-		step = -page
+		step = -page * count
 		v.top += step
 	case "page-down":
-		step = page
+		step = page * count
 		v.top += step
 	case "top":
 		step = -v.row
 	case "bottom":
 		step = len(v.rows) - 1 - v.row
 	case "left":
-		v.preferred = max(0, v.column-1)
+		v.preferred = max(0, v.column-count)
 	case "right":
-		v.preferred = v.column + 1
+		v.preferred = v.column + count
 	case "home":
 		v.preferred = 0
 	case "end":
@@ -309,6 +314,7 @@ func (e *Editor) browseTranscriptUntil(fd int, pause <-chan BusyPause, stop <-ch
 	if e.BrowserPolicy == nil || e.Transcript == nil {
 		return errors.New("conversation browser unavailable")
 	}
+	var readerWidth int
 	restoreMouse := func() {}
 	resumingReader := e.resumeReader != nil && e.InAltScreen
 	var viewState *transcriptView
@@ -338,6 +344,9 @@ func (e *Editor) browseTranscriptUntil(fd int, pause <-chan BusyPause, stop <-ch
 			return
 		}
 		width := widthForTranscript(e.displayFD())
+		if readerWidth > 0 {
+			width = readerWidth
+		}
 		if focusedReading && e.resumeReader == nil && viewState != nil && width > 0 {
 			viewState.remapRows(transcriptRows(originalTranscript(width), width))
 		}
@@ -488,12 +497,18 @@ redraw:
 			visible--
 		}
 		contentWidth := w
+		gutterWidth := 0
+		if e.RelativeLineNumbers && e.ModalEditing && w >= 40 {
+			gutterWidth = relativeGutterWidth(height)
+			contentWidth -= gutterWidth
+		}
 		if w >= 8 {
 			contentWidth-- // Reserve the last column for the transcript scrollbar.
 		}
 		if width != contentWidth {
 			previous = nil
 			width = contentWidth
+			readerWidth = width
 			previousRows := len(v.rows)
 			v.rows = e.transcriptRows(width)
 			v.messageSpans = transcriptMessageSpans(v.rows)
@@ -574,10 +589,13 @@ redraw:
 				row = highlightTranscriptRow(row, width)
 			}
 			if hits, first := searchRowMatches(matches, absolute); len(hits) != 0 {
-				row = highlightSearch(row, hits, first, len(matches), w, e.Color)
+				row = highlightSearch(row, hits, first, len(matches), contentWidth, e.Color)
 			}
 			if e.ModalEditing && v.cursorActive && absolute == v.row && !e.mouseSelecting && !editing {
-				row = documentCursorCell(row, searchScreenColumn(matches, absolute, v.column, w), w)
+				row = documentCursorCell(row, searchScreenColumn(matches, absolute, v.column, contentWidth), contentWidth)
+			}
+			if gutterWidth > 0 {
+				row = renderRelativeLineNumber(absolute, v.row, gutterWidth, e.Color) + row
 			}
 			lines[i] = row
 		}
@@ -682,7 +700,7 @@ redraw:
 		} else if v.searchEditing {
 			fmt.Fprintf(&frame, "\x1b[%d;%dH\x1b[6 q\x1b[?25h", searchRow, min(w, 2+visibleWidth(v.searchQuery)))
 		} else if !e.ModalEditing && v.row >= v.top && v.row < v.top+visible {
-			fmt.Fprintf(&frame, "\x1b[%d;%dH\x1b[2 q\x1b[?25h", topRows+v.row-v.top+1, min(w, searchScreenColumn(matches, v.row, v.column, w)+1))
+			fmt.Fprintf(&frame, "\x1b[%d;%dH\x1b[2 q\x1b[?25h", topRows+v.row-v.top+1, min(w, gutterWidth+searchScreenColumn(matches, v.row, v.column, contentWidth)+1))
 		} else {
 			frame.WriteString("\x1b[?25l")
 		}
@@ -872,12 +890,14 @@ redraw:
 			continue
 		}
 		if e.ModalEditing && !v.visual && k == keyText && text == ":" {
+			v.countPrefix = 0
 			pendingMotion = ""
 			v.command = &commandLine{history: len(e.colonHistory)}
 			v.command.suggest(e)
 			continue
 		}
 		if k == keyText && text == " " && e.hasLeaderMenu() {
+			v.countPrefix = 0
 			menu.open = true
 			continue
 		}
@@ -892,13 +912,25 @@ redraw:
 			}
 			continue
 		}
+		if k == 0x1b && (v.countPrefix != 0 || pendingMotion != "") {
+			v.countPrefix, pendingMotion = 0, ""
+			continue
+		}
 		if handled := v.vimScroll(k, text, visible, &pendingMotion); handled {
 			v.cursorActive = true
 			v.messageActive = false
 			v.followLatest = v.atLatest(visible) && v.row == len(v.rows)-1
 			continue
 		}
+		if k == keyText && (text == "*" || text == "#") && !v.visual {
+			if v.searchWordAtCursor(text == "#", visible) {
+				v.cursorActive, v.messageActive = true, false
+			}
+			v.countPrefix = 0
+			continue
+		}
 		if k == keyText && (text == "/" || text == "?") {
+			v.countPrefix = 0
 			v.searchBackward = text == "?"
 			v.searchEditing = true
 			v.searchQuery = ""
@@ -913,6 +945,10 @@ redraw:
 			if text == "N" {
 				step = -1
 			}
+			if v.countPrefix > 0 {
+				step *= v.countPrefix
+			}
+			v.countPrefix = 0
 			if v.searchBackward && v.searchQuery != "" {
 				step = -step
 			}
@@ -1038,7 +1074,7 @@ redraw:
 					v.cursorActive = true
 					v.messageActive = false
 					v.row = v.top + row - topRows
-					v.preferred = searchTextColumn(matches, v.row, col, w)
+					v.preferred = searchTextColumn(matches, v.row, max(0, col-gutterWidth), contentWidth)
 					v.move(keyIgnore, "", 1)
 					v.viewportDetached = false
 					v.followLatest = v.row == len(v.rows)-1 && v.top+visible >= len(v.rows)
@@ -1050,7 +1086,7 @@ redraw:
 				}
 			} else if e.mouseSelecting {
 				row = max(0, min(row-topRows, visible-1)) + v.top
-				col = searchTextColumn(matches, row, col, w)
+				col = searchTextColumn(matches, row, max(0, col-gutterWidth), contentWidth)
 				v.mouseRow, v.mouseColumn = min(row, len(v.rows)-1), col
 				if k == keyMouseRelease {
 					e.mouseSelecting = false
@@ -1166,6 +1202,7 @@ redraw:
 			v.messageActive = false
 		}
 		if !v.move(k, text, page) {
+			v.countPrefix = 0
 			// Persist the same viewport that would have been painted after this
 			// key. In particular, Esc/a can arrive immediately after j/k, before
 			// the next draw iteration has clamped the viewport around the cursor.
@@ -1460,7 +1497,10 @@ func (v *transcriptView) searchSelect(step, visible int) {
 			}
 		}
 	} else {
-		v.searchIndex = (v.searchIndex + step + len(matches)) % len(matches)
+		v.searchIndex = (v.searchIndex + step) % len(matches)
+		if v.searchIndex < 0 {
+			v.searchIndex += len(matches)
+		}
 	}
 	match := matches[v.searchIndex]
 	v.row, v.column, v.preferred = match.row, match.col, match.col
