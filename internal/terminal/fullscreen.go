@@ -253,7 +253,7 @@ func themeBackgroundFor(fullscreen bool) string {
 }
 
 func documentColors(pal theme.Theme, fullscreen bool) (fg, bg string) {
-	if pal.Name == "default" && (!fullscreen || os.Getenv("NO_COLOR") != "") {
+	if os.Getenv("NO_COLOR") != "" || (pal.Name == "default" && !fullscreen) {
 		return "", ""
 	}
 	return pal.Foreground, pal.Background

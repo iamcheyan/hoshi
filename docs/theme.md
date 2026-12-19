@@ -108,3 +108,7 @@ hoshi --theme nvim-blue
 ```
 
 The editor resolves Lua and Vimscript themes and links. The exporter reads global RGB highlights, bold and reverse attributes, then atomically replaces the chosen JSON file. Keep manual overrides in a separate child theme. The default export name is `nvim`. Use an editor with the plugin loaded for third-party schemes. A clean headless instance only sees themes on its runtime path. Hoshi itself never starts Neovim. Buffer-local highlights, terminal-index-only colors and plugin-specific rendering are outside this format.
+
+## Live updates
+
+Interactive Hoshi checks the theme directory about once per second while its input loop is idle, including during generation. Editing the active theme or its parent updates the visible palette in the host and its tabs. Reopen the theme picker to see new names. An invalid edit keeps the last good palette until repaired. Removing the active file falls back to default. Restarting with an invalid file reports the issue at startup. Save with a new modification time or replace the file atomically so the change is detected.

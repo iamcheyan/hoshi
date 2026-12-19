@@ -65,8 +65,10 @@ func run(args []string, in *os.File, out, stderr io.Writer) (exitCode int) {
 		}
 		return 0
 	}
+	var themeFiles theme.Watcher
 	if dir := pisession.HoshiConfigDir(); dir != "" {
-		if err := theme.LoadDir(filepath.Join(dir, "themes")); err != nil {
+		themeFiles.Dir = filepath.Join(dir, "themes")
+		if err := theme.LoadDir(themeFiles.Dir); err != nil {
 			fmt.Fprintln(stderr, "Themes:", clean(err.Error()))
 		}
 	}
@@ -445,7 +447,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) (exitCode int) {
 		if startup.sessionDir == "" && h.PiDir != hoshiSessionDirForTab(cwd) {
 			hostArgs = append(hostArgs, "--session-dir", h.PiDir)
 		}
-		if hostErr := runWindowTabs(a, hostArgs, in, outputFile, diag); hostErr != nil {
+		if hostErr := runWindowTabs(a, hostArgs, in, outputFile, diag, &themeFiles); hostErr != nil {
 			fmt.Fprintln(stderr, clean(hostErr.Error()))
 			return 1
 		}
@@ -737,7 +739,17 @@ func run(args []string, in *os.File, out, stderr io.Writer) (exitCode int) {
 	defer stopTheme()
 	themeReceiver := startTabThemeReceiver(themeCtx)
 	a.editor.LiveTranscript = themeReceiver != nil
-	a.editor.OnThemeTick = func() bool { return themeReceiver.apply(a) }
+	a.editor.OnThemeTick = func() bool {
+		changed := themeFiles.Poll(time.Now())
+		if themeReceiver.apply(a) {
+			return true
+		}
+		if changed {
+			a.cfg.Theme = theme.Current().Name
+			a.repaintFrame()
+		}
+		return changed
+	}
 	a.editor.OnIdle = a.pollBackground
 	a.editor.ContextDetails = a.contextDetails
 	a.editor.ModelDetails = a.modelDetails

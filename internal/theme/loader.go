@@ -62,7 +62,12 @@ func LoadDir(dir string) error {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
+	return publish(dir, entries, false)
+}
+
+func publish(dir string, entries []os.DirEntry, reload bool) error {
 	defs := map[string]definition{}
+	failed := map[string]bool{}
 	next := maps.Clone(builtins)
 	var problems []error
 	for _, entry := range entries {
@@ -76,6 +81,7 @@ func LoadDir(dir string) error {
 		}
 		d, err := readDefinition(filepath.Join(dir, entry.Name()), name)
 		if err != nil {
+			failed[name] = true
 			problems = append(problems, fmt.Errorf("%s: %w", name, err))
 			continue
 		}
@@ -105,10 +111,24 @@ func LoadDir(dir string) error {
 	}
 	for name := range defs {
 		if _, err := build(name); err != nil {
+			failed[name] = true
 			problems = append(problems, fmt.Errorf("%s: %w", name, err))
 		}
 	}
 	mu.Lock()
+	if reload {
+		// Keep the last valid palette while a file or one of its parents is broken.
+		for name := range failed {
+			if old, ok := catalog[name]; ok {
+				next[name] = old
+			}
+		}
+		if t, ok := next[current.Name]; ok {
+			current = t
+		} else {
+			current = Default()
+		}
+	}
 	catalog = next
 	mu.Unlock()
 	return errors.Join(problems...)

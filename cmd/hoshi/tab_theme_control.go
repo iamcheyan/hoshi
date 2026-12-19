@@ -19,13 +19,26 @@ type tabThemeSnapshot struct {
 	Name    string `json:"name"`
 }
 
+func (c *tabController) pollThemeFiles() {
+	c.themeMu.Lock()
+	defer c.themeMu.Unlock()
+	if c.themeFiles.Poll(time.Now()) {
+		c.themeName = theme.Current().Name
+		c.themeVersion++
+	}
+}
+
 func (c *tabController) setTabTheme(name string) bool {
+	c.themeMu.Lock()
+	defer c.themeMu.Unlock()
 	palette, ok := theme.Lookup(name)
+	if !ok {
+		c.themeFiles.Refresh()
+		palette, ok = theme.Lookup(name)
+	}
 	if !ok {
 		return false
 	}
-	c.themeMu.Lock()
-	defer c.themeMu.Unlock()
 	if c.sourceApp != nil {
 		if err := c.sourceApp.prefs.UpdateRuntimePreferences(func(p *store.RuntimePreferences) error {
 			p.Theme = palette.Name
@@ -99,12 +112,16 @@ func (r *tabThemeReceiver) apply(a *app) bool {
 	if snap == nil || snap.Version <= r.applied {
 		return false
 	}
-	r.applied = snap.Version
-	a.cfg.Theme = snap.Name
-	if theme.Current().Name == snap.Name {
+	palette, ok := theme.Lookup(snap.Name)
+	if !ok {
 		return false
 	}
-	theme.Set(snap.Name)
+	r.applied = snap.Version
+	a.cfg.Theme = snap.Name
+	if theme.Current() == palette {
+		return false
+	}
+	theme.SetTheme(palette)
 	a.repaintFrame()
 	return true
 }
