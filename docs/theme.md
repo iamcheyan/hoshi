@@ -90,3 +90,21 @@ Visual selection (`v`/`V`) and mouse drags copy on release, like `y`, and keep t
 In full-screen mode, Hoshi uses the terminal's alternate screen with a fixed header, composer, and status bar. Changing the theme repaints the visible transcript and controls. In inline mode, earlier output keeps its original colors in terminal scrollback.
 
 Use `--no-fullscreen` or set `ui.fullscreen = false` to use inline mode. `NO_COLOR=1` and non-terminal output disable color.
+
+## Import a Neovim colorscheme
+
+Use Neovim 0.10 or newer and the [Lua exporter](../scripts/export-nvim-theme.lua). From an editor with your chosen colorscheme and overrides already applied, run the following command, replacing the script path with the path in your checkout.
+
+```vim
+:lua dofile("/path/to/hoshi/scripts/export-nvim-theme.lua").export("my-theme")
+```
+
+For a one-time export of a built-in Vimscript theme from the Hoshi source directory, run:
+
+```sh
+nvim --clean --headless +'set termguicolors' +'colorscheme blue' \
+  +'lua dofile("scripts/export-nvim-theme.lua").export("nvim-blue")' +qa
+hoshi --theme nvim-blue
+```
+
+The editor resolves Lua and Vimscript themes and links. The exporter reads global RGB highlights, bold and reverse attributes, then atomically replaces the chosen JSON file. Keep manual overrides in a separate child theme. The default export name is `nvim`. Use an editor with the plugin loaded for third-party schemes. A clean headless instance only sees themes on its runtime path. Hoshi itself never starts Neovim. Buffer-local highlights, terminal-index-only colors and plugin-specific rendering are outside this format.
