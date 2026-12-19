@@ -22,6 +22,7 @@ import (
 
 	"github.com/iamcheyan/hoshi/internal/chat"
 	"github.com/iamcheyan/hoshi/internal/images"
+	pisession "github.com/iamcheyan/hoshi/internal/session"
 	"github.com/iamcheyan/hoshi/internal/startupdiag"
 	"github.com/iamcheyan/hoshi/internal/store"
 	"github.com/iamcheyan/hoshi/internal/terminal"
@@ -63,6 +64,11 @@ func run(args []string, in *os.File, out, stderr io.Writer) (exitCode int) {
 			return 1
 		}
 		return 0
+	}
+	if dir := pisession.HoshiConfigDir(); dir != "" {
+		if err := theme.LoadDir(filepath.Join(dir, "themes")); err != nil {
+			fmt.Fprintln(stderr, "Themes:", clean(err.Error()))
+		}
 	}
 	manageModels := len(args) > 0 && args[0] == "model"
 	if manageModels {

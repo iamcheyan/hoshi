@@ -51,7 +51,29 @@ An unrecognized theme name selects `default`. This applies to the startup flag, 
 | `NoticeFG` / `NoticeBG` | Floating notifications |
 | `FooterFG` / `FooterBG` | Pinned status bar |
 
-To add a theme, define its roles in `internal/theme` and register its name. Colors are stored as SGR parameters such as `38;5;110`. The renderer adds escape sequences and resets.
+## External themes
+
+Save a regular JSON file in `$XDG_CONFIG_HOME/hoshi/themes` (default `~/.config/hoshi/themes`). For example, save this as `ocean.json` and select it with `hoshi --theme ocean`, `/theme ocean` or `Space u t`.
+
+```json
+{
+  "name": "ocean",
+  "extends": "kanagawa",
+  "highlights": {
+    "Normal": {"fg": "#DADCEA", "bg": "#00172E"},
+    "Function": {"fg": "#FAA968"},
+    "Title": {"link": "Function"},
+    "Visual": {"fg": "#FFF1DA", "bg": "#134E5A"}
+  },
+  "overrides": {"Prompt": {"fg": "#FAA968", "bold": true}}
+}
+```
+
+The name must match the filename stem. Use 1–64 lowercase ASCII letters, digits, underscores or hyphens, starting with a letter or digit. Built-in names are reserved. Files over 256 KiB, malformed definitions, missing parents and cycles are skipped with a startup warning. Symlinks are skipped.
+
+The optional `extends` inherits a complete built-in or external palette (default `default`). The `highlights` map uses Neovim group names. Each group supports `fg` and `bg` as `#RRGGBB` or `NONE`, boolean `reverse`, and `bold` on combined text styles. A `link` uses another group in the same file. Explicit `NONE` on Normal.bg leaves the terminal background transparent. Missing groups inherit the parent role. Finally `overrides` sets individual Hoshi roles from the table above, including `SearchHighlight`, using the same attributes except links. For split roles such as MenuFG or MenuBG only the corresponding color is used.
+
+The [complete mapping](../internal/theme/highlight.go) includes Normal for the document, Function for tools and prompts, Pmenu and PmenuSel for menus, StatusLine for the footer, TabLine variants for tabs and DiffAdd/DiffDelete for changes. Hoshi reads data only. It does not run Lua or Vimscript from the theme directory.
 
 ## Top tabs
 

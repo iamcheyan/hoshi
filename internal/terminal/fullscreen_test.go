@@ -383,3 +383,12 @@ func scrollbarRows(rows []string) []int {
 	}
 	return result
 }
+
+func TestDocumentForegroundWithoutBackground(t *testing.T) {
+	if got := documentSGR("38;2;1;2;3", ""); got != "\x1b[38;2;1;2;3m" {
+		t.Fatalf("transparent background lost foreground: %q", got)
+	}
+	if got := documentSGR("", ""); got != "" {
+		t.Fatalf("unexpected escape: %q", got)
+	}
+}

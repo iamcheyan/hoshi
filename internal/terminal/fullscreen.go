@@ -260,6 +260,9 @@ func documentColors(pal theme.Theme, fullscreen bool) (fg, bg string) {
 }
 
 func documentSGR(fg, bg string) string {
+	if bg == "" && fg != "" {
+		return "\x1b[" + fg + "m"
+	}
 	if bg == "" {
 		return ""
 	}
