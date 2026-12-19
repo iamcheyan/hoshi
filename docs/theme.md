@@ -122,3 +122,15 @@ dofile("/path/to/hoshi/scripts/export-nvim-theme.lua").setup()
 ```
 
 This creates `nvim.json` on the next event-loop turn and updates it after each `ColorScheme` event. Select `/theme nvim` once in Hoshi. Choosing another theme stops Hoshi following changes. To stop writing snapshots, remove the setup line and restart Neovim. Multiple editors share this file, so the last export wins.
+
+### Optional Omarchy hook
+
+If your Omarchy setup already changes the colorscheme in an open editor, the Neovim callback above can handle that event. To also sync when no editor is running, install the optional hook from the checkout on Linux:
+
+```sh
+install -Dm644 scripts/export-nvim-theme.lua "${XDG_CONFIG_HOME:-$HOME/.config}/hoshi/export-nvim-theme.lua"
+omarchy hook install theme-set scripts/hoshi-omarchy-theme
+bash scripts/hoshi-omarchy-theme
+```
+
+Select `/theme nvim` in Hoshi. The hook starts headless Neovim from your home directory with your normal configuration and a 20-second timeout. Use it only if that configuration loads your desired colorscheme in headless mode. It does not install Neovim plugins. The script ignores the desktop theme slug because plugin names and colorscheme IDs can differ. To disable it, move `~/.config/omarchy/hooks/theme-set.d/hoshi-omarchy-theme` out of the hook directory.
