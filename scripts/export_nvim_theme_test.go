@@ -61,3 +61,27 @@ end
 		t.Fatalf("%+v", got)
 	}
 }
+
+func TestNeovimColorSchemeSync(t *testing.T) {
+	dir := runNvim(t, `
+local path = vim.env.XDG_CONFIG_HOME .. "/hoshi/themes/nvim.json"
+local function exported()
+  return vim.json.decode(table.concat(vim.fn.readfile(path))).highlights.Normal.fg
+end
+vim.api.nvim_set_hl(0,"Normal",{fg="#FFFFFF"})
+hoshi.setup()
+hoshi.setup()
+assert(vim.wait(2000,function() return vim.fn.filereadable(path)==1 end))
+assert(exported()=="#FFFFFF")
+assert(#vim.api.nvim_get_autocmds({group="HoshiThemeSync",event="ColorScheme"})==1)
+vim.cmd("colorscheme blue")
+vim.api.nvim_set_hl(0,"Normal",{fg="#112233"})
+assert(vim.wait(2000,function() return exported()=="#112233" end))
+`)
+	if err := theme.LoadDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := theme.Lookup("nvim"); !ok || got.Foreground != "38;2;17;34;51" {
+		t.Fatal(got)
+	}
+}

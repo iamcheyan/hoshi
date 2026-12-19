@@ -112,3 +112,13 @@ The editor resolves Lua and Vimscript themes and links. The exporter reads globa
 ## Live updates
 
 Interactive Hoshi checks the theme directory about once per second while its input loop is idle, including during generation. Editing the active theme or its parent updates the visible palette in the host and its tabs. Reopen the theme picker to see new names. An invalid edit keeps the last good palette until repaired. Removing the active file falls back to default. Restarting with an invalid file reports the issue at startup. Save with a new modification time or replace the file atomically so the change is detected.
+
+## Follow Neovim
+
+To opt in, add the following after your colorscheme setup in Neovim. Use a trusted local path to the exporter.
+
+```lua
+dofile("/path/to/hoshi/scripts/export-nvim-theme.lua").setup()
+```
+
+This creates `nvim.json` on the next event-loop turn and updates it after each `ColorScheme` event. Select `/theme nvim` once in Hoshi. Choosing another theme stops Hoshi following changes. To stop writing snapshots, remove the setup line and restart Neovim. Multiple editors share this file, so the last export wins.

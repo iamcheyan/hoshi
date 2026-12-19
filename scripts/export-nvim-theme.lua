@@ -57,4 +57,21 @@ function M.export(name)
   return path
 end
 
+-- Optional integration. Re-sourcing the config replaces the previous callback.
+function M.setup()
+  local group = vim.api.nvim_create_augroup("HoshiThemeSync", { clear = true })
+  local pending = false
+  local function schedule_export()
+    if pending then return end
+    pending = true
+    vim.schedule(function()
+      pending = false
+      local ok, err = pcall(M.export)
+      if not ok then vim.notify("Hoshi theme export failed: " .. tostring(err), vim.log.levels.WARN) end
+    end)
+  end
+  vim.api.nvim_create_autocmd("ColorScheme", { group = group, callback = schedule_export })
+  schedule_export()
+end
+
 return M
