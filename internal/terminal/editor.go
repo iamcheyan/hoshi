@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
@@ -140,13 +141,16 @@ type Editor struct {
 	// DeferSubmissionEcho lets the caller echo only after accepting a submission.
 	DeferSubmissionEcho func() bool
 
-	in      *os.File
-	display *os.File
-	out     io.Writer
-	input   input
-	history []historyEntry
-	bottom  func(int) []string
-	top     func(int) []string
+	in          *os.File
+	display     *os.File
+	out         io.Writer
+	input       input
+	history     []historyEntry
+	bottom      func(int) []string
+	top         func(int) []string
+	toastMu     sync.Mutex
+	toast       CornerBadge
+	toastActive bool
 	// HeaderRows reserves a top bar outside the scrolling body; ComposerRows
 	// reserves input rows above the footer for full-screen mode.
 	HeaderRows   int
@@ -302,6 +306,12 @@ func highlightSelection(row string, line, r1, c1, r2, c2 int) string {
 }
 
 const draftCopyLimit = 1024 * 1024
+
+// CopyText copies complete text using the same local clipboard and OSC 52
+// fallback as composer selection, and displays the result to the user.
+func (e *Editor) CopyText(text string) {
+	e.copyDraftSelection([]cell{{Part: Part{Text: text}}})
+}
 
 // copyDraftSelection bounds expansion before constructing the clipboard payload.
 func (e *Editor) copyDraftSelection(cells []cell) {

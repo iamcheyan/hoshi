@@ -51,6 +51,7 @@ docs/                ← 项目文档
   plugins.md
   session-compatibility.md
   theme.md
+  ui-feedback-guidelines.md
   maintenance-review.md
 ```
 

@@ -318,11 +318,13 @@ func Load(o Options) (Settings, error) {
 	if err != nil {
 		return empty, err
 	}
+	var savedPiProvider string
 	if baseline.History {
 		prefs, err := (Store{Root: baseline.StateDir, Enabled: true}).RuntimePreferences()
 		if err != nil {
 			return empty, err
 		}
+		savedPiProvider = prefs.PiProvider
 		applyRuntimePreferences(raw, prefs)
 	}
 	configured, err := parseConfig(raw, o)
@@ -330,6 +332,9 @@ func Load(o Options) (Settings, error) {
 	configured.PiDefaultToolsSet = shared.DefaultToolsSet
 	configured.PiModelConfigured = modelDefaults.Model != "" && (o.Provider == "" || strings.EqualFold(o.Provider, modelDefaults.Provider))
 	configured.PiProvider = modelDefaults.Provider
+	if o.Provider == "" && o.Endpoint == "" && savedPiProvider != "" {
+		configured.PiProvider = savedPiProvider
+	}
 	if o.Provider != "" {
 		configured.PiProvider = o.Provider
 	}

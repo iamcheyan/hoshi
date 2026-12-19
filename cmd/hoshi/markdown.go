@@ -24,15 +24,17 @@ var spinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "�
 // change how earlier text looks. Only a screenful is repainted; the final
 // render writes the whole reply to normal terminal scrollback.
 type replyPreview struct {
-	out       io.Writer
-	size      func() (int, int)
-	render    func(string) string
-	text      strings.Builder
-	last      time.Time
-	rows      int
-	color     bool
-	immediate bool
-	paint     func([]string)
+	out        io.Writer
+	size       func() (int, int)
+	render     func(string) string
+	renderAt   func(string, int) string
+	text       strings.Builder
+	last       time.Time
+	rows       int
+	color      bool
+	immediate  bool
+	paint      func([]string)
+	paintBlock func(func(width int) []string)
 }
 
 // showSpinner updates a single status line until the first response chunk
@@ -120,6 +122,15 @@ func (p *replyPreview) feed(chunk string) {
 	if p.size != nil {
 		width, height = p.size()
 	}
+	if p.paintBlock != nil && p.renderAt != nil {
+		source := p.text.String()
+		renderAt := p.renderAt
+		p.paintBlock(func(w int) []string {
+			return previewRows(renderAt(source, w), w, max(height, len(source)+1))
+		})
+		p.rows, p.last = 1, now
+		return
+	}
 	if p.paint != nil {
 		source := p.text.String()
 		rows := previewRows(p.render(source), width, max(height, len(source)+1))
@@ -170,12 +181,24 @@ func (p *replyPreview) feed(chunk string) {
 }
 
 func (p *replyPreview) refresh() {
-	if p.paint == nil || p.render == nil || p.text.Len() == 0 {
+	if p.text.Len() == 0 {
 		return
 	}
 	width, height := 80, 24
 	if p.size != nil {
 		width, height = p.size()
+	}
+	if p.paintBlock != nil && p.renderAt != nil {
+		source := p.text.String()
+		renderAt := p.renderAt
+		p.paintBlock(func(w int) []string {
+			return previewRows(renderAt(source, w), w, max(height, len(source)+1))
+		})
+		p.rows, p.last = 1, time.Now()
+		return
+	}
+	if p.paint == nil || p.render == nil {
+		return
 	}
 	source := p.text.String()
 	rows := previewRows(p.render(source), width, max(height, len(source)+1))
@@ -184,6 +207,13 @@ func (p *replyPreview) refresh() {
 }
 
 func (p *replyPreview) clear() {
+	if p.paintBlock != nil {
+		if p.rows > 0 {
+			p.paintBlock(nil)
+		}
+		p.rows = 0
+		return
+	}
 	if p.paint != nil {
 		if p.rows > 0 {
 			p.paint(nil)

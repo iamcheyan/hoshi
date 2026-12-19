@@ -343,7 +343,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) (exitCode int) {
 	}
 	applyPluginAvailability(&cfg)
 	var backend chat.Backend
-	if opt.Provider == "" && opt.Endpoint == "" && cfg.Provider == "openai" {
+	if opt.Endpoint == "" && cfg.Provider == "openai" {
 		models, loadErr := chat.LoadPiModels()
 		if loadErr != nil {
 			fmt.Fprintln(stderr, clean(loadErr.Error()))
@@ -356,6 +356,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) (exitCode int) {
 					fmt.Fprintln(stderr, clean(resolveErr.Error()))
 					return 2
 				}
+				resolved.PiProvider = modelConfig.Provider
 				cfg = resolved
 				backend, err = chat.NewPiModelBackend(modelConfig, cfg.Stream, cfg.ResponseTimeout)
 				if err != nil {
@@ -496,10 +497,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) (exitCode int) {
 				fmt.Fprintln(stderr, clean(loadErr.Error()))
 				return 1
 			}
-			for _, m := range models {
-				if m.Provider != state.Model.Provider || m.ID != state.Model.ModelID {
-					continue
-				}
+			if m, ok := findPiModelForSession(models, state.Model.Provider, state.Model.ModelID, a.session); ok {
 				backend, e := chat.NewPiModelBackend(m, a.cfg.Stream, a.cfg.ResponseTimeout)
 				if e != nil {
 					fmt.Fprintln(stderr, clean(e.Error()))
@@ -513,7 +511,6 @@ func run(args []string, in *os.File, out, stderr io.Writer) (exitCode int) {
 				cfg.PiProvider = m.Provider
 				a.cfg = cfg
 				a.backend = backend
-				break
 			}
 		}
 		var piEndpoint string
@@ -666,7 +663,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) (exitCode int) {
 	a.editor.TranscriptExport = func() (string, error) { return a.exportSession(nil) }
 	a.editor.TranscriptCopy = copyText
 	a.editor.TranscriptLiveHint = func(rows int) string {
-		return fmt.Sprintf(a.tr("下方新增 %d 行 · G 跟随最新", "%d new rows below · G follows latest", "下に %d 行追加 · G で最新へ"), rows)
+		return fmt.Sprintf(a.tr("↓ %d 行 · G", "↓ %d new · G", "↓ %d 行 · G"), rows)
 	}
 	a.editor.CanScrollUp = func() bool {
 		width, height := 80, 24
@@ -794,6 +791,11 @@ func run(args []string, in *os.File, out, stderr io.Writer) (exitCode int) {
 			return terminal.FormatFocusedToolSummary(calls, a.tr("工具调用", "Tool activity", "ツール呼び出し"), a.tr("运行中", "running", "実行中"), a.tr("失败", "failed", "失敗"), a.tr("中止", "stopped", "中止"))
 		}
 		a.chatWindow.AnimateTools = a.color
+		a.chatWindow.Color = a.color
+		a.chatWindow.ShowScrollbar = true
+		a.chatWindow.RelativeLineNumbers = func() bool { return a.editor.RelativeLineNumbers }
+		a.chatWindow.ScreenHeight = func() int { _, h := a.editor.Size(); return h }
+		a.chatWindow.CornerBadges = a.editor.CornerBadges
 		a.editor.ApprovalNotice = a.chatWindow.SetApprovalNotice
 		a.editor.InlineSelection = a.chatWindow.SetInlineSelection
 		a.chatWindow.Title = a.headerBar
@@ -1298,23 +1300,53 @@ func (a *app) handleHotkey(k byte) (string, bool) {
 }
 
 func (a *app) formatReply(s string) string {
+	return a.formatReplyAt(s, 0)
+}
+
+func (a *app) formatReplyAt(s string, width int) string {
 	s = clean(s)
 	if a.markdown != nil {
-		width := a.markdown.width
-		if a.replySize != nil {
-			width, _ = a.replySize()
+		if width <= 0 {
+			width = a.markdown.width
+			if a.replySize != nil {
+				width, _ = a.replySize()
+			}
 		}
 		return safeMarkdownOutput(a.markdown.renderWithMarker(s, width, a.color, true, a.assistantMarker()))
 	}
 	return formatAssistantPlainText(s, a.assistantMarker())
 }
 
+func (a *app) writeReply(out io.Writer, s string) {
+	if a.chatWindow != nil && out == a.chatWindow && a.markdown != nil {
+		source := clean(s)
+		if strings.TrimSpace(source) == "" {
+			return
+		}
+		a.chatWindow.WriteBlock(func(width int) []string {
+			rendered := strings.TrimSuffix(a.formatReplyAt(source, width), "\n")
+			if rendered == "" {
+				return nil
+			}
+			return strings.Split(rendered, "\n")
+		})
+		return
+	}
+	fmt.Fprint(out, a.formatReply(s))
+}
+
 func (a *app) formatReplyPreview(s string) string {
+	return a.formatReplyPreviewAt(s, 0)
+}
+
+func (a *app) formatReplyPreviewAt(s string, width int) string {
 	s = clean(s)
 	if a.markdown != nil {
-		width := a.markdown.width
-		if a.replySize != nil {
-			width, _ = a.replySize()
+		if width <= 0 {
+			width = a.markdown.width
+			if a.replySize != nil {
+				width, _ = a.replySize()
+			}
 		}
 		return safeMarkdownOutput(a.markdown.renderWithMarker(s, width, a.color, false, a.assistantMarker()))
 	}
@@ -1358,7 +1390,7 @@ func (a *app) formatThinking(s string) string {
 	return text + "\n\n"
 }
 
-func (a *app) renderReply(s string) { fmt.Fprint(a.out, a.formatReply(s)) }
+func (a *app) renderReply(s string) { a.writeReply(a.out, s) }
 func (a *app) textOnly() bool {
 	v := a.cfg.ModelInfo(a.session.Model).Vision
 	return a.cfg.Provider == chat.NPUProvider || v != nil && !*v
@@ -1735,9 +1767,12 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	var streamed, answerShown, assistantMarked bool
 	var answer, earlierAnswer strings.Builder
 	started := time.Now()
-	preview := replyPreview{out: a.out, size: a.replySize, render: a.formatReplyPreview, color: a.color, immediate: a.replySize != nil}
+	preview := replyPreview{out: a.out, size: a.replySize, render: a.formatReplyPreview, renderAt: a.formatReplyPreviewAt, color: a.color, immediate: a.replySize != nil}
 	if a.fullScreen != nil && a.fullScreen.Active() {
 		preview.paint = a.paintReplyPreview
+		if a.chatWindow != nil {
+			preview.paintBlock = a.chatWindow.SetLiveBlock
+		}
 	}
 	var uiMu, spinnerMu sync.Mutex
 	busyBrowsing := false
@@ -2016,7 +2051,7 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 			}
 		}()
 	}
-	thinkingView := replyPreview{out: a.out, size: a.replySize, render: a.formatThinking, color: a.color, immediate: a.replySize != nil, paint: preview.paint}
+	thinkingView := replyPreview{out: a.out, size: a.replySize, render: a.formatThinking, renderAt: func(s string, _ int) string { return a.formatThinking(s) }, color: a.color, immediate: a.replySize != nil, paint: preview.paint, paintBlock: preview.paintBlock}
 	finishThinking := func() {
 		if thinkingView.text.Len() == 0 {
 			return
@@ -2287,7 +2322,11 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	}
 	if a.markdown != nil && result.Text != "" {
 		lastReplyOutput = a.formatReply(result.Text)
-		fmt.Fprint(a.out, lastReplyOutput)
+		if a.chatWindow != nil && a.out == a.chatWindow {
+			a.writeReply(a.out, result.Text)
+		} else {
+			fmt.Fprint(a.out, lastReplyOutput)
+		}
 	} else if streamed || (interrupted && answerShown) {
 		lastReplyOutput = answer.String() + "\n"
 		fmt.Fprintln(a.out)
@@ -2532,7 +2571,14 @@ func (a *app) browseExternalPi() bool {
 	if err != nil && !errors.Is(err, io.EOF) {
 		a.problem(err)
 	}
-	return command != "" && a.command(command)
+	if command == "" {
+		return false
+	}
+	keep := a.command(command)
+	if keep && a.editor != nil {
+		a.editor.PaintBottom()
+	}
+	return keep
 }
 
 func piSessionMatches(s store.Session, query string) bool {
@@ -2898,11 +2944,13 @@ func (a *app) busyReadOnlyCommand(words []string) bool {
 }
 
 // External sessions must never be mutated, including through nested settings menus.
-// Only commands known not to change the current Pi session are dispatched.
+// Only commands known not to mutate the current Pi session file are dispatched;
+// global/UI settings (such as /model, /set, /theme, /eco) update Hoshi preferences
+// without writing to the external session.
 func externalPiCommandAllowed(command string) bool {
 	switch command {
-	case "/exit", "/quit", "/q", "/fork", "/clone", "/new", "/resume", "/switch",
-		"/clean", "/fullscreen", "/session", "/settings", "/history", "/search", "/tabbar",
+	case "/exit", "/quit", "/q", "/tree", "/fork", "/clone", "/new", "/resume", "/switch",
+		"/model", "/eco", "/set", "/clean", "/fullscreen", "/session", "/settings", "/history", "/search", "/tabbar",
 		"/clear", "/changes", "/show", "/tokens", "/export", "/lang",
 		"/think", "/theme", "/harness", "/style", "/config", "/", "/help",
 		"/rename", "/delete", "/index", "/xerj", "/plugins", "/web", "/reload",
@@ -2933,14 +2981,8 @@ func (a *app) command(msg string) bool {
 	if command == "/thinking" {
 		command = "/think"
 	}
-	if a.sessionSnapshot && !externalPiCommandAllowed(command) {
-		a.problem(errors.New(a.snapshotNotice()))
-		return true
-	}
-	if a.session.ExternalPi && !externalPiCommandAllowed(command) {
-		a.problem(errors.New(a.tr("Pi 会话只读；请先 fork 后再修改。", "Pi session is read-only; fork before modifying it.", "Pi セッションは読み取り専用です。変更するには fork してください。")))
-		return true
-	}
+	readOnly := a.session.ExternalPi || a.sessionSnapshot
+	blocked := readOnly && (!externalPiCommandAllowed(command) && !(command == "/name" && len(args) == 0))
 	if a.editor != nil {
 		previous := a.editor.MenuCommand
 		a.editor.MenuCommand = a.displayCommand(msg)
@@ -2953,29 +2995,52 @@ func (a *app) command(msg string) bool {
 			}
 		}()
 	}
-	if a.editor != nil && a.interactive && !a.busyGenerating {
-		if title, items := a.infoPopup(msg); len(items) > 0 {
-			_, _ = a.editor.SelectMenu(title, items, a.menuOptions(false))
-			return true
-		}
-	}
 	if a.interactive && a.editor != nil && !a.busyGenerating && a.controlOutput == nil {
-		switch command {
-		case "/set", "/think", "/style", "/harness", "/theme", "/tabbar", "/lang", "/clean", "/fullscreen", "/web", "/queue", "/reload", "/name", "/export", "/image", "/index":
+		captureFeedback := blocked
+		if !captureFeedback {
+			switch command {
+			case "/model", "/eco", "/set", "/think", "/style", "/harness", "/theme", "/tabbar", "/lang", "/clean", "/fullscreen", "/web", "/queue", "/reload", "/name", "/export", "/image", "/index":
+				captureFeedback = true
+			}
+		}
+		if captureFeedback {
 			var feedback []terminal.Choice
 			a.controlOutput = func(text string) {
 				for line := range strings.SplitSeq(clean(text), "\n") {
-					if strings.TrimSpace(line) != "" {
-						feedback = append(feedback, terminal.Choice{Label: line})
+					if trimmed := strings.TrimSpace(line); trimmed != "" {
+						feedback = append(feedback, terminal.Choice{Label: trimmed})
 					}
 				}
 			}
 			defer func() {
 				a.controlOutput = nil
-				if len(feedback) > 0 {
+				if len(feedback) == 1 {
+					msg := strings.TrimPrefix(feedback[0].Label, "▸ ")
+					level := terminal.ToastInfo
+					if blocked {
+						level = terminal.ToastWarning
+					} else if strings.HasPrefix(msg, "错误：") || strings.HasPrefix(msg, "Error: ") || strings.HasPrefix(msg, "エラー：") {
+						level = terminal.ToastError
+					}
+					a.editor.ShowToast(msg, level)
+				} else if len(feedback) > 1 {
 					_, _ = a.editor.SelectMenu(a.displayCommand(command), feedback, a.menuOptions(false))
 				}
 			}()
+		}
+	}
+	if blocked {
+		if a.sessionSnapshot {
+			a.problem(errors.New(a.snapshotNotice()))
+		} else {
+			a.problem(errors.New(a.tr("Pi 会话只读；请先 fork 后再修改。", "Pi session is read-only; fork before modifying it.", "Pi セッションは読み取り専用です。変更するには fork してください。")))
+		}
+		return true
+	}
+	if a.editor != nil && a.interactive && !a.busyGenerating {
+		if title, items := a.infoPopup(msg); len(items) > 0 {
+			_, _ = a.editor.SelectMenu(title, items, a.menuOptions(false))
+			return true
 		}
 	}
 	if a.editor != nil {
@@ -3026,9 +3091,19 @@ func (a *app) command(msg string) bool {
 		case 0:
 			model, ok = a.chooseModel()
 		case 1:
-			model, e = a.cfg.ResolveModel(args[0])
-			ok = e == nil
-			a.problem(e)
+			if m, found, err := a.resolvePiModelArg(args[0]); err != nil {
+				a.problem(err)
+			} else if found {
+				if err := a.usePiModel(m); err != nil {
+					a.problem(err)
+				} else {
+					model, ok = m.ID, true
+				}
+			} else {
+				model, e = a.cfg.ResolveModel(args[0])
+				ok = e == nil
+				a.problem(e)
+			}
 		default:
 			bad()
 		}
@@ -3041,7 +3116,11 @@ func (a *app) command(msg string) bool {
 			name = a.tr("未命名", "Untitled", "無題")
 		}
 		history := a.defaultHistory()
-		s := history.New(name, a.session.Model)
+		model := a.session.Model
+		if a.session.ExternalPi || a.sessionSnapshot || model == "" {
+			model = a.cfg.Model
+		}
+		s := history.New(name, model)
 		if e := history.State(&s); e != nil {
 			a.problem(e)
 			break
@@ -3129,6 +3208,9 @@ func (a *app) command(msg string) bool {
 			break
 		}
 		a.session = next
+		if tabEnabled() {
+			a.problem(sendTabEvent(tabEvent{Action: "title", Title: next.Name}))
+		}
 		a.line(next.Name)
 	case "/resume", "/switch":
 		var s store.Session

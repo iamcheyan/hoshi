@@ -20,6 +20,19 @@ func loadBrowserPolicy(t *testing.T) *BrowserPolicy {
 	return &policy
 }
 
+func TestReadOnlyComposerLineMutedAndTruncated(t *testing.T) {
+	for _, prefix := range []string{"  ", "> "} {
+		plain := readOnlyComposerLine(prefix, "只读历史（非实时）", 12, false)
+		colored := readOnlyComposerLine(prefix, "只读历史（非实时）", 12, true)
+		if ansi.StringWidth(plain) > 11 || ansi.Strip(colored) != plain {
+			t.Fatalf("unexpected composer lines: plain=%q colored=%q", plain, colored)
+		}
+		if !strings.HasPrefix(colored, "\x1b["+theme.Current().Muted+"m") || !strings.HasSuffix(colored, "\x1b[39m") {
+			t.Fatalf("composer should use muted theme color: %q", colored)
+		}
+	}
+}
+
 func TestLeaderGroupsAndKeys(t *testing.T) {
 	items := []Completion{{Value: "/model ", Label: "/model       Select model"}, {Value: "/quit ", Label: "/quit Quit"}}
 	groups := leaderMenu(items, "", "en")

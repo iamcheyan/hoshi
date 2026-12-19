@@ -25,6 +25,7 @@ var leaderGroups = []leaderGroup{
 		{key: "f", name: "tabfirst"}, {key: "l", name: "tablast"},
 		{key: "[", name: "tabprev"}, {key: "]", name: "tabnext"},
 		{key: "F", name: "tabfork"}, {key: "D", name: "tabdiff"},
+		{key: "a", name: "tabtitle"}, {key: "i", name: "tabicon"},
 	}},
 	{"d", "󰍜", "History & sessions", "历史与会话", "履歴と会話", []leaderBinding{
 		{key: "h", name: "history"}, {key: "n", name: "name"}, {key: "r", name: "rename"},

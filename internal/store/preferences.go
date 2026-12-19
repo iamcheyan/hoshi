@@ -21,6 +21,7 @@ const maxPreferencesBytes = 16 * 1024
 // the shared state directory. Model and UI language are stored elsewhere.
 type RuntimePreferences struct {
 	Provider            string   `json:"provider,omitempty"`
+	PiProvider          string   `json:"pi_provider,omitempty"`
 	Endpoint            string   `json:"endpoint,omitempty"`
 	CodexModel          string   `json:"codex_model,omitempty"`
 	XAIModel            string   `json:"xai_model,omitempty"`
@@ -164,6 +165,9 @@ func validatePreferences(p RuntimePreferences) error {
 	}
 	if p.Provider != "" && p.Provider != "bedrock" && p.Provider != "openai" && p.Provider != chat.NPUProvider && p.Provider != chat.CodexProvider && p.Provider != chat.XAIProvider {
 		return errors.New("invalid provider")
+	}
+	if len(p.PiProvider) > 128 || strings.ContainsAny(p.PiProvider, "\r\n\x00") {
+		return errors.New("invalid pi provider")
 	}
 	if p.XAIModel != "" {
 		if _, err := (Settings{}).ResolveModel(p.XAIModel); err != nil {

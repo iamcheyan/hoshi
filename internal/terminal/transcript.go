@@ -23,6 +23,14 @@ type BrowserPolicy struct {
 	Bindings map[string]string `json:"bindings"`
 }
 
+func readOnlyComposerLine(prefix, notice string, width int, color bool) string {
+	line := truncatePlain(prefix+singleLine(notice), max(0, width-1))
+	if color && line != "" && theme.Current().Muted != "" {
+		return "\x1b[" + theme.Current().Muted + "m" + line + "\x1b[39m"
+	}
+	return line
+}
+
 // ParseBrowserPolicy decodes manifest behavior data without granting it terminal ownership.
 func ParseBrowserPolicy(data []byte) (BrowserPolicy, error) {
 	var p BrowserPolicy
@@ -422,9 +430,9 @@ func (e *Editor) browseTranscriptUntil(fd int, pause <-chan BusyPause, stop <-ch
 	viewState = &v
 	var width, previousTop int
 	var previous []string
-	var exportNotice string
 	var scrollbarActive, scrollbarDragging bool
 	var scrollbarGrab int
+	var cornerHits []cornerHit
 	menu := leaderState{open: e.OpenCommandMenu && e.hasLeaderMenu()}
 	e.OpenCommandMenu = false
 	readerPopup := screen{out: e.out, fd: e.displayFD(), color: e.Color, popupRight: true, popupTitle: " SPC · Commands "}
@@ -480,10 +488,6 @@ redraw:
 			}
 			bodyRows = max(1, bodyRows)
 		}
-		notice := exportNotice
-		if notice == "" && v.newRowsBelow > 0 && !v.followLatest && e.TranscriptLiveHint != nil {
-			notice = e.TranscriptLiveHint(v.newRowsBelow)
-		}
 		visible := bodyRows
 		if readOnlyComposer && visible > 1 {
 			visible--
@@ -493,7 +497,7 @@ redraw:
 		if (searchShown && fullscreenReading || ownsComposer && editing) && visible > 1 {
 			visible--
 		}
-		if ((!e.InAltScreen && !fullscreenReading) || notice != "") && visible > 1 {
+		if !e.InAltScreen && !fullscreenReading && visible > 1 {
 			visible--
 		}
 		contentWidth := w
@@ -607,6 +611,22 @@ redraw:
 			}
 			lines[i] = row
 		}
+		var badges []CornerBadge
+		if v.newRowsBelow > 0 && !v.followLatest && e.TranscriptLiveHint != nil {
+			badges = append(badges, CornerBadge{
+				Text:       e.TranscriptLiveHint(v.newRowsBelow),
+				Persistent: true,
+				Action:     "follow",
+			})
+		}
+		if toast, ok := e.ActiveToast(); ok {
+			badges = append(badges, toast)
+		}
+		cornerRight := w
+		if w >= 8 {
+			cornerRight = w - 1
+		}
+		cornerHits = applyCornerBadges(lines[:visible], badges, cornerRight, e.Color, themeBackgroundFor(e.InAltScreen))
 		// Transcript rows reserve the final column for the scrollbar.
 		barStart, barHeight := scrollbarThumb(v.top, visible, len(v.rows))
 		if w < 8 {
@@ -626,19 +646,12 @@ redraw:
 				lines[i] += strings.Repeat(" ", max(0, w-1-ansi.StringWidth(lines[i]))) + glyph
 			}
 		}
-		if notice != "" && visible < bodyRows {
-			line := truncatePlain(singleLine(notice), max(0, width-1))
-			if e.Color {
-				line = "\x1b[" + theme.Current().Info + "m" + line + "\x1b[0m"
-			}
-			lines[visible] = line
-		}
 		if readOnlyComposer && bodyRows > 1 {
 			prefix := "  "
 			if composerFocused {
 				prefix = "> "
 			}
-			lines[bodyRows-1] = truncatePlain(prefix+singleLine(e.ReadOnlyComposer), max(0, w-1))
+			lines[bodyRows-1] = readOnlyComposerLine(prefix, e.ReadOnlyComposer, w, e.Color)
 		}
 		lines = append(lines, footer...)
 		if menu.open {
@@ -820,14 +833,34 @@ redraw:
 			previous = nil
 			continue
 		}
-		if readOnlyComposer && !menu.open && !editing {
-			if composerFocused && k != 4 {
-				if k == 0x1b {
-					composerFocused = false
+		if k == 20 && e.OnHotkey != nil && !menu.open && !editing {
+			if status, handled := e.OnHotkey(byte(k)); handled {
+				e.ShowToast(strings.TrimPrefix(strings.TrimSpace(status), "· "), ToastInfo)
+				if e.InAltScreen && !fullscreenReading {
+					e.PaintBottom()
 				}
+				previous = nil
 				continue
 			}
-			if k == '\r' || k == '\n' || k == keyNewline || k == keyText && (text == "i" || text == "a") {
+		}
+		if readOnlyComposer && !menu.open && !editing {
+			if composerFocused && k != 4 {
+				switch k {
+				case 0x1b:
+					composerFocused = false
+					continue
+				case keyWheelUp, keyWheelDown, keyPageUp, keyPageDown, keyUp, keyDown, keyCtrlUp, keyCtrlDown:
+					composerFocused = false
+				case keyMousePress:
+					if _, row, ok := mousePosition(text); ok && row != topRows+bodyRows-1 && !(e.ModalEditing && !fullscreenReading && e.InAltScreen && row >= topRows+bodyRows && row < height-e.anchor.lines) {
+						composerFocused = false
+					} else {
+						continue
+					}
+				default:
+					continue
+				}
+			} else if k == '\r' || k == '\n' || k == keyNewline || k == keyText && (text == "i" || text == "a") {
 				composerFocused = true
 				continue
 			}
@@ -1019,6 +1052,29 @@ redraw:
 			if !ok {
 				continue
 			}
+			if k == keyMousePress {
+				hitHandled := false
+				for _, hit := range cornerHits {
+					if row == topRows+hit.row && col >= hit.startCol && col < hit.endCol {
+						switch hit.action {
+						case "follow":
+							v.row = max(0, len(v.rows)-1)
+							v.top = max(0, len(v.rows)-visible)
+							v.followLatest = true
+							v.newRowsBelow = 0
+							v.viewportDetached = false
+						case "dismiss":
+							e.ClearToast()
+						}
+						previous = nil
+						hitHandled = true
+						break
+					}
+				}
+				if hitHandled {
+					continue
+				}
+			}
 			if readOnlyComposer && k == keyMousePress && row == topRows+bodyRows-1 {
 				composerFocused = true
 				continue
@@ -1143,7 +1199,8 @@ redraw:
 			if exportErr != nil {
 				return exportErr
 			}
-			exportNotice = "Exported session to " + cleanText(path)
+			e.ShowToast("Exported session to "+cleanText(path), ToastInfo)
+			previous = nil
 			continue
 		}
 		if k == keyText && (text == "v" || text == "V") {
@@ -1638,7 +1695,42 @@ func transcriptRows(text string, width int) []string {
 		start = loc[1]
 	}
 	safe.WriteString(cleanText(text[start:]))
-	wrapped := AvoidLineStartPunctuation(strings.ReplaceAll(strings.TrimRight(safe.String(), "\n"), "\t", "    "), width)
+	cleaned := strings.ReplaceAll(strings.TrimRight(safe.String(), "\n"), "\t", "    ")
+	var rows []string
+	var active strings.Builder
+	for _, line := range strings.Split(cleaned, "\n") {
+		styledLine := active.String() + line
+		for _, style := range transcriptStyle.FindAllString(line, -1) {
+			if style == "\x1b[0m" || style == "\x1b[m" {
+				active.Reset()
+			} else {
+				active.WriteString(style)
+			}
+		}
+		if active.Len() > 0 {
+			styledLine += "\x1b[0m"
+		}
+		plain := ansi.Strip(styledLine)
+		if width >= 5 && (strings.HasPrefix(plain, PromptPrefix) || strings.HasPrefix(plain, ChatIndent) || strings.HasPrefix(plain, "✦ ") || strings.HasPrefix(plain, " ")) {
+			prefix := ansi.Cut(styledLine, 0, 2)
+			body := ansi.Cut(styledLine, 2, ansi.StringWidth(styledLine))
+			parts := wrapStyledRows(body, width-2)
+			for i := range parts {
+				if i == 0 {
+					rows = append(rows, prefix+parts[i])
+				} else {
+					rows = append(rows, ChatIndent+parts[i])
+				}
+			}
+			continue
+		}
+		rows = append(rows, wrapStyledRows(styledLine, width)...)
+	}
+	return rows
+}
+
+func wrapStyledRows(text string, width int) []string {
+	wrapped := AvoidLineStartPunctuation(text, width)
 	rows := strings.Split(wrapped, "\n")
 	var active strings.Builder
 	for i, row := range rows {

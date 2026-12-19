@@ -181,10 +181,14 @@ func TestExternalPiPTYMenuCleanAndBlockedModel(t *testing.T) {
 	if _, err := unix.Write(master, []byte("  ")); err != nil {
 		t.Fatal(err)
 	}
+	wait("Switch model")
+	if _, err := unix.Write(master, []byte("\x1b")); err != nil {
+		t.Fatal(err)
+	}
 	select {
 	case keep := <-done:
 		if !keep {
-			t.Fatal("blocked command exited")
+			t.Fatal("model menu exited")
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("model menu stalled")

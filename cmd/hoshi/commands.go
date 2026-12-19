@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/iamcheyan/hoshi/internal/chat"
+	pisession "github.com/iamcheyan/hoshi/internal/session"
 	"github.com/iamcheyan/hoshi/internal/store"
 	"github.com/iamcheyan/hoshi/internal/terminal"
 	"github.com/iamcheyan/hoshi/internal/theme"
@@ -86,6 +87,8 @@ func (a *app) commandCatalog(tabs, xerj, skills bool) []slashCommand {
 		commands = append(commands,
 			slashCommand{"/tabfork", a.tr("分叉到新标签页", "Fork into a new tab", "新しいタブへ分岐"), nil},
 			slashCommand{"/tabnew", a.tr("新建标签页", "Open a new tab", "新しいタブを開く"), nil},
+			slashCommand{"/tabtitle", a.tr("生成标签标题和图标", "Generate tab title and icon", "タブのタイトルとアイコンを生成"), nil},
+			slashCommand{"/tabicon", a.tr("选择标签图标", "Choose tab icon", "タブアイコンを選択"), nil},
 			slashCommand{"/tabs", a.tr("查看标签页", "List tabs", "タブを一覧表示"), nil},
 			slashCommand{"/tabclose", a.tr("关闭当前标签页", "Close the current tab", "現在のタブを閉じる"), nil},
 			slashCommand{"/tabfirst", a.tr("第一个标签页", "First tab", "最初のタブ"), nil},
@@ -114,6 +117,10 @@ func tabCommandAction(command string) string {
 		return "new"
 	case "/tabs":
 		return "list"
+	case "/tabtitle":
+		return "title"
+	case "/tabicon":
+		return "icon"
 	case "/tabclose":
 		return "close"
 	case "/tabdiff":
@@ -138,6 +145,15 @@ func (a *app) runTabCommand(words []string, source *store.Session) bool {
 	action := tabCommandAction(words[0])
 	if action == "" {
 		return false
+	}
+	if action == "title" || action == "icon" {
+		if len(words) != 1 || source == nil {
+			return false
+		}
+		if action == "title" {
+			return a.generateAndApplyTabTitle()
+		}
+		return a.chooseTabIcon()
 	}
 	if action == "fork" && len(words) > 1 {
 		a.problem(a.tabActionTask(action, source, strings.Join(words[1:], " ")))
@@ -270,19 +286,120 @@ func (a *app) restoreSession(s store.Session) {
 	}
 }
 
-func (a *app) openSession(s store.Session) bool {
-	if s.Pi != nil {
-		state := s.Pi.ContextState()
-		if state.Model != nil && state.Model.Provider == chat.XAIProvider && a.cfg.Provider != chat.XAIProvider {
+func (a *app) syncBackendForSession(s store.Session) error {
+	if s.ExternalPi || s.Pi == nil {
+		return nil
+	}
+	state := s.Pi.ContextState()
+	if state.Model == nil || state.Model.Provider == "" {
+		return nil
+	}
+	provider, modelID := state.Model.Provider, state.Model.ModelID
+	switch provider {
+	case chat.XAIProvider:
+		if a.cfg.Provider != chat.XAIProvider {
 			a.cfg.Provider, a.cfg.PiProvider, a.cfg.Endpoint = chat.XAIProvider, chat.XAIProvider, chat.XAIEndpoint
 			a.backend = chat.NewStoredXAI(a.cfg.StateDir, a.cfg.ResponseTimeout)
-		} else if state.Model != nil && state.Model.Provider == chat.CodexProvider && a.cfg.Provider != chat.CodexProvider {
+		}
+		return nil
+	case chat.CodexProvider:
+		if a.cfg.Provider != chat.CodexProvider {
 			a.cfg.Provider, a.cfg.PiProvider, a.cfg.Endpoint = chat.CodexProvider, chat.CodexProvider, chat.CodexEndpoint
 			a.backend = chat.NewStoredCodex(a.cfg.StateDir, a.cfg.ResponseTimeout)
-		} else if state.Model != nil && state.Model.Provider != a.cfg.Provider && (a.cfg.Provider == chat.CodexProvider || a.cfg.Provider == chat.XAIProvider) {
-			a.problem(errors.New("select the session's provider with /model before resuming this session"))
-			return false
 		}
+		return nil
+	case "bedrock", "amazon-bedrock":
+		if a.cfg.Provider != "bedrock" {
+			a.cfg.Provider, a.cfg.PiProvider = "bedrock", "bedrock"
+			a.backend = chat.NewBedrock(a.cfg.Region, a.cfg.Profile)
+		}
+		return nil
+	case chat.NPUProvider:
+		if a.cfg.Provider != chat.NPUProvider {
+			a.cfg.Provider, a.cfg.PiProvider = chat.NPUProvider, chat.NPUProvider
+			a.backend = chat.NewNPU(a.cfg.NPUModelDir, a.cfg.NPUPython, a.cfg.Stream)
+		}
+		return nil
+	}
+	models, err := chat.LoadPiModels()
+	if err != nil {
+		return err
+	}
+	if m, ok := findPiModelForSession(models, provider, modelID, s); ok {
+		if a.cfg.Provider != "openai" || a.cfg.PiProvider != m.Provider || a.cfg.Endpoint != m.Endpoint {
+			backend, err := chat.NewPiModelBackend(m, a.cfg.Stream, a.cfg.ResponseTimeout)
+			if err != nil {
+				return err
+			}
+			cfg, err := a.cfg.WithOpenAIEndpoint(m.Endpoint)
+			if err != nil {
+				return err
+			}
+			cfg.PiProvider = m.Provider
+			a.cfg = cfg
+			a.backend = backend
+		}
+		return nil
+	}
+	if endpoint, ok := chat.PiProviderEndpoint(provider); ok {
+		if a.cfg.Provider != "openai" || a.cfg.PiProvider != provider || a.cfg.Endpoint != endpoint {
+			cfg, err := a.cfg.WithOpenAIEndpoint(endpoint)
+			if err != nil {
+				return err
+			}
+			cfg.PiProvider = provider
+			a.cfg = cfg
+			a.backend = chat.NewOpenAIWithReadTimeout(cfg.Endpoint, cfg.Stream, cfg.ResponseTimeout)
+		}
+		return nil
+	}
+	if provider != piProviderForSettings(a.cfg) && (a.cfg.Provider == chat.CodexProvider || a.cfg.Provider == chat.XAIProvider) {
+		return errors.New("select the session's provider with /model before resuming this session")
+	}
+	return nil
+}
+
+func findPiModelForSession(models []chat.PiModel, provider, modelID string, s store.Session) (chat.PiModel, bool) {
+	for _, m := range models {
+		if m.Provider == provider && m.ID == modelID {
+			return m, true
+		}
+	}
+	if provider != "openai" || modelID == "" {
+		return chat.PiModel{}, false
+	}
+	if s.Pi != nil {
+		entries := s.Pi.DecodedEntries()
+		for i := len(entries) - 1; i >= 0; i-- {
+			e := entries[i]
+			if e.Type != pisession.TypeModelChange || e.ModelID != modelID || e.Provider == "" || e.Provider == "openai" {
+				continue
+			}
+			for _, m := range models {
+				if m.Provider == e.Provider && m.ID == modelID {
+					return m, true
+				}
+			}
+		}
+	}
+	var unique chat.PiModel
+	matches := 0
+	for _, m := range models {
+		if m.ID == modelID {
+			unique = m
+			matches++
+		}
+	}
+	if matches == 1 {
+		return unique, true
+	}
+	return chat.PiModel{}, false
+}
+
+func (a *app) openSession(s store.Session) bool {
+	if err := a.syncBackendForSession(s); err != nil {
+		a.problem(err)
+		return false
 	}
 	a.restoreSession(s)
 	if !s.ExternalPi {
@@ -697,7 +814,7 @@ func (a *app) showTurns(start int) {
 		return
 	}
 	a.accent(a.tr("对话记录", "Transcript", "会話記録"))
-	a.writeTurns(a.out, start, a.replySize != nil, a.line, a.formatReply)
+	a.writeTurns(a.out, start, a.replySize != nil, a.line, nil)
 }
 
 func (a *app) writeTurns(out io.Writer, start int, showPrompt bool, status func(string), formatReply func(string) string, renderTools ...func(store.Turn)) {
@@ -732,7 +849,11 @@ func (a *app) writeTurns(out io.Writer, start int, showPrompt bool, status func(
 		} else if len(renderTools) > 0 && renderTools[0] != nil {
 			renderTools[0](turn)
 		}
-		fmt.Fprint(out, formatReply(turn.Assistant))
+		if formatReply == nil {
+			a.writeReply(out, turn.Assistant)
+		} else {
+			fmt.Fprint(out, formatReply(turn.Assistant))
+		}
 	}
 }
 
@@ -795,7 +916,9 @@ func (a *app) browseTranscript(width int) string {
 		}
 		viewer := &app{lang: a.lang, chatWindow: window}
 		viewer.replayActivities(turn)
-		fmt.Fprint(&transcript, window.Transcript(width))
+		if tools := window.Transcript(width); tools != "" {
+			fmt.Fprintln(&transcript, tools)
+		}
 	})
 	return transcript.String()
 }
@@ -825,7 +948,12 @@ func (a *app) sessionInfo() {
 		for _, row := range rows {
 			items = append(items, terminal.Choice{Label: row.label, Right: row.value, Detail: row.value})
 		}
-		_, _ = a.editor.SelectMenu(tr("会话信息", "Session Info", "会話情報"), items, a.menuOptions(false))
+		options := a.menuOptions(false)
+		options.Controls = tr("↑↓ 移动 · Enter 复制 · Esc 返回", "↑↓ Move · Enter Copy · Esc Back", "↑↓ 移動 · Enter コピー · Esc 戻る")
+		selected, err := a.editor.SelectMenu(tr("会话信息", "Session Info", "会話情報"), items, options)
+		if err == nil && selected >= 0 && selected < len(rows) {
+			a.editor.CopyText(rows[selected].value)
+		}
 		return
 	}
 	a.info(tr("会话信息", "Session Info", "会話情報"), rows...)
