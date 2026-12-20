@@ -56,7 +56,18 @@ const importScript = `
 local root, scheme, output = arg[1], arg[2], arg[3]
 vim.o.termguicolors = true
 vim.opt.runtimepath:prepend(root)
-vim.cmd.colorscheme(scheme)
+-- Some variants require the base scheme to initialize shared options.
+-- Retry only when the base entry point belongs to this exact plugin.
+local ok, err = pcall(vim.cmd.colorscheme, scheme)
+if not ok then
+  local base = scheme:match("^(.+)[-_][^-_]+$")
+  local function present(ext)
+    return base and vim.fn.filereadable(root.."/colors/"..base..ext)==1
+  end
+  if not (present(".vim") or present(".lua")) then error(err) end
+  vim.cmd.colorscheme(base)
+  vim.cmd.colorscheme(scheme)
+end
 local groups = {}
 for i=4,#arg do
   local key = arg[i]

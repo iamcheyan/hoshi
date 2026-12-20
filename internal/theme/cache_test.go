@@ -79,3 +79,20 @@ func TestNeovimCacheHitAndInvalidation(t *testing.T) {
 		t.Fatal("failed to recover cache", err)
 	}
 }
+
+func TestNeovimVariantRequiresBaseInitialization(t *testing.T) {
+	root := testPlugin(t)
+	for file, script := range map[string]string{
+		"probe.vim": "let g:probe_ready = 1",
+		"probe-light.lua": `assert(vim.g.probe_ready==1)
+ vim.api.nvim_set_hl(0,"Normal",{fg="#123456",bg="#FFFFFF"})`,
+	} {
+		if err := os.WriteFile(filepath.Join(root, "colors", file), []byte(script), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pal, err := loadNeovim(root, "nvim:probe-light", false)
+	if err != nil || pal.Background != "48;2;255;255;255" || pal.Foreground != "38;2;18;52;86" {
+		t.Fatal(err, pal)
+	}
+}
