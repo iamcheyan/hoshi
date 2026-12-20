@@ -159,6 +159,8 @@ hoshi --name "读书笔记" @notes.md "概括第三章"
 | `:index` | 工作区检索（XERJ） |
 | `:export` · `:update` · `:lang` · `:theme` | 导出 · 更新 · 语言 · 主题 |
 
+按 `Space u t` 可选择内置、[自定义 JSON 和本机 Neovim 主题](docs/theme.md)。用 `hoshi theme list --source nvim` 查看已发现的主题，或在 NORMAL 输入 `:theme nvim:retro-82`。首次选择时，Hoshi 在无界面 Neovim 中加载对应插件并缓存配色。只选择你信任的主题。Hoshi 独立保存选择，无需保持编辑器运行。
+
 ## 供应商
 
 | 类型 | 后端 |

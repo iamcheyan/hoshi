@@ -105,7 +105,8 @@ hoshi --name "読書ノート" @notes.md "第3章を要約して"
 | `/compact` | コンテキスト要約圧縮 |
 | `/tokens` · `/changes` | トークン使用量 · 今ターンファイル変更 |
 | `/index` | ワークスペース検索（XERJ） |
-| `/export` · `/update` · `/lang` · `/theme` | エクスポート · アップデート · 言語 · テーマ |
+| `/export` · `/update` · `/lang` | エクスポート · アップデート · 言語 |
+| `:theme` · `Space u t` | [組み込み、JSON、Neovim のテーマ](docs/theme.md)を選択。 `hoshi theme list --source nvim` で一覧を表示。初回はヘッドレス Neovim でプラグインを実行するため、信頼できるテーマだけを選択してください。 |
 
 ## プロバイダー
 

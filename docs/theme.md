@@ -8,7 +8,7 @@ A theme defines colors for the composer, status bar, menus, notifications, Markd
 hoshi --theme kanagawa
 ```
 
-Run `/theme` to open the theme picker, or enter `/theme kanagawa` to switch directly. Hoshi saves this choice in runtime preferences when history is enabled. The `--theme` flag overrides the saved choice for the current run.
+In NORMAL, run `:theme` to open the theme picker, or enter `:theme kanagawa` to switch directly. Hoshi saves this choice in runtime preferences when history is enabled. The `--theme` flag overrides the saved choice for the current run.
 
 In `settings.json`, set `hoshi.ui.theme` to `"kanagawa"`. For TOML configuration, use the `theme` key under `[ui]`.
 
@@ -17,7 +17,7 @@ In `settings.json`, set `hoshi.ui.theme` to `"kanagawa"`. For TOML configuration
 theme = "kanagawa"
 ```
 
-An unrecognized theme name selects `default`. This applies to the startup flag, configuration, saved preferences, and the `/theme` command.
+Unknown built-in and custom names fall back to `default`. An explicit missing `nvim:` selection reports an error. A missing saved scheme falls back to `default`.
 
 ## Available themes
 
@@ -51,9 +51,33 @@ An unrecognized theme name selects `default`. This applies to the startup flag, 
 | `NoticeFG` / `NoticeBG` | Floating notifications |
 | `FooterFG` / `FooterBG` | Pinned status bar |
 
+## Discover installed Neovim themes
+
+Run `hoshi theme list` or filter with `hoshi theme list --source nvim` (also `builtin` or `custom`). Discovery reads filenames without starting Neovim. It checks the user's Neovim colors directory, Lazy.nvim plugins under the Neovim data directory, site colors and native pack start/opt packages. Standard XDG paths and single-component NVIM_APPNAME values are supported. The first matching root wins, with plugins sorted by directory name. Lua and Vimscript files sharing a name appear once. A candidate may require additional dependencies to load.
+
+Select `nvim:retro-82` in **Space u t**, run `:theme nvim:retro-82` in NORMAL, or start with `hoshi --theme nvim:retro-82`. You can also use `{"hoshi":{"ui":{"theme":"nvim:retro-82"}}}` in your user settings. The prefix distinguishes installed themes from built-in `blue` and manually exported JSON files. The name after the prefix is case-sensitive. Hoshi remembers the selection independently of your current editor theme.
+
+Only choose plugins you trust. Import runs the selected scheme as your user in a clean headless Neovim process with a five-second timeout. It does not load your init.lua or initiate continuous synchronization. Project .pi/settings.json cannot request a plugin import. If your theme requires other plugins or personal overrides, use the manual snapshot workflow below. A failed interactive import leaves the active selection intact.
+
+Imported palettes are stored separately under the OS user cache directory (`~/.cache/hoshi/themes/nvim/` on Linux by default). An unchanged installed theme works without the Neovim executable on PATH. Hoshi checks the selected root and the content of regular Lua/Vimscript files in colors, lua and autoload on the next selection or startup. A moved, modified or corrupt entry is reimported. Hoshi can still apply a theme when the cache directory is read-only, but future selections will require Neovim.
+
+### Manage imported palettes
+
+```sh
+hoshi theme list --source nvim
+hoshi theme refresh nvim:retro-82
+hoshi theme refresh
+hoshi theme clear-cache nvim:retro-82
+hoshi theme clear-cache
+```
+
+A named refresh explicitly loads the selected plugin. A bulk refresh reloads only previously cached palettes and removes entries for uninstalled themes. Failed imports preserve the previous file. Clearing removes only generated `*.hoshi.json` entries in the dedicated cache directory, never user themes or preferences. Reselect a theme or restart to pick up updated colors. Restart after adding or removing plugins to rebuild an open session's candidate list.
+
+When a variant such as `bamboo-light` fails, Hoshi tries the base colorscheme in the same plugin and retries the variant. A missing Lua module can be resolved from another discovered theme plugin with the same name as the module, such as `aether` for `hackerman`. Its source files also participate in cache invalidation. This is not a general-purpose plugin manager.
+
 ## External themes
 
-Save a regular JSON file in `$XDG_CONFIG_HOME/hoshi/themes` (default `~/.config/hoshi/themes`). For example, save this as `ocean.json` and select it with `hoshi --theme ocean`, `/theme ocean` or `Space u t`.
+Save a regular JSON file in `$XDG_CONFIG_HOME/hoshi/themes` (default `~/.config/hoshi/themes`). For example, save this as `ocean.json` and select it with `hoshi --theme ocean`, `:theme ocean` or `Space u t`.
 
 ```json
 {
@@ -107,7 +131,7 @@ nvim --clean --headless +'set termguicolors' +'colorscheme blue' \
 hoshi --theme nvim-blue
 ```
 
-The editor resolves Lua and Vimscript themes and links. The exporter reads global RGB highlights, bold and reverse attributes, then atomically replaces the chosen JSON file. Keep manual overrides in a separate child theme. The default export name is `nvim`. Use an editor with the plugin loaded for third-party schemes. A clean headless instance only sees themes on its runtime path. Hoshi itself never starts Neovim. Buffer-local highlights, terminal-index-only colors and plugin-specific rendering are outside this format.
+The editor resolves Lua and Vimscript themes and links. The exporter reads global RGB highlights, bold and reverse attributes, then atomically replaces the chosen JSON file. Keep manual overrides in a separate child theme. The default export name is `nvim`. Use an editor with the plugin loaded for third-party schemes. A clean headless instance only sees themes on its runtime path. Loading an exported JSON file requires no editor process. Buffer-local highlights, terminal-index-only colors and plugin-specific rendering are outside this format.
 
 ## Live updates
 
@@ -121,7 +145,7 @@ To opt in, add the following after your colorscheme setup in Neovim. Use a trust
 dofile("/path/to/hoshi/scripts/export-nvim-theme.lua").setup()
 ```
 
-This creates `nvim.json` on the next event-loop turn and updates it after each `ColorScheme` event. Select `/theme nvim` once in Hoshi. Choosing another theme stops Hoshi following changes. To stop writing snapshots, remove the setup line and restart Neovim. Multiple editors share this file, so the last export wins.
+This creates `nvim.json` on the next event-loop turn and updates it after each `ColorScheme` event. Select `:theme nvim` once in Hoshi. Choosing another theme stops Hoshi following changes. To stop writing snapshots, remove the setup line and restart Neovim. Multiple editors share this file, so the last export wins.
 
 ### Optional Omarchy hook
 
@@ -133,28 +157,4 @@ omarchy hook install theme-set scripts/hoshi-omarchy-theme
 bash scripts/hoshi-omarchy-theme
 ```
 
-Select `/theme nvim` in Hoshi. The hook starts headless Neovim from your home directory with your normal configuration and a 20-second timeout. Use it only if that configuration loads your desired colorscheme in headless mode. It does not install Neovim plugins. The script ignores the desktop theme slug because plugin names and colorscheme IDs can differ. To disable it, move `~/.config/omarchy/hooks/theme-set.d/hoshi-omarchy-theme` out of the hook directory.
-
-## Discover installed Neovim themes
-
-Run `hoshi theme list` or filter with `hoshi theme list --source nvim` (also `builtin` or `custom`). Discovery reads filenames without starting Neovim. It checks the user's Neovim colors directory, Lazy.nvim plugins under the Neovim data directory, site colors and native pack start/opt packages. Standard XDG paths and single-component NVIM_APPNAME values are supported. The first matching root wins, with plugins sorted by directory name. Lua and Vimscript files sharing a name appear once. A candidate may require additional dependencies to load.
-
-Select `nvim:retro-82` in **Space u t**, run `:theme nvim:retro-82` in NORMAL, or start with `hoshi --theme nvim:retro-82`. You can also use `{"hoshi":{"ui":{"theme":"nvim:retro-82"}}}` in your user settings. The prefix distinguishes installed themes from built-in `blue` and manually exported JSON files. The name after the prefix is case-sensitive. Hoshi remembers the selection independently of your current editor theme.
-
-Only choose plugins you trust. Import runs the selected scheme as your user in a clean headless Neovim process with a five-second timeout. It does not load your init.lua or initiate continuous synchronization. Project .pi/settings.json cannot request a plugin import. If your theme requires other plugins or personal overrides, use the manual snapshot workflow above. A failed interactive import leaves the active selection intact.
-
-Imported palettes are stored separately under the OS user cache directory (`~/.cache/hoshi/themes/nvim/` on Linux by default). An unchanged installed theme works without the Neovim executable on PATH. Hoshi checks the selected root and the content of regular Lua/Vimscript files in colors, lua and autoload on the next selection or startup. A moved, modified or corrupt entry is reimported. Hoshi can still apply a theme when the cache directory is read-only, but future selections will require Neovim.
-
-### Manage imported palettes
-
-```sh
-hoshi theme list --source nvim
-hoshi theme refresh nvim:retro-82
-hoshi theme refresh
-hoshi theme clear-cache nvim:retro-82
-hoshi theme clear-cache
-```
-
-A named refresh explicitly loads the selected plugin. A bulk refresh reloads only previously cached palettes and removes entries for uninstalled themes. Failed imports preserve the previous file. Clearing removes only generated `*.hoshi.json` entries in the dedicated cache directory, never user themes or preferences. Reselect a theme or restart to pick up updated colors. Restart after adding or removing plugins to rebuild an open session's candidate list.
-
-When a variant such as `bamboo-light` fails, Hoshi tries the base colorscheme in the same plugin and retries the variant. A missing Lua module can be resolved from another discovered theme plugin with the same name as the module, such as `aether` for `hackerman`. Its source files also participate in cache invalidation. This is not a general-purpose plugin manager.
+Select `:theme nvim` in Hoshi. The hook starts headless Neovim from your home directory with your normal configuration and a 20-second timeout. Use it only if that configuration loads your desired colorscheme in headless mode. It does not install Neovim plugins. The script ignores the desktop theme slug because plugin names and colorscheme IDs can differ. To disable it, move `~/.config/omarchy/hooks/theme-set.d/hoshi-omarchy-theme` out of the hook directory.

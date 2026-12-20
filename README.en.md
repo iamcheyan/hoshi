@@ -114,7 +114,7 @@ Attach the `.log` files from that run to your report. The frontend, newly starte
 | `/tokens` · `/changes` | Token usage · file changes this turn |
 | `/index` | Workspace search (XERJ) |
 | `/export` · `/update` · `/lang` | Export · update · language |
-| `/theme` | Choose `default`, `blue`, or `kanagawa`. Unknown names use `default`. |
+| `:theme` · `Space u t` | Choose a [built-in, JSON or installed Neovim theme](docs/theme.md). List plugins with `hoshi theme list --source nvim`. First use runs the selected plugin in headless Neovim. Only select trusted themes. |
 
 ## Providers
 
