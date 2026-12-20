@@ -17,8 +17,9 @@ import (
 const cacheSuffix = ".hoshi.json"
 
 type cachedTheme struct {
-	Fingerprint string     `json:"fingerprint"`
-	Definition  definition `json:"definition"`
+	Dependencies map[string]string `json:"dependencies,omitempty"`
+	Fingerprint  string            `json:"fingerprint"`
+	Definition   definition        `json:"definition"`
 }
 
 func cacheDir() (string, error) {
@@ -83,30 +84,63 @@ func writeCache(path string, record cachedTheme) error {
 	return fsutil.Replace(tmp.Name(), path)
 }
 
+// Match only discovered roots, never paths supplied by a cache file.
+func dependencyKey(name string) (string, error) {
+	mu.RLock()
+	dir := neovimRoots[name]
+	mu.RUnlock()
+	if dir == "" {
+		return "", fmt.Errorf("missing theme dependency %q", name)
+	}
+	return fingerprint(dir)
+}
+
+func cachedPalette(path, name, key string) (Theme, bool) {
+	var rec cachedTheme
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || readThemeJSON(path, &rec) != nil {
+		return Theme{}, false
+	}
+	if rec.Fingerprint != key || rec.Definition.Name != name || len(rec.Definition.Highlights) == 0 {
+		return Theme{}, false
+	}
+	for id, want := range rec.Dependencies {
+		if got, err := dependencyKey(id); err != nil || got != want {
+			return Theme{}, false
+		}
+	}
+	pal, err := rec.Definition.apply(Default())
+	return pal, err == nil
+}
+
 func loadNeovim(root, name string, force bool) (Theme, error) {
 	dir, dirErr := cacheDir()
 	path := filepath.Join(dir, strings.TrimPrefix(name, NeovimPrefix)+cacheSuffix)
 	key, hashErr := fingerprint(root)
 	if dirErr == nil && hashErr == nil && !force {
-		var record cachedTheme
-		if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() && readThemeJSON(path, &record) == nil && record.Fingerprint == key && record.Definition.Name == name && len(record.Definition.Highlights) > 0 {
-			if pal, err := record.Definition.apply(Default()); err == nil {
-				return pal, nil
-			}
+		if pal, ok := cachedPalette(path, name, key); ok {
+			return pal, nil
 		}
 	}
-	d, err := importNeovim(root, name)
+	record, err := importNeovim(root, name)
 	if err != nil {
 		return Theme{}, err
 	}
-	pal, err := d.apply(Default())
+	pal, err := record.Definition.apply(Default())
 	if err != nil {
 		return Theme{}, err
+	}
+	record.Fingerprint = key
+	for id := range record.Dependencies {
+		record.Dependencies[id], err = dependencyKey(id)
+		if err != nil {
+			break
+		}
 	}
 	// A read-only cache should not block interactive selection. Explicit
 	// refresh commands do need to know whether the snapshot was published.
-	if err = errors.Join(dirErr, hashErr); err == nil {
-		err = writeCache(path, cachedTheme{key, d})
+	if err = errors.Join(err, dirErr, hashErr); err == nil {
+		err = writeCache(path, record)
 	}
 	if force && err != nil {
 		return Theme{}, err

@@ -96,3 +96,34 @@ func TestNeovimVariantRequiresBaseInitialization(t *testing.T) {
 		t.Fatal(err, pal)
 	}
 }
+
+func TestNeovimThemeDependencyCache(t *testing.T) {
+	root := testPlugin(t)
+	data := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", data)
+	t.Setenv("NVIM_APPNAME", "nvim")
+	dir := filepath.Join(data, "nvim", "lazy", "dep-plugin")
+	for _, sub := range []string{"colors", "lua/dep"} {
+		if err := os.MkdirAll(filepath.Join(dir, sub), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "colors", "dep.lua"), []byte("error('do not execute dependency scheme')"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "lua", "uat.lua"), []byte("require('dep')"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	DiscoverNeovim()
+	t.Cleanup(func() { mu.Lock(); neovimRoots = nil; mu.Unlock() })
+	for _, rgb := range []string{"010203", "030201"} {
+		if err := os.WriteFile(filepath.Join(dir, "lua", "dep", "init.lua"), []byte("vim.api.nvim_set_hl(0,'Normal',{fg='#"+rgb+"'})"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		pal, err := loadNeovim(root, "nvim:fixture", false)
+		if err != nil || pal.Foreground != colorSGR("#"+rgb, false) {
+			t.Fatal(err, pal)
+		}
+	}
+}

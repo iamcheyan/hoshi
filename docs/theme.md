@@ -156,3 +156,5 @@ hoshi theme clear-cache
 ```
 
 A named refresh explicitly loads the selected plugin. A bulk refresh reloads only previously cached palettes and removes entries for uninstalled themes. Failed imports preserve the previous file. Clearing removes only generated `*.hoshi.json` entries in the dedicated cache directory, never user themes or preferences. Reselect a theme or restart to pick up updated colors. Restart after adding or removing plugins to rebuild an open session's candidate list.
+
+When a variant such as `bamboo-light` fails, Hoshi tries the base colorscheme in the same plugin and retries the variant. A missing Lua module can be resolved from another discovered theme plugin with the same name as the module, such as `aether` for `hackerman`. Its source files also participate in cache invalidation. This is not a general-purpose plugin manager.
