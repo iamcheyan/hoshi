@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -47,5 +48,78 @@ func TestThemeCLIList(t *testing.T) {
 	}
 	if runTheme([]string{"list", "--source", "other"}, &out, &out) != 2 {
 		t.Fatal("bad source accepted")
+	}
+}
+
+func TestManageNeovimCache(t *testing.T) {
+	if _, err := exec.LookPath("nvim"); err != nil {
+		t.Skip("Neovim unavailable")
+	}
+	path := themeFixture(t)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("LocalAppData", t.TempDir())
+	dir, err := os.UserCacheDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir = filepath.Join(dir, "hoshi", "themes", "nvim")
+	cached := filepath.Join(dir, "blue.hoshi.json")
+	if err := os.WriteFile(path, []byte("vim.api.nvim_set_hl(0,'Normal',{fg='#110011'})"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	invoke := func(want int, args ...string) {
+		t.Helper()
+		var out strings.Builder
+		if got := runTheme(args, &out, &out); got != want {
+			t.Fatalf("%v: %d, %s", args, got, out.String())
+		}
+	}
+	invoke(0, "refresh")
+	if _, err := os.Stat(cached); !os.IsNotExist(err) {
+		t.Fatal("bulk refresh ran unselected plugin")
+	}
+	invoke(0, "refresh", "nvim:blue")
+	unrelated := filepath.Join(dir, "personal.json")
+	if err := os.WriteFile(unrelated, []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	check := func(value string) {
+		t.Helper()
+		b, err := os.ReadFile(cached)
+		if err != nil || !strings.Contains(string(b), value) {
+			t.Fatal(value, string(b), err)
+		}
+	}
+	check("#110011")
+	if err := os.WriteFile(path, []byte("vim.api.nvim_set_hl(0,'Normal',{fg='#220022'})"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	invoke(0, "refresh")
+	check("#220022")
+	invoke(1, "clear-cache", "nvim:../personal")
+	invoke(1, "refresh", "nvim:missing")
+	invoke(2, "clear-cache", "")
+	check("#220022")
+	invoke(0, "clear-cache", "nvim:blue")
+	if _, err := os.Stat(cached); !os.IsNotExist(err) {
+		t.Fatal("entry not cleared")
+	}
+	invoke(0, "refresh", "nvim:blue")
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	invoke(0, "refresh")
+	if _, err := os.Stat(cached); !os.IsNotExist(err) {
+		t.Fatal("orphan not pruned")
+	}
+	if err := os.WriteFile(cached, []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	invoke(0, "clear-cache")
+	if _, err := os.Stat(cached); !os.IsNotExist(err) {
+		t.Fatal("broken cache not removed")
+	}
+	if _, err := os.Stat(unrelated); err != nil {
+		t.Fatal("unrelated file removed", err)
 	}
 }

@@ -144,3 +144,15 @@ Select `nvim:retro-82` in **Space u t**, run `:theme nvim:retro-82` in NORMAL, o
 Only choose plugins you trust. Import runs the selected scheme as your user in a clean headless Neovim process with a five-second timeout. It does not load your init.lua or initiate continuous synchronization. Project .pi/settings.json cannot request a plugin import. If your theme requires other plugins or personal overrides, use the manual snapshot workflow above. A failed interactive import leaves the active selection intact.
 
 Imported palettes are stored separately under the OS user cache directory (`~/.cache/hoshi/themes/nvim/` on Linux by default). An unchanged installed theme works without the Neovim executable on PATH. Hoshi checks the selected root and the content of regular Lua/Vimscript files in colors, lua and autoload on the next selection or startup. A moved, modified or corrupt entry is reimported. Hoshi can still apply a theme when the cache directory is read-only, but future selections will require Neovim.
+
+### Manage imported palettes
+
+```sh
+hoshi theme list --source nvim
+hoshi theme refresh nvim:retro-82
+hoshi theme refresh
+hoshi theme clear-cache nvim:retro-82
+hoshi theme clear-cache
+```
+
+A named refresh explicitly loads the selected plugin. A bulk refresh reloads only previously cached palettes and removes entries for uninstalled themes. Failed imports preserve the previous file. Clearing removes only generated `*.hoshi.json` entries in the dedicated cache directory, never user themes or preferences. Reselect a theme or restart to pick up updated colors. Restart after adding or removing plugins to rebuild an open session's candidate list.

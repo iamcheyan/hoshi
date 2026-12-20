@@ -113,3 +113,68 @@ func loadNeovim(root, name string, force bool) (Theme, error) {
 	}
 	return pal, nil
 }
+
+// UpdateCache only touches generated cache files. A bulk refresh revisits
+// previously selected themes and prunes entries for uninstalled plugins.
+func UpdateCache(clear bool, selected string) (int, error) {
+	dir, err := cacheDir()
+	if err != nil {
+		return 0, err
+	}
+	var names []string
+	if selected != "" {
+		if !strings.HasPrefix(selected, NeovimPrefix) || !schemeName.MatchString(strings.TrimPrefix(selected, NeovimPrefix)) {
+			return 0, fmt.Errorf("expected nvim:<scheme>, got %q", selected)
+		}
+		names = []string{selected}
+	} else {
+		entries, err := os.ReadDir(dir)
+		if errors.Is(err, os.ErrNotExist) {
+			return 0, nil
+		}
+		if err != nil {
+			return 0, err
+		}
+		for _, entry := range entries {
+			id, ok := strings.CutSuffix(entry.Name(), cacheSuffix)
+			if ok && entry.Type().IsRegular() && schemeName.MatchString(id) {
+				names = append(names, NeovimPrefix+id)
+			}
+		}
+	}
+	count := 0
+	var problems []error
+	for _, name := range names {
+		mu.RLock()
+		root := neovimRoots[name]
+		mu.RUnlock()
+		if clear || (selected == "" && root == "") {
+			path := filepath.Join(dir, strings.TrimPrefix(name, NeovimPrefix)+cacheSuffix)
+			info, err := os.Lstat(path)
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				problems = append(problems, err)
+				continue
+			}
+			if !info.Mode().IsRegular() {
+				continue
+			}
+			if err := os.Remove(path); err != nil {
+				problems = append(problems, err)
+				continue
+			}
+		} else {
+			if root == "" {
+				return 0, fmt.Errorf("Neovim theme %q is not installed", name)
+			}
+			if _, err := loadNeovim(root, name, true); err != nil {
+				problems = append(problems, fmt.Errorf("%s: %w", name, err))
+				continue
+			}
+		}
+		count++
+	}
+	return count, errors.Join(problems...)
+}
