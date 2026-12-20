@@ -796,7 +796,16 @@ func (v *ChatWindow) SetTranscriptTop(row, width int) {
 func (v *ChatWindow) SetScrollbarVisible(visible bool) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	if v.ShowScrollbar == visible {
+		return
+	}
 	v.ShowScrollbar = visible
+	// Force a full repaint so a stale scrollbar column is not left behind and
+	// the transcript is rewrapped to the new content width immediately.
+	v.previous = nil
+	if !v.reading {
+		_ = v.paintLocked()
+	}
 }
 
 func (v *ChatWindow) SetReading(reading bool) {
