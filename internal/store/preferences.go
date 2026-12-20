@@ -39,6 +39,7 @@ type RuntimePreferences struct {
 	LegacyQuery1Enabled *bool    `json:"query1_enabled,omitempty"`
 	VimMode             *bool    `json:"vim_mode,omitempty"`
 	RelativeNumber      *bool    `json:"relative_number,omitempty"`
+	ShowScrollbar       *bool    `json:"show_scrollbar,omitempty"`
 	CleanMode           *bool    `json:"clean_mode,omitempty"`
 	Style               string   `json:"style,omitempty"`
 	Harness             string   `json:"harness,omitempty"`

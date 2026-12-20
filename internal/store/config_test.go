@@ -787,6 +787,30 @@ func TestRelativeNumberConfigAndRuntimePreference(t *testing.T) {
 	}
 }
 
+func TestScrollbarConfigAndRuntimePreference(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	initial, err := Load(Options{})
+	if err != nil || !initial.ShowScrollbar {
+		t.Fatalf("default scrollbar = %v, error=%v", initial.ShowScrollbar, err)
+	}
+	path := filepath.Join(t.TempDir(), "config.toml")
+	writeTestFile(t, path, "[ui]\nshow_scrollbar = false\n")
+	configured, err := Load(Options{ConfigPath: path})
+	if err != nil || configured.ShowScrollbar {
+		t.Fatalf("configured scrollbar = %v, error=%v", configured.ShowScrollbar, err)
+	}
+	prefs := Store{Root: configured.StateDir, Enabled: true}
+	enabled := true
+	if err := prefs.UpdateRuntimePreferences(func(p *RuntimePreferences) error { p.ShowScrollbar = &enabled; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := Load(Options{ConfigPath: path})
+	if err != nil || !saved.ShowScrollbar {
+		t.Fatalf("runtime scrollbar = %v, error=%v", saved.ShowScrollbar, err)
+	}
+}
+
 func TestVimModeConfigAndRuntimePreference(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("XDG_STATE_HOME", t.TempDir())

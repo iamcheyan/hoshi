@@ -13,12 +13,12 @@ func TestTabBarSettingOffersModes(t *testing.T) {
 	}
 }
 
-func TestSettingsMenuIncludesTabBarOption(t *testing.T) {
+func TestSettingsMenuExcludesUIOptions(t *testing.T) {
 	a := &app{lang: "en"}
+	uiCommands := map[string]bool{"/lang": true, "/theme": true, "/set": true, "/scrollbar": true, "/tabbar": true, "/clean": true}
 	for _, item := range a.settingsChoices() {
-		if item.Search == "/tabbar" && item.Label == "Tab bar" && item.Right == "Auto" {
-			return
+		if uiCommands[item.Search] {
+			t.Fatalf("UI option %q should be under Space u", item.Search)
 		}
 	}
-	t.Fatal("settings choices lack the tab bar option")
 }

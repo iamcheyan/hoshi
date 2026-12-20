@@ -718,6 +718,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) (exitCode int) {
 	}
 	a.editor.ModalEditing = true
 	a.editor.RelativeLineNumbers = a.cfg.RelativeNumber
+	a.editor.HideScrollbar = !a.cfg.ShowScrollbar
 	a.editor.ReadFile = a.readFile
 	a.editor.OnHotkey = a.handleHotkey
 	a.editor.BusyHotkey = func(k byte) bool {
@@ -792,7 +793,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) (exitCode int) {
 		}
 		a.chatWindow.AnimateTools = a.color
 		a.chatWindow.Color = a.color
-		a.chatWindow.ShowScrollbar = true
+		a.chatWindow.ShowScrollbar = a.cfg.ShowScrollbar
 		a.chatWindow.RelativeLineNumbers = func() bool { return a.editor.RelativeLineNumbers }
 		a.chatWindow.ScreenHeight = func() int { _, h := a.editor.Size(); return h }
 		a.chatWindow.CornerBadges = a.editor.CornerBadges
@@ -2950,7 +2951,7 @@ func (a *app) busyReadOnlyCommand(words []string) bool {
 func externalPiCommandAllowed(command string) bool {
 	switch command {
 	case "/exit", "/quit", "/q", "/tree", "/fork", "/clone", "/new", "/resume", "/switch",
-		"/model", "/eco", "/set", "/clean", "/fullscreen", "/session", "/settings", "/history", "/search", "/tabbar",
+		"/model", "/eco", "/set", "/clean", "/fullscreen", "/session", "/settings", "/history", "/search", "/tabbar", "/scrollbar",
 		"/clear", "/changes", "/show", "/tokens", "/export", "/lang",
 		"/think", "/theme", "/harness", "/style", "/config", "/", "/help",
 		"/rename", "/delete", "/index", "/xerj", "/plugins", "/web", "/reload",
@@ -2999,7 +3000,7 @@ func (a *app) command(msg string) bool {
 		captureFeedback := blocked
 		if !captureFeedback {
 			switch command {
-			case "/model", "/eco", "/set", "/think", "/style", "/harness", "/theme", "/tabbar", "/lang", "/clean", "/fullscreen", "/web", "/queue", "/reload", "/name", "/export", "/image", "/index":
+			case "/model", "/eco", "/set", "/think", "/style", "/harness", "/theme", "/tabbar", "/scrollbar", "/lang", "/clean", "/fullscreen", "/web", "/queue", "/reload", "/name", "/export", "/image", "/index":
 				captureFeedback = true
 			}
 		}
@@ -3164,6 +3165,24 @@ func (a *app) command(msg string) bool {
 			break
 		}
 		a.line(a.tr("标签栏：", "Tab bar: ", "タブバー：") + a.tabBarModeLabel())
+	case "/scrollbar":
+		if len(args) != 1 || (args[0] != "show" && args[0] != "hide") {
+			bad()
+			break
+		}
+		enabled := args[0] == "show"
+		if err := a.prefs.UpdateRuntimePreferences(func(p *store.RuntimePreferences) error { p.ShowScrollbar = &enabled; return nil }); err != nil {
+			a.problem(err)
+			break
+		}
+		a.cfg.ShowScrollbar = enabled
+		if a.editor != nil {
+			a.editor.HideScrollbar = !enabled
+		}
+		if a.chatWindow != nil {
+			a.chatWindow.SetScrollbarVisible(enabled)
+		}
+		a.line(a.tr("对话滚动条：", "Transcript scrollbar: ", "会話のスクロールバー：") + a.onOff(enabled))
 	case "/set":
 		if len(args) != 1 {
 			bad()

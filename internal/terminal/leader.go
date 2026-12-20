@@ -13,8 +13,8 @@ type leaderGroup struct {
 }
 
 var leaderShortcuts = []leaderBinding{
-	{" ", "model", "󰚩"}, {"l", "lang", "󰗊"},
-	{"n", "tabnew", "󰐕"}, {"r", "resume", "󰁯"}, {"s", "settings", "󰒓"},
+	{" ", "model", "󰚩"},
+	{"n", "tabnew", "󰐕"}, {"r", "resume", "󰁯"},
 	{"t", "thinking", "󰧑"}, {"k", "queue", "󰃭"}, {"i", "session", "󰋼"},
 	{"a", "login", "󰌆"}, {"w", "web", "󰖟"},
 }
@@ -38,8 +38,10 @@ var leaderGroups = []leaderGroup{
 		{key: "i", name: "index"}, {key: "p", name: "plugins"}, {key: "w", name: "web"}, {key: "m", name: "mcp"}, {key: "r", name: "reload"}, {key: "x", name: "xerj"},
 	}},
 	{"u", "󰸉", "UI and options", "界面与选项", "UI とオプション", []leaderBinding{
-		{key: "t", name: "theme"}, {key: "E", name: "lang"}, {key: "f", name: "clean"},
-		{key: "c", name: "clear"}, {key: "s", name: "style"}, {key: "h", name: "harness"},
+		{key: "s", name: "settings"},
+		{key: "l", name: "lang"}, {key: "t", name: "theme"}, {key: "n", name: "set"},
+		{key: "b", name: "scrollbar"}, {key: "T", name: "tabbar"}, {key: "f", name: "clean"},
+		{key: "c", name: "clear"},
 	}},
 	{"c", "󰭹", "Conversation", "对话内容", "会話内容", []leaderBinding{
 		{key: "i", name: "image"}, {key: "e", name: "editor"}, {key: "s", name: "show"},

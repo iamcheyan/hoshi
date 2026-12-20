@@ -47,6 +47,7 @@ func (a *app) commandCatalog(tabs, xerj, skills bool) []slashCommand {
 		{"/settings", a.tr("打开设置菜单", "Open settings menu", "設定メニューを開く"), nil},
 		{"/set", a.tr("更改界面选项", "Set UI options", "UI オプションを設定") + " [relativenumber]", []string{"relativenumber", "norelativenumber", "relativenumber!"}},
 		{"/tabbar", a.tr("标签栏显示方式", "Tab bar visibility", "タブバーの表示"), []string{"auto", "show", "hide"}},
+		{"/scrollbar", a.tr("对话滚动条显示方式", "Transcript scrollbar visibility", "会話のスクロールバー表示"), []string{"show", "hide"}},
 		{"/login", a.tr("登录订阅服务", "Sign in to a subscription", "サブスクリプションにログイン"), nil},
 		{"/model", a.tr("选择或下载模型", "Select or download a model", "モデルを選択・ダウンロード"), nil},
 		{"/thinking", a.tr("切换推理模式", "Change thinking mode", "思考モードを変更") + " [" + thinkState + "]", []string{"off", "on", "auto"}},
@@ -813,7 +814,6 @@ func (a *app) showTurns(start int) {
 	if start == len(a.session.Turns) {
 		return
 	}
-	a.accent(a.tr("对话记录", "Transcript", "会話記録"))
 	a.writeTurns(a.out, start, a.replySize != nil, a.line, nil)
 }
 

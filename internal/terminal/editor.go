@@ -65,6 +65,8 @@ type Editor struct {
 	VimMode bool
 	// RelativeLineNumbers renders a Neovim-style distance gutter in the reader.
 	RelativeLineNumbers bool
+	// HideScrollbar hides the transcript scrollbar without disabling scrolling.
+	HideScrollbar bool
 	// BrowserPolicy enables browsing with plugin-supplied navigation bindings.
 	// A nil policy disables all browser entry points.
 	BrowserPolicy *BrowserPolicy

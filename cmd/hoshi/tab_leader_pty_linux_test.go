@@ -172,7 +172,7 @@ func TestTabLeaderMenuPTY(t *testing.T) {
 	p.keys("Enter")
 	p.waitText("leader-fixture-reply")
 	p.keys("Space", "c", "s")
-	p.waitText("Transcript")
+	p.waitText("ordinary-menu-probe")
 	if requests.Load() != 1 {
 		t.Fatalf("expected one prompt from the normal tab, got %d", requests.Load())
 	}

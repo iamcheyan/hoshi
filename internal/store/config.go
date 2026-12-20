@@ -33,7 +33,7 @@ type Settings struct {
 	Provider, Endpoint, Region, Profile, Model, Language, Style, Harness, Theme, System, StateDir, ConversationDir string
 	MaxInput, MaxOutput, MaxEdge, MaxBytes                                                                         int
 	Stream, History, SaveImages, Tools, ReadOutside, Eco                                                           bool
-	VimMode, RelativeNumber, Fullscreen                                                                            bool
+	VimMode, RelativeNumber, ShowScrollbar, Fullscreen                                                             bool
 	WebEnabled, WebPiSessions                                                                                      bool
 	WebAddr                                                                                                        string
 	ProviderConfigured, MaxOutputConfigured                                                                        bool
@@ -594,7 +594,7 @@ func parseConfig(raw map[string]any, o Options) (Settings, error) {
 	}
 	history := table("history", "enabled", "save_images")
 	images := table("images", "max_edge", "max_bytes")
-	ui := table("ui", "language", "vim_mode", "theme", "fullscreen", "relative_number")
+	ui := table("ui", "language", "vim_mode", "theme", "fullscreen", "relative_number", "show_scrollbar")
 	web := table("web", "enabled", "address", "pi_sessions")
 	s.Models = make(map[string]ModelInfo)
 	seen := make(map[string]bool)
@@ -638,6 +638,7 @@ func parseConfig(raw map[string]any, o Options) (Settings, error) {
 	s.Language = r.text(fallback(ui, "language", "zh"), "ui.language", true)
 	s.VimMode = r.boolean(fallback(ui, "vim_mode", false), "ui.vim_mode")
 	s.RelativeNumber = r.boolean(fallback(ui, "relative_number", true), "ui.relative_number")
+	s.ShowScrollbar = r.boolean(fallback(ui, "show_scrollbar", true), "ui.show_scrollbar")
 	s.Fullscreen = r.boolean(fallback(ui, "fullscreen", true), "ui.fullscreen")
 	if o.Fullscreen != nil {
 		s.Fullscreen = *o.Fullscreen

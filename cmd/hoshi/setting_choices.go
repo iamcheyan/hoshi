@@ -48,10 +48,6 @@ func (a *app) settingsChoices() []terminal.Choice {
 		{Search: "/style", Label: a.tr("回答风格", "Response style", "回答スタイル"), Right: a.styleLabel(a.cfg.Style)},
 		{Search: "/plugins", Label: a.tr("插件", "Plugins", "プラグイン")},
 		{Search: "/web", Label: a.tr("本地网页聊天", "Local web chat", "ローカル Web チャット"), Right: a.onOff(webServiceRunning(a.cfg))},
-		{Search: "/lang", Label: a.tr("界面语言", "Language", "表示言語"), Right: a.lang},
-		{Search: "/theme", Label: a.tr("配色主题", "Color theme", "カラーテーマ"), Right: a.cfg.Theme},
-		{Search: "/set", Label: a.tr("相对行号", "Relative line numbers", "相対行番号"), Right: a.onOff(a.cfg.RelativeNumber)},
-		{Search: "/tabbar", Label: a.tr("标签栏", "Tab bar", "タブバー"), Right: a.tabBarModeLabel()},
 		{Search: "/config", Label: a.tr("查看配置", "View configuration", "設定内容を表示")},
 	}
 	if pluginIsInstalled("xerj") {
@@ -85,6 +81,13 @@ func (a *app) settingOptions(command string) (title string, labels, values []str
 		if a.cfg.RelativeNumber {
 			initial = 0
 		} else {
+			initial = 1
+		}
+	case "/scrollbar":
+		title = a.tr("对话滚动条", "Transcript scrollbar", "会話のスクロールバー")
+		values = []string{"show", "hide"}
+		labels = []string{a.tr("显示", "Show", "表示"), a.tr("隐藏", "Hide", "非表示")}
+		if !a.cfg.ShowScrollbar {
 			initial = 1
 		}
 	case "/lang":

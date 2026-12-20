@@ -78,6 +78,9 @@ func applyRuntimePreferences(raw map[string]any, p RuntimePreferences) {
 	if p.RelativeNumber != nil {
 		set("ui", "relative_number", *p.RelativeNumber)
 	}
+	if p.ShowScrollbar != nil {
+		set("ui", "show_scrollbar", *p.ShowScrollbar)
+	}
 	if p.WebEnabled != nil {
 		set("web", "enabled", *p.WebEnabled)
 	}

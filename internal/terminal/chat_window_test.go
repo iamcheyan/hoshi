@@ -776,6 +776,21 @@ func TestWrapTranscriptTextIndentsAssistantMarker(t *testing.T) {
 	}
 }
 
+func TestChatWindowScrollbarVisibilityChangesContentWidth(t *testing.T) {
+	var out bytes.Buffer
+	v := NewChatWindow(&out, func() (int, int, int) { return 40, 2, 6 })
+	v.SetScrollbarVisible(true)
+	width, _, bar := v.chromeLocked(40, 5)
+	if width != 39 || !bar {
+		t.Fatalf("shown width=%d bar=%v", width, bar)
+	}
+	v.SetScrollbarVisible(false)
+	width, _, bar = v.chromeLocked(40, 5)
+	if width != 40 || bar {
+		t.Fatalf("hidden width=%d bar=%v", width, bar)
+	}
+}
+
 func TestChatWindowKeepsRelativeLineNumbersAndScrollbarInInsertMode(t *testing.T) {
 	var out bytes.Buffer
 	v := NewChatWindow(&out, func() (int, int, int) { return 40, 2, 6 })

@@ -792,6 +792,13 @@ func (v *ChatWindow) SetTranscriptTop(row, width int) {
 	}
 }
 
+// SetScrollbarVisible updates transcript chrome safely while rendering.
+func (v *ChatWindow) SetScrollbarVisible(visible bool) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.ShowScrollbar = visible
+}
+
 func (v *ChatWindow) SetReading(reading bool) {
 	v.mu.Lock()
 	defer v.mu.Unlock()

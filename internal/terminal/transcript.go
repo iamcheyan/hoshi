@@ -506,7 +506,7 @@ redraw:
 			gutterWidth = relativeGutterWidth(height)
 			contentWidth -= gutterWidth
 		}
-		if w >= 8 {
+		if !e.HideScrollbar && w >= 8 {
 			contentWidth-- // Reserve the last column for the transcript scrollbar.
 		}
 		if width != contentWidth {
@@ -623,13 +623,13 @@ redraw:
 			badges = append(badges, toast)
 		}
 		cornerRight := w
-		if w >= 8 {
+		if !e.HideScrollbar && w >= 8 {
 			cornerRight = w - 1
 		}
 		cornerHits = applyCornerBadges(lines[:visible], badges, cornerRight, e.Color, themeBackgroundFor(e.InAltScreen))
 		// Transcript rows reserve the final column for the scrollbar.
 		barStart, barHeight := scrollbarThumb(v.top, visible, len(v.rows))
-		if w < 8 {
+		if e.HideScrollbar || w < 8 {
 			barHeight = 0
 		}
 		scrollbarActive = barHeight > 0
