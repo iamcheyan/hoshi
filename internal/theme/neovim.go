@@ -43,11 +43,11 @@ func Resolve(name string) (Theme, error) {
 	if root == "" {
 		return Theme{}, fmt.Errorf("Neovim theme %q is not installed", name)
 	}
-	d, err := importNeovim(root, name)
+	pal, err := loadNeovim(root, name, false)
 	if err != nil {
 		return Theme{}, fmt.Errorf("cannot load %s: %w", name, err)
 	}
-	return d.apply(Default())
+	return pal, nil
 }
 
 // Data is passed via argv, never interpolated into Ex or Lua code. -l keeps

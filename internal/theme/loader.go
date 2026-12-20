@@ -24,27 +24,34 @@ const maxThemeSize = 256 << 10
 
 var validName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
-func readDefinition(path, name string) (definition, error) {
-	var d definition
+func readThemeJSON(path string, target any) error {
 	file, err := os.Open(path)
 	if err != nil {
-		return d, err
+		return err
 	}
 	defer file.Close()
 	data, err := io.ReadAll(io.LimitReader(file, maxThemeSize+1))
 	if err != nil {
-		return d, err
+		return err
 	}
 	if len(data) > maxThemeSize {
-		return d, errors.New("theme exceeds 256 KiB")
+		return errors.New("theme exceeds 256 KiB")
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&d); err != nil {
-		return d, err
+	if err := dec.Decode(target); err != nil {
+		return err
 	}
 	if dec.Decode(new(any)) != io.EOF {
-		return d, errors.New("trailing data")
+		return errors.New("trailing data")
+	}
+	return nil
+}
+
+func readDefinition(path, name string) (definition, error) {
+	var d definition
+	if err := readThemeJSON(path, &d); err != nil {
+		return d, err
 	}
 	if d.Name != name {
 		return d, errors.New("name must match filename")

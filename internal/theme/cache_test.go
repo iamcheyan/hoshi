@@ -1,0 +1,81 @@
+package theme
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+)
+
+func testPlugin(t *testing.T) string {
+	t.Helper()
+	if _, err := exec.LookPath("nvim"); err != nil {
+		t.Skip("Neovim unavailable")
+	}
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	// os.UserCacheDir uses HOME on macOS and LocalAppData on Windows.
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("LocalAppData", t.TempDir())
+	root := filepath.Join(t.TempDir(), "some plugin")
+	for _, dir := range []string{"colors", "lua"} {
+		if err := os.MkdirAll(filepath.Join(root, dir), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "colors", "fixture.vim"), []byte("lua require('uat')\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+func TestNeovimCacheHitAndInvalidation(t *testing.T) {
+	root := testPlugin(t)
+	module := filepath.Join(root, "lua", "uat.lua")
+	write := func(color string) {
+		t.Helper()
+		if err := os.WriteFile(module, []byte("vim.api.nvim_set_hl(0,'Normal',{fg='#"+color+"'})"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("ABCDEF")
+	const name = "nvim:fixture"
+	first, err := loadNeovim(root, name, false)
+	if err != nil || first.Foreground != "38;2;171;205;239" {
+		t.Fatal(err, first.Foreground)
+	}
+	dir, err := cacheDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "fixture"+cacheSuffix)
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Run("without-editor", func(t *testing.T) {
+		t.Setenv("PATH", t.TempDir())
+		if pal, err := loadNeovim(root, name, false); err != nil || pal != first {
+			t.Fatal("missed cache", err)
+		}
+		if _, err := loadNeovim(root, name, true); err == nil {
+			t.Fatal("force should need nvim")
+		}
+		write("123456")
+		if _, err := loadNeovim(root, name, false); err == nil {
+			t.Fatal("used stale cache")
+		}
+	})
+	if after, err := os.ReadFile(path); err != nil || string(after) != string(before) {
+		t.Fatal("failed import clobbered good cache")
+	}
+	next, err := loadNeovim(root, name, false)
+	if err != nil || next.Foreground != "38;2;18;52;86" {
+		t.Fatal(next.Foreground, err)
+	}
+	if err := os.WriteFile(path, []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := loadNeovim(root, name, false); err != nil || got != next {
+		t.Fatal("failed to recover cache", err)
+	}
+}
