@@ -72,6 +72,9 @@ func run(args []string, in *os.File, out, stderr io.Writer) (exitCode int) {
 			fmt.Fprintln(stderr, "Themes:", clean(err.Error()))
 		}
 	}
+	if len(args) > 0 && args[0] == "theme" {
+		return runTheme(args[1:], out, stderr)
+	}
 	manageModels := len(args) > 0 && args[0] == "model"
 	if manageModels {
 		args = args[1:]
@@ -118,7 +121,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) (exitCode int) {
 	flags.BoolVar(&showVersion, "version", false, "print version and exit")
 	flags.BoolVar(&showVersion, "v", false, "print version and exit (shorthand)")
 	flags.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: hoshi [options] [--] [@files...] [messages...] | hoshi model [options] | hoshi auth codex|xai login|status|logout | hoshi update")
+		fmt.Fprintln(stderr, "Usage: hoshi [options] [--] [@files...] [messages...] | hoshi theme list | hoshi model [options] | hoshi auth codex|xai login|status|logout | hoshi update")
 		flags.PrintDefaults()
 	}
 	positionals, err := parseStartupFlags(flags, args)

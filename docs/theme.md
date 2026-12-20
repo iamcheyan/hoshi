@@ -134,3 +134,7 @@ bash scripts/hoshi-omarchy-theme
 ```
 
 Select `/theme nvim` in Hoshi. The hook starts headless Neovim from your home directory with your normal configuration and a 20-second timeout. Use it only if that configuration loads your desired colorscheme in headless mode. It does not install Neovim plugins. The script ignores the desktop theme slug because plugin names and colorscheme IDs can differ. To disable it, move `~/.config/omarchy/hooks/theme-set.d/hoshi-omarchy-theme` out of the hook directory.
+
+## Discover installed Neovim themes
+
+Run `hoshi theme list` or filter with `hoshi theme list --source nvim` (also `builtin` or `custom`). Discovery reads filenames without starting Neovim. It checks the user's Neovim colors directory, Lazy.nvim plugins under the Neovim data directory, site colors and native pack start/opt packages. Standard XDG paths and single-component NVIM_APPNAME values are supported. The first matching root wins, with plugins sorted by directory name. Lua and Vimscript files sharing a name appear once. A candidate may require additional dependencies to load.
