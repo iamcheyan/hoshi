@@ -138,3 +138,7 @@ Select `/theme nvim` in Hoshi. The hook starts headless Neovim from your home di
 ## Discover installed Neovim themes
 
 Run `hoshi theme list` or filter with `hoshi theme list --source nvim` (also `builtin` or `custom`). Discovery reads filenames without starting Neovim. It checks the user's Neovim colors directory, Lazy.nvim plugins under the Neovim data directory, site colors and native pack start/opt packages. Standard XDG paths and single-component NVIM_APPNAME values are supported. The first matching root wins, with plugins sorted by directory name. Lua and Vimscript files sharing a name appear once. A candidate may require additional dependencies to load.
+
+Select `nvim:retro-82` in **Space u t**, run `:theme nvim:retro-82` in NORMAL, or start with `hoshi --theme nvim:retro-82`. You can also use `{"hoshi":{"ui":{"theme":"nvim:retro-82"}}}` in your user settings. The prefix distinguishes installed themes from built-in `blue` and manually exported JSON files. The name after the prefix is case-sensitive. Hoshi remembers the selection independently of your current editor theme.
+
+Only choose plugins you trust. Import runs the selected scheme as your user in a clean headless Neovim process with a five-second timeout. It does not load your init.lua or initiate continuous synchronization. Project .pi/settings.json cannot request a plugin import. If your theme requires other plugins or personal overrides, use the manual snapshot workflow above. A failed interactive import leaves the active selection intact.

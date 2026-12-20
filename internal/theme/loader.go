@@ -123,10 +123,13 @@ func publish(dir string, entries []os.DirEntry, reload bool) error {
 				next[name] = old
 			}
 		}
-		if t, ok := next[current.Name]; ok {
-			current = t
-		} else {
-			current = Default()
+		// Imported palettes are independent of the JSON directory.
+		if Source(current.Name) != "nvim" {
+			if t, ok := next[current.Name]; ok {
+				current = t
+			} else {
+				current = Default()
+			}
 		}
 	}
 	catalog = next
