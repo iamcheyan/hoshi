@@ -802,15 +802,8 @@ func TestChatWindowRelativeNumbersUseOneBasedCurrentLineAndTildeFillers(t *testi
 	if len(rows) == 0 || !strings.HasPrefix(ansi.Strip(rows[0]), " 1 new session") {
 		t.Fatalf("initial line should start at 1: %#v", rows)
 	}
-	foundTilde := false
-	for _, row := range rows[1:] {
-		if strings.Contains(ansi.Strip(row), "~") {
-			foundTilde = true
-			break
-		}
-	}
-	if !foundTilde {
-		t.Fatalf("blank rows lack Neovim-style tilde markers: %#v", rows)
+	if !strings.Contains(ansi.Strip(rows[1]), " ~ ") {
+		t.Fatalf("blank line marker should stay in gutter: %#v", rows)
 	}
 }
 

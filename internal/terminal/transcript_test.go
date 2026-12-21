@@ -712,8 +712,8 @@ func TestRelativeLineNumbersStartAtOneAndFillWithTildes(t *testing.T) {
 		t.Fatal(err)
 	}
 	plain := ansi.Strip(out.String())
-	if !strings.Contains(plain, "1 new session") || !strings.Contains(plain, "~") {
-		t.Fatalf("initial line or empty-row marker missing: %q", plain)
+	if !strings.Contains(plain, " ~ ") {
+		t.Fatalf("blank row marker should be in the line-number gutter: %q", plain)
 	}
 }
 

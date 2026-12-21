@@ -613,7 +613,7 @@ redraw:
 		}
 		if gutterWidth > 0 {
 			for i := min(len(v.rows)-v.top, visible); i < visible; i++ {
-				lines[i] = strings.Repeat(" ", gutterWidth) + "~"
+				lines[i] = renderLineNumberMarker("~", gutterWidth, e.Color)
 			}
 		}
 		var badges []CornerBadge

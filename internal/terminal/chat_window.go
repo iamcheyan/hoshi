@@ -1642,7 +1642,7 @@ func (v *ChatWindow) paintLocked() error {
 			rows[i] = gutter + rows[i]
 		}
 		for i := populated; i < height; i++ {
-			rows[i] = strings.Repeat(" ", gutterWidth) + "~"
+			rows[i] = renderLineNumberMarker("~", gutterWidth, v.Color)
 		}
 	}
 	if v.CornerBadges != nil && !v.selecting {
