@@ -847,6 +847,34 @@ func TestChatWindowRelativeNumbersUseOneBasedCurrentLineAndTildeFillers(t *testi
 	}
 }
 
+func TestChatColoredScrollFrameRestoresBackgroundAfterGutter(t *testing.T) {
+	theme.SetTheme(theme.Blue())
+	t.Cleanup(func() { theme.Set("default") })
+	var out bytes.Buffer
+	v := NewChatWindow(&out, func() (int, int, int) { return 40, 2, 6 })
+	v.Color = true
+	v.ShowScrollbar = true
+	v.RelativeLineNumbers = func() bool { return true }
+	for i := 1; i <= 12; i++ {
+		_, _ = v.Write([]byte(fmt.Sprintf("line %02d\n", i)))
+	}
+	v.SaveTranscriptCursor(36, 9, 0)
+	out.Reset()
+	v.SetTranscriptTop(7, 40)
+	frame := out.String()
+	gutter := renderRelativeLineNumber(7, 9, 3, true)
+	fg, bg := documentColors(theme.Current(), true)
+	want := string(restoreDocumentColors(nil, []byte(gutter), fg, bg)) + "line 08"
+	if !strings.Contains(frame, want) || !strings.Contains(frame, "\x1b[?2026h") || strings.Contains(frame, "\x1b[2J") {
+		t.Fatalf("colored scroll frame lost its background or cleared the screen: %q", frame)
+	}
+	out.Reset()
+	v.Paint(false)
+	if out.Len() != 0 {
+		t.Fatalf("unchanged frame was repainted: %q", out.String())
+	}
+}
+
 func TestChatWindowKeepsRelativeLineNumbersAndScrollbarInInsertMode(t *testing.T) {
 	var out bytes.Buffer
 	v := NewChatWindow(&out, func() (int, int, int) { return 40, 2, 6 })

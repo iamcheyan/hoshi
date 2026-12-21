@@ -431,7 +431,7 @@ func TestReaderOnlyPaintsReservedBody(t *testing.T) {
 	if !strings.Contains(frame, "\x1b[24;1H -- READ -- ") {
 		t.Fatal("reading mode badge missing from bottom left")
 	}
-	if !strings.Contains(frame, "\x1b[2;1H\x1b[0mone") {
+	if !strings.Contains(frame, "\x1b[2;1H\x1b[0m"+themeBackgroundSeq()+"one") {
 		t.Fatalf("reader did not paint in reserved body: %q", frame)
 	}
 }
@@ -767,6 +767,21 @@ func TestReaderKeepsExistingAlternateScreen(t *testing.T) {
 	}
 }
 
+func TestPlainTranscriptScrollPaintsBeforeClear(t *testing.T) {
+	ed, out := withKeys(t, "Kq")
+	ed.Color = false
+	ed.HideScrollbar = true
+	ed.BrowserPolicy = loadBrowserPolicy(t)
+	ed.Transcript = func(int) string { return "wide 界\n" + strings.Repeat("short\n", 30) }
+	if err := ed.browseTranscript(-1); err != nil {
+		t.Fatal(err)
+	}
+	frame := out.String()
+	if !strings.Contains(frame, "\x1b7wide 界\x1b8\x1b[7C\x1b[K") || strings.Contains(frame, "\x1b[1;1H\x1b[2K") || !strings.Contains(frame, "\x1b[?2026h") {
+		t.Fatalf("plain scrolling frame did not paint before clearing: %q", frame)
+	}
+}
+
 func TestTranscriptPreservesStylesAndFooter(t *testing.T) {
 	const styled = "\x1b[38;5;221m中文标题\x1b[0m"
 	rows := transcriptRows(styled, 4)
@@ -782,7 +797,7 @@ func TestTranscriptPreservesStylesAndFooter(t *testing.T) {
 		t.Fatal(err)
 	}
 	frame := out.String()
-	if !strings.Contains(frame, styled) || strings.Count(frame, "\x1b[24;1H\x1b[2KModel and usage") != 1 || strings.Contains(frame, "\x1b[7m") ||
+	if !strings.Contains(frame, styled) || strings.Count(frame, "\x1b[24;1H\x1b7Model and usage\x1b8\x1b[15C\x1b[K") != 1 || strings.Contains(frame, "\x1b[7m") ||
 		strings.Contains(frame, "‹ ") || strings.Contains(frame, "\x1b[?1049lq") ||
 		!strings.HasPrefix(frame, "\x1b[?25l\x1b[?1049h\x1b[?25l") ||
 		strings.Contains(frame, "\x1b[2J") ||

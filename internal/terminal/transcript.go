@@ -723,20 +723,20 @@ redraw:
 			if previousTop != topRows || len(previous) != len(lines) || previous[i] != line {
 				if e.InAltScreen {
 					fmt.Fprintf(&frame, "\x1b[%d;1H\x1b[0m", topRows+i+1)
-					background := themeBackgroundSeq()
+					fg, bg := documentColors(theme.Current(), true)
 					if e.Color && readOnlyComposer && i >= bodyRows-composerHeight && i < bodyRows {
-						bg := theme.Current().ComposerBG
+						composerBG := theme.Current().ComposerBG
 						if composerFocused {
-							bg = theme.Current().ComposerFocusBG
+							composerBG = theme.Current().ComposerFocusBG
 						}
-						if bg != "" {
-							background = "\x1b[" + bg + "m"
-							frame.WriteString(background)
+						if composerBG != "" {
+							fg, bg = "", composerBG
 						}
 					}
-					writeVisibleRow(&frame, line, w, background)
+					writeVisibleRow(&frame, line, w, fg, bg)
 				} else {
-					fmt.Fprintf(&frame, "\x1b[%d;1H\x1b[2K%s", topRows+i+1, line)
+					fmt.Fprintf(&frame, "\x1b[%d;1H", topRows+i+1)
+					writePlainVisibleRow(&frame, line, w)
 				}
 			}
 		}

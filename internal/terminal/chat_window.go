@@ -1697,10 +1697,11 @@ func (v *ChatWindow) paintLocked() error {
 	for i, row := range rows {
 		if v.lastTop != top || v.lastWidth != width || len(v.previous) != height || v.previous[i] != row {
 			fmt.Fprintf(&frame, "\x1b[%d;1H\x1b[0m%s", top+i, themeBackgroundSeq())
+			fg, bg := documentColors(theme.Current(), true)
 			if fullWidthRow {
-				writeVisibleRow(&frame, row, width, themeBackgroundSeq())
+				writeVisibleRow(&frame, row, width, fg, bg)
 			} else {
-				writeVisibleRow(&frame, ansi.Truncate(row, width-1, ""), width, themeBackgroundSeq())
+				writeVisibleRow(&frame, ansi.Truncate(row, width-1, ""), width, fg, bg)
 			}
 		}
 	}
