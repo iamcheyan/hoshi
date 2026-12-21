@@ -80,7 +80,7 @@ func TestTabLeaderMenuPTY(t *testing.T) {
 	p.keys("Escape")
 	p.waitText("leader-draft-text")
 	p.keys("Space")
-	draftCard := waitCard("×r")
+	draftCard := waitCard("×  r")
 	if got := card(draftCard); got != mainCard {
 		t.Fatalf("draft menu differs from ordinary menu:\n%s\nwant:\n%s", got, mainCard)
 	}
@@ -99,7 +99,7 @@ func TestTabLeaderMenuPTY(t *testing.T) {
 		t.Fatalf("no foreground color for %q", text)
 		return nil
 	}
-	if got := colorFor("×r"); got != ansi.BrightBlack || colorFor("Open a new tab") == got {
+	if got := colorFor("×  r"); got != ansi.BrightBlack || colorFor("Open a new tab") == got {
 		t.Fatalf("disabled row has foreground %v, want gray distinct from enabled commands", got)
 	}
 
@@ -111,11 +111,11 @@ func TestTabLeaderMenuPTY(t *testing.T) {
 		t.Fatalf("draft branches differ from ordinary branches:\n%s\nwant:\n%s", got, mainBranches)
 	}
 	p.keys("t", "Enter", "Down")
-	p.waitText("›×f")
+	p.waitText("›×  f")
 	p.keys("Escape")
 	p.waitText("SPC · Commands")
 	p.keys("Tab")
-	p.waitText("×D")
+	p.waitText("×  D")
 	// Check the model before the list replaces the entire terminal body.
 	p.keys("D")
 	p.waitText("draft-fixture")

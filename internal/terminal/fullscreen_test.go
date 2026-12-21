@@ -12,6 +12,17 @@ import (
 	"github.com/iamcheyan/hoshi/internal/theme"
 )
 
+func TestWriteSynchronizedFrameKeepsVisibilityChangesInsideOneFrame(t *testing.T) {
+	var out bytes.Buffer
+	frame := "\x1b[?25l\x1b[1;1Hupdated row\x1b[?25h"
+	if err := writeSynchronizedFrame(&out, frame); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := out.String(), "\x1b[?2026h"+frame+"\x1b[?2026l"; got != want {
+		t.Fatalf("frame was not emitted atomically: %q", got)
+	}
+}
+
 func TestReserveKeepsComposerAndBodySeparate(t *testing.T) {
 	var out bytes.Buffer
 	a := bottomAnchor{}

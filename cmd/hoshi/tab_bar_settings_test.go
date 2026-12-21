@@ -1,6 +1,31 @@
 package main
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
+
+func TestSetCommandNamesTheRelativeNumberAction(t *testing.T) {
+	for _, tc := range []struct{ lang, want string }{
+		{"zh", "切换相对行号显示"},
+		{"en", "Toggle relative line numbers"},
+		{"ja", "相対行番号の表示を切り替え"},
+	} {
+		a := &app{lang: tc.lang}
+		found := false
+		for _, command := range a.commandCatalog(false, false, false) {
+			if command.name == "/set" {
+				found = true
+				if !strings.Contains(command.desc, tc.want) {
+					t.Fatalf("%s /set description = %q", tc.lang, command.desc)
+				}
+			}
+		}
+		if !found {
+			t.Fatalf("%s /set command missing", tc.lang)
+		}
+	}
+}
 
 func TestTabBarSettingOffersModes(t *testing.T) {
 	a := &app{lang: "en"}
