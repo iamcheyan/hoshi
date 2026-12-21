@@ -179,11 +179,11 @@ func TestTabThemeAcrossProcesses(t *testing.T) {
 	keys("Enter")
 	wait(func(s string) bool { return strings.Contains(s, "Color theme: blue") })
 	keys("M-Left")
-	// Blue's composer background is distinct from the default; ANSI output from
-	// tmux exposes the actual rendered child screen, not merely the host bar.
+	// Blue's session background differs from default; inspect the child screen,
+	// not merely the host tab bar, to verify the theme crossed processes.
 	wait(func(s string) bool {
 		_, body, _ := strings.Cut(s, "\n")
-		return strings.Contains(body, "48;2;0;35;125") || strings.Contains(body, "48;2;0;95;175")
+		return strings.Contains(body, "48;2;0;0;135") || strings.Contains(body, "48;2;0;95;175")
 	})
 	keys("i")
 	keys("-l", "long-running-task")
@@ -199,7 +199,7 @@ func TestTabThemeAcrossProcesses(t *testing.T) {
 	keys("M-Right")
 	wait(func(s string) bool {
 		_, body, _ := strings.Cut(s, "\n")
-		return strings.Contains(body, "Ask a question") && strings.Contains(body, "48;2;0;35;125")
+		return strings.Contains(body, "Ask a question") && strings.Contains(body, "48;2;0;0;135")
 	})
 	keys("-l", ":theme default")
 	keys("Enter")
@@ -207,12 +207,12 @@ func TestTabThemeAcrossProcesses(t *testing.T) {
 	keys("M-Left")
 	checkDefaultColors(wait(func(s string) bool {
 		_, body, _ := strings.Cut(s, "\n")
-		return strings.Contains(body, "48;2;32;32;32") && strings.Contains(body, "Generating")
+		return strings.Contains(body, "48;2;0;0;0") && strings.Contains(body, "Generating")
 	}), "Main", "New")
 	keys("M-Right")
 	checkDefaultColors(wait(func(s string) bool {
 		_, body, _ := strings.Cut(s, "\n")
-		return strings.Contains(body, "48;2;32;32;32") && strings.Contains(body, "Ask a question")
+		return strings.Contains(body, "48;2;0;0;0") && strings.Contains(body, "Ask a question")
 	}), "New", "Main")
 	keys("-l", ":theme blue")
 	keys("Enter")
@@ -220,7 +220,7 @@ func TestTabThemeAcrossProcesses(t *testing.T) {
 	keys("M-Left")
 	wait(func(s string) bool {
 		_, body, _ := strings.Cut(s, "\n")
-		return strings.Contains(body, "Generating") && (strings.Contains(body, "48;2;0;35;125") || strings.Contains(body, "48;2;0;95;175"))
+		return strings.Contains(body, "Generating") && (strings.Contains(body, "48;2;0;0;135") || strings.Contains(body, "48;2;0;95;175"))
 	})
 	select {
 	case body := <-started:
