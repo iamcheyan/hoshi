@@ -791,6 +791,46 @@ func TestChatWindowScrollbarVisibilityChangesContentWidth(t *testing.T) {
 	}
 }
 
+func TestChatWindowGutterUsesWrappedDocumentRows(t *testing.T) {
+	var out bytes.Buffer
+	v := NewChatWindow(&out, func() (int, int, int) { return 40, 1, 5 })
+	v.RelativeLineNumbers = func() bool { return true }
+	v.WriteBlock(func(width int) []string {
+		if width >= 37 {
+			return strings.Split(strings.TrimSuffix(strings.Repeat("x\n", 100), "\n"), "\n")
+		}
+		return strings.Split(strings.TrimSuffix(strings.Repeat("x\n", 101), "\n"), "\n")
+	})
+	width, gutter, _ := v.chromeLocked(40, 5)
+	if width != 36 || gutter != 4 {
+		t.Fatalf("width=%d gutter=%d", width, gutter)
+	}
+}
+
+func TestChatWindowGutterIgnoresTrailingSeparator(t *testing.T) {
+	v := NewChatWindow(io.Discard, func() (int, int, int) { return 40, 1, 5 })
+	v.RelativeLineNumbers = func() bool { return true }
+	_, _ = v.Write([]byte(strings.Repeat("x\n", 99)))
+	v.EnsureBlankLine()
+	width, gutter, _ := v.chromeLocked(40, 5)
+	readerWidth, readerGutter := relativeContentWidth(40, func(w int) int { return len(transcriptRows(v.Transcript(w), w)) })
+	if width != readerWidth || gutter != readerGutter || gutter != 3 {
+		t.Fatalf("chat=(%d,%d) reader=(%d,%d)", width, gutter, readerWidth, readerGutter)
+	}
+}
+
+func TestChatEntryCachesGutterProbeWidths(t *testing.T) {
+	calls := 0
+	e := chatEntry{render: func(width int) []string { calls++; return []string{fmt.Sprint(width)} }}
+	for i := 0; i < 5; i++ {
+		e.wrapped(37)
+		e.wrapped(36)
+	}
+	if calls != 2 {
+		t.Fatalf("rendered %d times, want once per width", calls)
+	}
+}
+
 func TestChatWindowRelativeNumbersUseOneBasedCurrentLineAndTildeFillers(t *testing.T) {
 	var out bytes.Buffer
 	v := NewChatWindow(&out, func() (int, int, int) { return 40, 2, 6 })

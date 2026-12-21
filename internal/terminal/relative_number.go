@@ -15,7 +15,22 @@ func relativeLineNumberLabel(row, cursor int) string {
 }
 
 func relativeGutterWidth(rows int) int {
-	return min(6, len(strconv.Itoa(max(1, rows-1)))+1)
+	return max(2, len(strconv.Itoa(max(1, rows)))) + 1
+}
+
+// Resolve wrapping and gutter width together. Only grow the gutter during a
+// pass: even a renderer whose row count is not monotonic then terminates with
+// enough room for every label at the chosen width.
+func relativeContentWidth(width int, countRows func(int) int) (int, int) {
+	gutter := relativeGutterWidth(0)
+	for {
+		content := max(1, width-gutter)
+		needed := relativeGutterWidth(countRows(content))
+		if needed <= gutter {
+			return content, gutter
+		}
+		gutter = needed
+	}
 }
 
 func renderRelativeLineNumber(row, cursor, width int, color bool) string {

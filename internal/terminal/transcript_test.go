@@ -701,6 +701,27 @@ func TestRelativeNumberGutterRendersNeovimStyleDistanceAndCurrentLine(t *testing
 	}
 }
 
+func TestReaderGutterStableAcross99And100(t *testing.T) {
+	ed, out := withKeys(t, "kq")
+	ed.InAltScreen = true
+	ed.ModalEditing = true
+	ed.RelativeLineNumbers = true
+	ed.BrowserPolicy = loadBrowserPolicy(t)
+	var lines []string
+	for i := 1; i <= 100; i++ {
+		lines = append(lines, fmt.Sprintf("line %03d", i))
+	}
+	ed.Transcript = func(int) string { return strings.Join(lines, "\n") }
+	if err := ed.browseTranscript(-1); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"100 line 100", " 99 line 099", "  1 line 100"} {
+		if !strings.Contains(ansi.Strip(out.String()), want) {
+			t.Errorf("missing %q in output", want)
+		}
+	}
+}
+
 func TestRelativeLineNumbersStartAtOneAndFillWithTildes(t *testing.T) {
 	ed, out := withKeys(t, "q")
 	ed.InAltScreen = true

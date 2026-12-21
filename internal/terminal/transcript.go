@@ -429,6 +429,9 @@ func (e *Editor) browseTranscriptUntil(fd int, pause <-chan BusyPause, stop <-ch
 	}
 	viewState = &v
 	var width, previousTop int
+	var gutterRows map[int][]string
+	var gutterSource *string
+	var gutterSourceWidth int
 	var previous []string
 	var scrollbarActive, scrollbarDragging bool
 	var scrollbarGrab int
@@ -508,19 +511,46 @@ redraw:
 		}
 		contentWidth := w
 		gutterWidth := 0
-		if e.RelativeLineNumbers && w >= 20 {
-			gutterWidth = relativeGutterWidth(height)
-			contentWidth -= gutterWidth
-		}
 		if !e.HideScrollbar && w >= 8 {
 			contentWidth-- // Reserve the last column for the transcript scrollbar.
+		}
+		if e.RelativeLineNumbers && w >= 20 {
+			var source *string
+			if len(v.rows) > 0 {
+				source = &v.rows[0]
+			}
+			if gutterSource != source || gutterSourceWidth != width {
+				gutterRows = nil
+				gutterSource, gutterSourceWidth = source, width
+			}
+			if gutterRows == nil {
+				gutterRows = make(map[int][]string)
+				if source != nil {
+					gutterRows[width] = v.rows
+				}
+			}
+			contentWidth, gutterWidth = relativeContentWidth(contentWidth, func(w int) int {
+				rows, ok := gutterRows[w]
+				if !ok {
+					rows = e.transcriptRows(w)
+					gutterRows[w] = rows
+				}
+				return len(rows)
+			})
 		}
 		if width != contentWidth {
 			previous = nil
 			width = contentWidth
 			readerWidth = width
 			previousRows := len(v.rows)
-			v.rows = e.transcriptRows(width)
+			if rows, ok := gutterRows[width]; ok && e.RelativeLineNumbers {
+				v.rows = rows
+			} else {
+				v.rows = e.transcriptRows(width)
+			}
+			if len(v.rows) > 0 {
+				gutterSource, gutterSourceWidth = &v.rows[0], width
+			}
 			v.messageSpans = transcriptMessageSpans(v.rows)
 			if v.row < 0 {
 				if e.ModalEditing && len(v.rows) == 1 && strings.TrimSpace(ansi.Strip(v.rows[0])) == "" {
@@ -805,9 +835,12 @@ redraw:
 						// A standalone reader has no composer callback to consume
 						// control events. Its previous frame may have been cleared.
 						previous = nil
+						gutterRows = nil
 						continue redraw
 					}
 					rows := e.transcriptRows(width)
+					// A different width may change even when these rows do not.
+					gutterRows = nil
 					if !slices.Equal(rows, v.rows) {
 						previousRows := len(v.rows)
 						v.rows = rows

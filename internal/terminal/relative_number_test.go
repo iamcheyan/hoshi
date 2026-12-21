@@ -6,6 +6,37 @@ import (
 	"testing"
 )
 
+func TestRelativeContentWidthConvergesAfterWrapping(t *testing.T) {
+	var widths []int
+	content, gutter := relativeContentWidth(39, func(width int) int {
+		widths = append(widths, width)
+		if width == 36 {
+			return 100
+		}
+		return 101
+	})
+	if content != 35 || gutter != 4 || len(widths) != 2 {
+		t.Fatalf("content=%d gutter=%d passes=%v", content, gutter, widths)
+	}
+	if got := renderRelativeLineNumber(999999, 999999, relativeGutterWidth(1000000), false); got != "1000000 " {
+		t.Fatalf("large current line truncated: %q", got)
+	}
+}
+
+func TestReaderReusesGutterProbeRowsOnRedraw(t *testing.T) {
+	ed, _ := withKeys(t, "jjjjq")
+	ed.InAltScreen, ed.ModalEditing, ed.RelativeLineNumbers = true, true, true
+	ed.BrowserPolicy = loadBrowserPolicy(t)
+	calls := 0
+	ed.Transcript = func(int) string { calls++; return strings.Repeat("line\n", 150) }
+	if err := ed.browseTranscript(-1); err != nil {
+		t.Fatal(err)
+	}
+	if calls > 3 {
+		t.Fatalf("transcript wrapped %d times for unchanged redraws", calls)
+	}
+}
+
 func TestRelativeGutterUsesThemeAndRightAlignedCell(t *testing.T) {
 	plain := renderRelativeLineNumber(3, 1, 3, false)
 	if plain != " 2 " {
