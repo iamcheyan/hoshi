@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"errors"
+	"log"
 	"math"
 	"os"
 	"path/filepath"
@@ -306,6 +307,29 @@ func TestBedrockSDKConfiguration(t *testing.T) {
 		if endpointErr != nil || strings.Contains(endpoint.URI.String(), "example.invalid") || opts.Region != tc.want || opts.BaseEndpoint != nil || opts.Retryer.MaxAttempts() != 1 || opts.AppID != "" || !loggerOK || !tracerOK || !metricsOK {
 			t.Fatal("SDK did not honor region, endpoint, retry, or privacy settings")
 		}
+	}
+}
+
+func TestBedrockValidationDiagnosticLog(t *testing.T) {
+	previous := log.Writer()
+	var out strings.Builder
+	log.SetOutput(&out)
+	t.Cleanup(func() { log.SetOutput(previous) })
+	err := &types.ValidationException{Message: aws.String("maxTokens is outside the supported range")}
+	logBedrockDiagnostic(err, "us-west-2", "fixture-model")
+	got := out.String()
+	for _, want := range []string{"ValidationException", "us-west-2", "fixture-model", "maxTokens is outside the supported range"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("diagnostic log missing %q: %q", want, got)
+		}
+	}
+	if strings.Contains(got, "secret prompt") {
+		t.Fatalf("diagnostic log contains request content: %q", got)
+	}
+	out.Reset()
+	logBedrockDiagnostic(errors.New("unrelated failure"), "us-west-2", "fixture-model")
+	if out.Len() != 0 {
+		t.Fatalf("non-validation error was logged as a diagnostic: %q", out.String())
 	}
 }
 

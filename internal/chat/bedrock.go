@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"log"
 	"maps"
 	"math"
 	"net"
@@ -341,10 +342,12 @@ func (b *Bedrock) sendOnce(ctx context.Context, req Request, onText func(string)
 	}
 	call, err := b.getClient(ctx)
 	if err != nil {
+		logBedrockDiagnostic(err, b.region, aws.ToString(input.ModelId))
 		return fail(bedrockError(err, len(req.Images) > 0))
 	}
 	stream, err := call(ctx, input)
 	if err != nil {
+		logBedrockDiagnostic(err, b.region, aws.ToString(input.ModelId))
 		return fail(bedrockError(err, len(req.Images) > 0))
 	}
 	if stream == nil || stream.Reader == nil {
@@ -364,6 +367,7 @@ func (b *Bedrock) sendOnce(ctx context.Context, req Request, onText func(string)
 		case event, ok := <-events:
 			if !ok {
 				if err := stream.Err(); err != nil {
+					logBedrockDiagnostic(err, b.region, aws.ToString(input.ModelId))
 					return fail(bedrockError(err, len(req.Images) > 0))
 				}
 				if reason == types.StopReasonToolUse && toolsEnabled && len(reply.toolOrder) > 0 {
@@ -468,6 +472,20 @@ func bedrockStop(reason types.StopReason) (string, error) {
 	default:
 		return "error", errBedrockIncomplete
 	}
+}
+
+func logBedrockDiagnostic(err error, region, model string) {
+	var api smithy.APIError
+	if !errors.As(err, &api) || !strings.EqualFold(api.ErrorCode(), "ValidationException") {
+		return
+	}
+	message := strings.TrimSpace(api.ErrorMessage())
+	if message == "" {
+		message = strings.TrimSpace(err.Error())
+	}
+	// Log only the service diagnostic and routing identifiers, never request text,
+	// images, credentials, or the full ConverseStream input.
+	log.Printf("Bedrock ValidationException (model=%q region=%q): %s", model, region, message)
 }
 
 var errAWSNoCredentials = errors.New("no usable AWS credentials; check your credential configuration or run aws sso login for SSO")
