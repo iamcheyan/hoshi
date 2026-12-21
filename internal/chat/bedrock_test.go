@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log"
 	"math"
+	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -19,6 +20,7 @@ import (
 	"github.com/aws/smithy-go/logging"
 	"github.com/aws/smithy-go/metrics"
 	"github.com/aws/smithy-go/tracing"
+	smithyhttp "github.com/aws/smithy-go/transport/http"
 
 	"github.com/iamcheyan/hoshi/internal/pimsg"
 )
@@ -316,9 +318,10 @@ func TestBedrockValidationDiagnosticLog(t *testing.T) {
 	log.SetOutput(&out)
 	t.Cleanup(func() { log.SetOutput(previous) })
 	err := &types.ValidationException{Message: aws.String("maxTokens is outside the supported range")}
-	logBedrockDiagnostic(err, "us-west-2", "fixture-model")
+	response := &smithyhttp.ResponseError{Response: &smithyhttp.Response{Response: &http.Response{StatusCode: http.StatusBadRequest, Header: http.Header{"X-Amzn-Requestid": []string{"request-123"}}}}, Err: err}
+	logBedrockDiagnostic(response, "converse_stream", "us-west-2", "fixture-model")
 	got := out.String()
-	for _, want := range []string{"ValidationException", "us-west-2", "fixture-model", "maxTokens is outside the supported range"} {
+	for _, want := range []string{"ValidationException", "phase=\"converse_stream\"", "us-west-2", "fixture-model", "status=400", "request_id=\"request-123\"", "maxTokens is outside the supported range"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("diagnostic log missing %q: %q", want, got)
 		}
@@ -327,7 +330,7 @@ func TestBedrockValidationDiagnosticLog(t *testing.T) {
 		t.Fatalf("diagnostic log contains request content: %q", got)
 	}
 	out.Reset()
-	logBedrockDiagnostic(errors.New("unrelated failure"), "us-west-2", "fixture-model")
+	logBedrockDiagnostic(errors.New("unrelated failure"), "converse_stream", "us-west-2", "fixture-model")
 	if out.Len() != 0 {
 		t.Fatalf("non-validation error was logged as a diagnostic: %q", out.String())
 	}
