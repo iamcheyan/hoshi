@@ -12,8 +12,8 @@ func TestRelativeGutterUsesThemeAndRightAlignedCell(t *testing.T) {
 		t.Fatalf("plain gutter=%q, want right-aligned relative 2", plain)
 	}
 	current := renderRelativeLineNumber(1, 1, 3, false)
-	if current != " 0 " {
-		t.Fatalf("current gutter=%q, want 0", current)
+	if current != " 2 " {
+		t.Fatalf("current gutter=%q, want one-based current line 2", current)
 	}
 }
 
@@ -62,12 +62,12 @@ func TestCountedNormalMotionMovesMultipleRows(t *testing.T) {
 	}
 }
 
-func TestRelativeLineNumberLabelUsesCursorZeroAndDistance(t *testing.T) {
+func TestRelativeLineNumberLabelUsesOneBasedCursorAndDistance(t *testing.T) {
 	for _, tc := range []struct {
 		row, cursor int
 		want        string
 	}{
-		{4, 4, "0"}, {2, 4, "2"}, {9, 4, "5"},
+		{4, 4, "5"}, {2, 4, "2"}, {9, 4, "5"}, {0, 0, "1"},
 	} {
 		if got := relativeLineNumberLabel(tc.row, tc.cursor); got != tc.want {
 			t.Fatalf("relativeLineNumberLabel(%d,%d)=%q, want %q", tc.row, tc.cursor, got, tc.want)

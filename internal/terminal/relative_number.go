@@ -9,7 +9,7 @@ import (
 
 func relativeLineNumberLabel(row, cursor int) string {
 	if row == cursor {
-		return "0"
+		return strconv.Itoa(row + 1)
 	}
 	return strconv.Itoa(abs(row - cursor))
 }

@@ -791,6 +791,29 @@ func TestChatWindowScrollbarVisibilityChangesContentWidth(t *testing.T) {
 	}
 }
 
+func TestChatWindowRelativeNumbersUseOneBasedCurrentLineAndTildeFillers(t *testing.T) {
+	var out bytes.Buffer
+	v := NewChatWindow(&out, func() (int, int, int) { return 40, 2, 6 })
+	v.RelativeLineNumbers = func() bool { return true }
+	v.ScreenHeight = func() int { return 20 }
+	_, _ = v.Write([]byte("new session"))
+	v.Paint(true)
+	rows := v.ScreenRows()
+	if len(rows) == 0 || !strings.HasPrefix(ansi.Strip(rows[0]), " 1 new session") {
+		t.Fatalf("initial line should start at 1: %#v", rows)
+	}
+	foundTilde := false
+	for _, row := range rows[1:] {
+		if strings.Contains(ansi.Strip(row), "~") {
+			foundTilde = true
+			break
+		}
+	}
+	if !foundTilde {
+		t.Fatalf("blank rows lack Neovim-style tilde markers: %#v", rows)
+	}
+}
+
 func TestChatWindowKeepsRelativeLineNumbersAndScrollbarInInsertMode(t *testing.T) {
 	var out bytes.Buffer
 	v := NewChatWindow(&out, func() (int, int, int) { return 40, 2, 6 })
@@ -810,7 +833,7 @@ func TestChatWindowKeepsRelativeLineNumbersAndScrollbarInInsertMode(t *testing.T
 		t.Fatalf("rows=%d, want 5: %#v", len(rows), rows)
 	}
 	// Top visible row is index 7 ("line 08"), cursor is index 9 ("line 10").
-	wantPrefixes := []string{" 2 line 08", " 1 line 09", " 0 line 10", " 1 line 11", " 2 line 12"}
+	wantPrefixes := []string{" 2 line 08", " 1 line 09", "10 line 10", " 1 line 11", " 2 line 12"}
 	hasThumb, hasTrack := false, false
 	for i, want := range wantPrefixes {
 		plain := ansi.Strip(rows[i])

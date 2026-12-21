@@ -738,7 +738,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) (exitCode int) {
 	a.editor.BusyRestore = a.restoreQueuedParts
 	a.editor.BusyPaste = a.paste
 	a.editor.BusyError = a.problem
-	a.editor.Placeholder = a.tr("输入问题或描述任务 ↵", "Ask a question or describe a task ↵", "質問またはタスクを入力 ↵")
+	a.editor.Placeholder = ""
 	a.editor.BusyPlaceholder = a.tr("正在生成 · Enter 插话 · Alt+Enter 后续 · Ctrl+C 清除草稿或中断", "Generating · Enter to steer · Alt+Enter for follow-up · Ctrl+C clears draft or interrupts", "生成中 · Enter で指示 · Alt+Enter でフォローアップ · Ctrl+C で下書き消去または中断")
 	a.editor.ImageLabel = func(img chat.Image) string {
 		name := img.Name
@@ -3203,6 +3203,11 @@ func (a *app) command(msg string) bool {
 		}
 		if err := a.prefs.UpdateRuntimePreferences(func(p *store.RuntimePreferences) error { p.RelativeNumber = &enabled; return nil }); err != nil {
 			a.problem(err)
+		}
+		if tabEnabled() {
+			if err := sendTabEvent(tabEvent{Action: "relative-number", Status: map[bool]string{true: "on", false: "off"}[enabled]}); err != nil {
+				a.problem(err)
+			}
 		}
 		a.line(a.tr("相对行号：", "Relative line numbers: ", "相対行番号：") + a.onOff(enabled))
 	case "/settings":

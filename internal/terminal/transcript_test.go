@@ -694,10 +694,26 @@ func TestRelativeNumberGutterRendersNeovimStyleDistanceAndCurrentLine(t *testing
 	if err := ed.browseTranscript(-1); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"2 one", "1 two", "0 three"} {
+	for _, want := range []string{"2 one", "1 two", "3 three"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("missing relative gutter row %q in %q", want, out.String())
 		}
+	}
+}
+
+func TestRelativeLineNumbersStartAtOneAndFillWithTildes(t *testing.T) {
+	ed, out := withKeys(t, "q")
+	ed.InAltScreen = true
+	ed.ModalEditing = true
+	ed.RelativeLineNumbers = true
+	ed.BrowserPolicy = loadBrowserPolicy(t)
+	ed.Transcript = func(int) string { return "new session" }
+	if err := ed.browseTranscript(-1); err != nil {
+		t.Fatal(err)
+	}
+	plain := ansi.Strip(out.String())
+	if !strings.Contains(plain, "1 new session") || !strings.Contains(plain, "~") {
+		t.Fatalf("initial line or empty-row marker missing: %q", plain)
 	}
 }
 

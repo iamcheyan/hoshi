@@ -162,14 +162,14 @@ func TestTabThemeAcrossProcesses(t *testing.T) {
 		checkCell("new-tab control", 99, 0, nil, barBG)
 		checkCell("empty document row", 70, 10, nil, black)
 	}
-	wait(func(s string) bool { return strings.Contains(s, "Ask a question") })
+	wait(func(s string) bool { return strings.Contains(s, "›") })
 	keys("i")
 	keys("-l", "palette-probe")
 	keys("Enter")
 	wait(func(s string) bool { return strings.Contains(s, "PALETTE-ANSWER") })
 	keys("M-n")
 	checkDefaultColors(wait(func(s string) bool {
-		return strings.Contains(s, "New") && strings.Contains(s, "Ask a question") && !strings.Contains(s, "PALETTE-ANSWER")
+		return strings.Contains(s, "New") && strings.Contains(s, "›") && !strings.Contains(s, "PALETTE-ANSWER")
 	}), "New", "Main")
 	keys("M-Left")
 	checkDefaultColors(wait(func(s string) bool { return strings.Contains(s, "PALETTE-ANSWER") }), "Main", "New")
@@ -199,7 +199,7 @@ func TestTabThemeAcrossProcesses(t *testing.T) {
 	keys("M-Right")
 	wait(func(s string) bool {
 		_, body, _ := strings.Cut(s, "\n")
-		return strings.Contains(body, "Ask a question") && strings.Contains(body, "48;2;0;0;135")
+		return strings.Contains(body, "›") && strings.Contains(body, "48;2;0;0;135")
 	})
 	keys("-l", ":theme default")
 	keys("Enter")
@@ -212,7 +212,7 @@ func TestTabThemeAcrossProcesses(t *testing.T) {
 	keys("M-Right")
 	checkDefaultColors(wait(func(s string) bool {
 		_, body, _ := strings.Cut(s, "\n")
-		return strings.Contains(body, "48;2;0;0;0") && strings.Contains(body, "Ask a question")
+		return strings.Contains(body, "48;2;0;0;0") && strings.Contains(body, "›")
 	}), "New", "Main")
 	keys("-l", ":theme blue")
 	keys("Enter")

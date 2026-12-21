@@ -112,7 +112,7 @@ func TestIndependentTabFrontendsPTY(t *testing.T) {
 	wait("first", "answer-first-parallel")
 	wait("second", "answer-second-parallel")
 	p.mustRun("send-keys", "-t", "first", "M-n")
-	wait("first", "Ask a question")
+	wait("first", "›")
 	if screen := wait("second", "answer-second-parallel"); strings.Contains(strings.SplitN(screen, "\n", 2)[0], "New") {
 		t.Fatal("new tab escaped its window")
 	}

@@ -141,11 +141,6 @@ func (s *screen) redraw(lead string, cells []cell, cursor int, label func(cell) 
 	}
 	control := s.composerControl(width)
 	textWidth := width
-	composerGutter := 0
-	if fullscreen && s.relativeLineNumbers && width >= 20 {
-		composerGutter = relativeGutterWidth(height)
-		textWidth -= composerGutter
-	}
 	if control != "" {
 		textWidth -= len(control) + 1
 	}
@@ -188,13 +183,6 @@ func (s *screen) redraw(lead string, cells []cell, cursor int, label func(cell) 
 	}
 	s.draftWidth = layoutWidth
 	rows, row, col := layout(lead, cells, cursor, layoutWidth, label)
-	if composerGutter > 0 {
-		prefix := strings.Repeat(" ", composerGutter)
-		for i := range rows {
-			rows[i] = prefix + rows[i]
-		}
-		col += composerGutter
-	}
 	if s.selectionEnd > s.selectionStart && s.selectionEnd <= len(cells) {
 		_, startRow, startCol := layout(lead, cells, s.selectionStart, layoutWidth, label)
 		_, endRow, endCol := layout(lead, cells, s.selectionEnd, layoutWidth, label)

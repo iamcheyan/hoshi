@@ -47,6 +47,7 @@ type tabController struct {
 	themeMu        sync.Mutex
 	themeVersion   uint64
 	themeName      string
+	relativeNumber bool
 	workers        sync.WaitGroup
 	closing        bool
 	state          *tabstate.Store
@@ -845,7 +846,7 @@ func runWindowTabs(a *app, args []string, in, out *os.File, diag *startupdiag.Lo
 		return err
 	}
 	token := hex.EncodeToString(tokenBytes)
-	c := &tabController{state: state, root: root, args: args, exe: exe, sessions: map[string]*tabs.Session{}, initializing: map[string]context.CancelFunc{}, messages: map[string]string{}, active: t.ID, width: 80, height: 23, ctx: ctx, addr: listener.Addr().String(), token: token, events: make(chan tabEvent, 128), sourceApp: a, startupLog: diag}
+	c := &tabController{state: state, root: root, args: args, exe: exe, sessions: map[string]*tabs.Session{}, initializing: map[string]context.CancelFunc{}, messages: map[string]string{}, active: t.ID, width: 80, height: 23, ctx: ctx, addr: listener.Addr().String(), token: token, events: make(chan tabEvent, 128), sourceApp: a, relativeNumber: a.cfg.RelativeNumber, startupLog: diag}
 	server := &http.Server{ReadHeaderTimeout: 3 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/theme" && r.Method == "GET" && r.Header.Get("Authorization") == "Bearer "+token {
 			c.writeTabTheme(w)
@@ -867,6 +868,18 @@ func runWindowTabs(a *app, args []string, in, out *os.File, diag *startupdiag.Lo
 		if ev.Action == "theme" {
 			if !c.setTabTheme(ev.Status) {
 				http.Error(w, "invalid", http.StatusBadRequest)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if ev.Action == "relative-number" {
+			if ev.Status != "on" && ev.Status != "off" {
+				http.Error(w, "invalid", http.StatusBadRequest)
+				return
+			}
+			if !c.setTabRelativeNumber(ev.Status == "on") {
+				http.Error(w, "invalid", http.StatusInternalServerError)
 				return
 			}
 			w.WriteHeader(http.StatusNoContent)

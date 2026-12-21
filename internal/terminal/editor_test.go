@@ -244,9 +244,6 @@ func TestComposerUsesRelativeNumberGutterOnlyWhenEnabled(t *testing.T) {
 				t.Fatal(err)
 			}
 			want := prompt + s.placeholder
-			if tc.gutter {
-				want = strings.Repeat(" ", relativeGutterWidth(24)) + want
-			}
 			if !strings.Contains(ansi.Strip(s.composerRows[0]), want) {
 				t.Fatalf("composer row = %q, want %q", ansi.Strip(s.composerRows[0]), want)
 			}

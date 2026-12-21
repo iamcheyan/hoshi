@@ -29,7 +29,7 @@ func TestTabLeaderMenuPTY(t *testing.T) {
 	defer backend.Close()
 	p := newDraftTabPTY(t, backend.URL)
 	p.start()
-	p.waitText("Ask a question")
+	p.waitText("›")
 
 	// Compare the terminal cells occupied by each card, excluding the content
 	// behind it. An unavailable row keeps the same slot and visible width.
@@ -70,7 +70,7 @@ func TestTabLeaderMenuPTY(t *testing.T) {
 	p.waitText("SPC Tab · Commands")
 	p.keys("n")
 	p.waitScreen("blank tab", func(s string) bool {
-		return strings.Contains(s, "New") && strings.Contains(s, "Ask a question") && !strings.Contains(s, "SPC")
+		return strings.Contains(s, "New") && strings.Contains(s, "›") && !strings.Contains(s, "SPC")
 	})
 
 	sessions := p.sessionPaths()
@@ -129,12 +129,12 @@ func TestTabLeaderMenuPTY(t *testing.T) {
 	})
 
 	for _, step := range []struct{ key, want string }{
-		{"f", "Ask a question"}, {"l", "leader-draft-text"},
-		{"[", "Ask a question"}, {"]", "leader-draft-text"},
+		{"f", "›"}, {"l", "leader-draft-text"},
+		{"[", "›"}, {"]", "leader-draft-text"},
 	} {
 		p.keys("Space", "Tab", step.key)
 		p.waitScreen("tab navigation "+step.key, func(s string) bool {
-			return strings.Contains(s, step.want) && (step.want != "Ask a question" || !strings.Contains(s, "leader-draft-text"))
+			return strings.Contains(s, step.want) && (step.want != "›" || !strings.Contains(s, "leader-draft-text"))
 		})
 	}
 
@@ -160,7 +160,7 @@ func TestTabLeaderMenuPTY(t *testing.T) {
 	p.keys("M-Left")
 	p.waitScreen("blue theme synchronized to ordinary tab", func(s string) bool {
 		capture := p.mustRun("capture-pane", "-p", "-e")
-		return strings.Contains(s, "Ask a question") && (strings.Contains(capture, "48;2;0;35;125") || strings.Contains(capture, "48;2;0;95;175"))
+		return strings.Contains(s, "›") && (strings.Contains(capture, "48;2;0;35;125") || strings.Contains(capture, "48;2;0;95;175"))
 	})
 	p.keys("Space", "u", "t")
 	p.waitText("Color theme · blue")

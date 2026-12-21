@@ -611,6 +611,11 @@ redraw:
 			}
 			lines[i] = row
 		}
+		if gutterWidth > 0 {
+			for i := min(len(v.rows)-v.top, visible); i < visible; i++ {
+				lines[i] = strings.Repeat(" ", gutterWidth) + "~"
+			}
+		}
 		var badges []CornerBadge
 		if v.newRowsBelow > 0 && !v.followLatest && e.TranscriptLiveHint != nil {
 			badges = append(badges, CornerBadge{

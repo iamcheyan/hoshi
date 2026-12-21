@@ -43,7 +43,7 @@ func TestSessionPTYComposerAboveStatus(t *testing.T) {
 		name, path, composer, status string
 	}{
 		{"pi-read-only", piPath, "Read-only: cannot modify Pi session", "no-model"},
-		{"hoshi", filepath.Join(work, "hoshi.jsonl"), "Ask a question or describe a task", "layout-fixture"},
+		{"hoshi", filepath.Join(work, "hoshi.jsonl"), "›", "layout-fixture"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			socket := filepath.Join(root, tc.name+".sock")
