@@ -52,6 +52,10 @@ type Completion struct {
 	Disabled bool
 }
 
+// ResetReadOnlyDraft discards the standalone reader draft when changing sessions.
+// Call only while the editor is not reading input.
+func (e *Editor) ResetReadOnlyDraft() { e.readOnlyDraft = draft{} }
+
 // Editor owns input buffering and in-memory text history between reads. Use it
 // serially, and do not read from its input elsewhere while editing.
 type Editor struct {
@@ -59,8 +63,9 @@ type Editor struct {
 	LiveTranscript bool
 	// ReadOnlyToolsExpanded controls tool detail in a standalone live reader.
 	ReadOnlyToolsExpanded bool
-	// ReadOnlyComposer displays an inert composer in a standalone live reader.
+	// ReadOnlyComposer enables the standalone reader composer and labels its badge.
 	ReadOnlyComposer string
+	readOnlyDraft    draft
 	// VimMode is retained for source compatibility; it does not enable browsing.
 	VimMode bool
 	// RelativeLineNumbers renders a Neovim-style distance gutter in the reader.

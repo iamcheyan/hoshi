@@ -2538,6 +2538,8 @@ func (a *app) browsePiSession(session store.Session) {
 		defer func() { a.editor.BrowserPolicy = nil }()
 	}
 	previous := a.session
+	a.editor.ResetReadOnlyDraft()
+	defer a.editor.ResetReadOnlyDraft()
 	a.session = session
 	for a.session.ExternalPi {
 		if !a.browseExternalPi() {
@@ -2553,17 +2555,16 @@ func (a *app) browsePiSession(session store.Session) {
 // Only external Pi readers follow changes; a busy Hoshi session is a snapshot.
 func (a *app) browseExternalPi() bool {
 	a.editor.LiveTranscript = a.session.ExternalPi
-	a.editor.ReadOnlyComposer = a.tr("只读，无法修改 Pi 会话 · Space 菜单选择 fork", "Read-only: cannot modify Pi session · Space menu to fork", "読み取り専用：Pi セッションは変更できません · Space メニューから fork")
+	a.editor.ReadOnlyComposer = a.tr("只读 · fork 后可修改", "Read-only · fork to edit", "読み取り専用 · fork して編集")
 	if !a.session.ExternalPi {
-		a.editor.ReadOnlyComposer = a.snapshotNotice()
+		a.editor.ReadOnlyComposer = a.tr("只读快照 · fork 后可修改", "Read-only snapshot · fork to edit", "読み取り専用スナップショット · fork して編集")
 	}
 	a.editor.ReaderCommand = ""
 	err := a.editor.BrowseTranscript(func(width int) string {
-		if !a.session.ExternalPi {
-			return a.snapshotNotice() + "\n\n" + a.browseTranscript(width)
+		if a.session.ExternalPi {
+			a.refreshExternalPi()
 		}
-		a.refreshExternalPi()
-		return a.tr("Pi 会话只读 · Space 菜单 fork · q 或 Ctrl+D 退出\n\n", "Pi session read-only · Space menu to fork · q or Ctrl+D to quit\n\n", "Pi セッションは読み取り専用 · Space メニューから fork · q または Ctrl+D で終了\n\n") + a.browseTranscript(width)
+		return a.browseTranscript(width)
 	})
 	a.editor.LiveTranscript = tabEnabled()
 	a.editor.ReadOnlyComposer = ""

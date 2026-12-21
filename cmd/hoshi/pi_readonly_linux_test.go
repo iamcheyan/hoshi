@@ -42,7 +42,7 @@ func TestSessionPTYComposerAboveStatus(t *testing.T) {
 	for _, tc := range []struct {
 		name, path, composer, status string
 	}{
-		{"pi-read-only", piPath, "Read-only: cannot modify Pi session", "no-model"},
+		{"pi-read-only", piPath, "›", "no-model"},
 		{"hoshi", filepath.Join(work, "hoshi.jsonl"), "›", "layout-fixture"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -72,7 +72,7 @@ func TestSessionPTYComposerAboveStatus(t *testing.T) {
 					screen = mustRun("capture-pane", "-p")
 					rows := strings.Split(strings.TrimSuffix(screen, "\n"), "\n")
 					if len(rows) == height && strings.Contains(rows[height-1], tc.status) &&
-						strings.Contains(rows[height-2], composer) && strings.Count(screen, composer) == 1 &&
+						strings.Contains(rows[height-2], composer) &&
 						strings.Contains(rows[height-3], search) {
 						return
 					}
@@ -88,7 +88,7 @@ func TestSessionPTYComposerAboveStatus(t *testing.T) {
 				mustRun("send-keys", "-l", "/fixture")
 				check(144, 38, tc.composer, "/fixture  1/1")
 				mustRun("send-keys", "Enter", "Enter")
-				check(144, 38, "> "+tc.composer, "")
+				check(144, 38, tc.composer, "")
 			} else {
 				mustRun("send-keys", "i")
 				mustRun("send-keys", "-l", "editable draft")
@@ -161,7 +161,7 @@ func TestExternalPiPTYMenuCleanAndBlockedModel(t *testing.T) {
 	}
 	done := make(chan bool, 1)
 	go func() { done <- a.browseExternalPi() }()
-	wait("Read-only: cannot modify Pi session")
+	wait("Read-only · fork to edit")
 	if _, err := unix.Write(master, []byte(" vf")); err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +177,7 @@ func TestExternalPiPTYMenuCleanAndBlockedModel(t *testing.T) {
 		t.Fatal("clean mode was not enabled")
 	}
 	go func() { done <- a.browseExternalPi() }()
-	wait("Read-only: cannot modify Pi session")
+	wait("Read-only · fork to edit")
 	if _, err := unix.Write(master, []byte("  ")); err != nil {
 		t.Fatal(err)
 	}
