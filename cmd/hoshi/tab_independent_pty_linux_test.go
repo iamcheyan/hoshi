@@ -64,6 +64,16 @@ func TestIndependentTabFrontendsPTY(t *testing.T) {
 		t.Fatalf("%s did not display %q:\n%s", name, text, screen)
 		return ""
 	}
+	waitExit := func(name string) {
+		t.Helper()
+		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(40 * time.Millisecond) {
+			if _, err := p.run("has-session", "-t", "="+name); err != nil {
+				return
+			}
+		}
+		screen, _ := p.run("capture-pane", "-p", "-t", "="+name)
+		t.Fatalf("%s did not exit after M-q:\n%s", name, screen)
+	}
 	start("first", 120, "first-model")
 	start("second", 68, "second-model")
 	first := wait("first", "first-model")
@@ -107,6 +117,10 @@ func TestIndependentTabFrontendsPTY(t *testing.T) {
 		t.Fatal("new tab escaped its window")
 	}
 	p.mustRun("send-keys", "-t", "first", "M-q")
+	waitExit("first")
 	wait("second", "answer-second-parallel")
 	p.mustRun("send-keys", "-t", "second", "M-q")
+	// The shell exits only after the host has waited for its tab children.
+	// Wait before t.TempDir cleanup so no host is still writing state.
+	waitExit("second")
 }
