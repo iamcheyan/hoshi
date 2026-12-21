@@ -40,16 +40,6 @@ type replyPreview struct {
 // showSpinner updates a single status line until the first response chunk
 // arrives. It returns a function that stops and clears the line.
 func (p *replyPreview) showSpinner(label string) func() {
-	return p.showSpinnerStyle(label, false)
-}
-
-// showXerjSpinner uses the same line as showSpinner and paints it magenta
-// so an index build or a local XERJ call is distinct from ordinary tools.
-func (p *replyPreview) showXerjSpinner(label string) func() {
-	return p.showSpinnerStyle(label, true)
-}
-
-func (p *replyPreview) showSpinnerStyle(label string, xerj bool) func() {
 	if p.out == nil {
 		return func() {}
 	}
@@ -79,7 +69,7 @@ func (p *replyPreview) showSpinnerStyle(label string, xerj bool) func() {
 			}
 			pal := theme.Current()
 			switch {
-			case p.color && (xerj || p.immediate):
+			case p.color && p.immediate:
 				fmt.Fprintf(p.out, "\r\x1b[2K\x1b["+pal.ToolAccent+"m%s\x1b[0m\x1b["+pal.Muted+"m%s\x1b[39m", glyph, strings.TrimPrefix(text, glyph))
 			case p.color:
 				fmt.Fprintf(p.out, "\r\x1b[2K\x1b["+pal.Muted+"m%s\x1b[39m", text)

@@ -28,7 +28,7 @@ type Theme struct {
 	Error       string
 	Warning     string
 
-	// Tool output: ordinary tool names and the XERJ/semantic-search accent.
+	// Tool output colors.
 	Tool       string
 	ToolAccent string
 

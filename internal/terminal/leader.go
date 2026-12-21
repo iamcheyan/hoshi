@@ -37,7 +37,7 @@ var leaderGroups = []leaderGroup{
 		{key: "t", name: "tree"}, {key: "f", name: "fork"}, {key: "c", name: "clone"}, {key: "o", name: "compact"},
 	}},
 	{"f", "󰒓", "Tools & services", "工具与服务", "ツールとサービス", []leaderBinding{
-		{key: "i", name: "index"}, {key: "p", name: "plugins"}, {key: "w", name: "web"}, {key: "m", name: "mcp"}, {key: "r", name: "reload"}, {key: "x", name: "xerj"},
+		{key: "i", name: "index"}, {key: "w", name: "web"}, {key: "m", name: "mcp"}, {key: "r", name: "reload"},
 	}},
 	{"u", "󰸉", "Display", "显示与外观", "表示", []leaderBinding{
 		{key: "s", name: "settings"},
@@ -88,7 +88,7 @@ func leaderKeyLabel(key string) string {
 var leaderIcons = map[string]string{
 	"history": "󰋚", "name": "󰓹", "rename": "󰑕", "delete": "󰆴", "export": "󰈙",
 	"tree": "󰙅", "fork": "󰐕", "clone": "󰆧", "compact": "󰁨",
-	"index": "󰍉", "plugins": "󰏗", "web": "󰖟", "mcp": "󰒍", "reload": "󰑓", "xerj": "󰍉",
+	"index": "󰍉", "web": "󰖟", "mcp": "󰒍", "reload": "󰑓",
 	"settings": "󰒓", "lang": "󰗊", "theme": "󰏘", "set": "󰔡", "scrollbar": "󰇘", "tabbar": "󰓩", "clean": "󰃢", "clear": "󰃢",
 	"image": "󰋩", "editor": "󰏫", "show": "󰈈", "changes": "󰐕", "tokens": "󰓹",
 	"help": "󰋖", "config": "󰒓", "update": "󰚰", "quit": "󰈆", "resume": "󰁯",

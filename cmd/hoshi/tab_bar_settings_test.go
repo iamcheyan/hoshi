@@ -13,7 +13,7 @@ func TestSetCommandNamesTheRelativeNumberAction(t *testing.T) {
 	} {
 		a := &app{lang: tc.lang}
 		found := false
-		for _, command := range a.commandCatalog(false, false, false) {
+		for _, command := range a.commandCatalog(false, false) {
 			if command.name == "/set" {
 				found = true
 				if !strings.Contains(command.desc, tc.want) {

@@ -35,7 +35,6 @@ type RuntimePreferences struct {
 	Stream              *bool    `json:"stream,omitempty"`
 	Tools               *bool    `json:"tools,omitempty"`
 	Eco                 *bool    `json:"eco,omitempty"`
-	IndexEnabled        *bool    `json:"index_enabled,omitempty"`
 	LegacyQuery1Enabled *bool    `json:"query1_enabled,omitempty"`
 	VimMode             *bool    `json:"vim_mode,omitempty"`
 	RelativeNumber      *bool    `json:"relative_number,omitempty"`

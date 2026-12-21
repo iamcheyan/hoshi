@@ -47,9 +47,6 @@ func run(args []string, in *os.File, out, stderr io.Writer) (exitCode int) {
 	if len(args) > 0 && args[0] == "mcp" {
 		return runMCP(args[1:], out, stderr)
 	}
-	if len(args) > 0 && args[0] == "plugins" {
-		return runPlugins(args[1:], out, stderr)
-	}
 	if len(args) > 0 && args[0] == "update" {
 		if len(args) != 1 {
 			fmt.Fprintln(stderr, "Usage: hoshi update")
@@ -341,7 +338,6 @@ func run(args []string, in *os.File, out, stderr io.Writer) (exitCode int) {
 	if noFullscreen {
 		cfg.Fullscreen = false
 	}
-	applyPluginAvailability(&cfg)
 	var backend chat.Backend
 	if opt.Endpoint == "" && cfg.Provider == "openai" {
 		models, loadErr := chat.LoadPiModels()
@@ -941,8 +937,6 @@ type app struct {
 	literalInput     bool
 	branch           string
 	branchAt         time.Time
-	indexMu          sync.Mutex
-	index            *codeIndex
 	mcpMu            sync.Mutex
 	mcp              *mcpManager
 	mcpKey           string
@@ -1166,17 +1160,6 @@ func (a *app) isLocalModel() bool {
 	host := strings.ToLower(u.Hostname())
 	ip := net.ParseIP(host)
 	return host == "localhost" || strings.HasSuffix(host, ".local") || ip.IsLoopback() || ip.IsPrivate()
-}
-
-func (a *app) xerjEnabled() bool {
-	if !a.cfg.Index.Enabled || a.cfg.Style == store.StyleChatOnly {
-		return false
-	}
-	if a.cfg.Index.Endpoint != "" {
-		return true
-	} // External embedding endpoints are not local XERJ.
-	_, err := pluginManager().PackagePath("xerj")
-	return err == nil
 }
 
 func (a *app) styleLabel(mode string) string {
@@ -1427,7 +1410,7 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	}
 	cachedInline := a.draftInline
 	a.draftInline = nil
-	var text, searchText strings.Builder
+	var text strings.Builder
 	var imgs []chat.Image
 	var pending []terminal.Part
 	hasPaste, hasFile := false, false
@@ -1438,13 +1421,11 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		} else if p.Paste != nil {
 			hasPaste = true
 			text.WriteString(*p.Paste)
-			searchText.WriteString(*p.Paste)
 		} else if p.File != nil {
 			hasPaste, hasFile = true, true
 			fmt.Fprintf(&text, "\n<file path=%q>\n%s\n</file>\n", p.File.Name, p.File.Text)
 		} else {
 			text.WriteString(p.Text)
-			searchText.WriteString(p.Text)
 		}
 	}
 	msg := text.String()
@@ -1649,7 +1630,7 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	if backend, ok := a.backend.(toolCapable); ok && backend.SupportsTools() && a.toolsEnabled() && !plainGreeting {
 		const defaultMaxToolRounds = 64
 		req.MaxToolRounds = defaultMaxToolRounds
-		rag, web := a.ragAvailable(), a.webSearchAvailable()
+		web := a.webSearchAvailable()
 		fullMode := a.cfg.Harness == store.HarnessFull
 		req.Tools = slices.Clone(workspaceTools)
 		if a.cfg.PiDefaultToolsSet {
@@ -1664,9 +1645,6 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		if len(childTools) == 0 {
 			req.Tools = slices.DeleteFunc(req.Tools, func(tool chat.ToolDefinition) bool { return tool.Name == subagentTool.Name })
 		}
-		if rag {
-			req.Tools = append(req.Tools, semanticSearchTool)
-		}
 		if web {
 			req.Tools = append(req.Tools, webSearchTool)
 		}
@@ -1678,7 +1656,7 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		if localModel {
 			topLevelLimit = 0
 		}
-		req.System = workspaceSystemPromptWithMode(req.System, toolNames, rag, web, a.cfg.ReadOutside, fullMode, projectBudget, topLevelLimit)
+		req.System = workspaceSystemPromptWithMode(req.System, toolNames, false, web, a.cfg.ReadOutside, fullMode, projectBudget, topLevelLimit)
 		if fullMode && !a.cfg.PiDefaultToolsSet {
 			req.System = appendSystemInstruction(req.System, "Full harness is enabled. You may use write, edit, and shell when needed to fulfill the user's request.")
 		}
@@ -1727,16 +1705,6 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	if a.session.Cwd == "" {
 		a.session.Cwd = a.cwd()
 	}
-	// Do not treat code inside an explicitly attached file as a search query.
-	// The file remains intact in req.Text; only the user's surrounding question
-	// determines whether the optional workspace index should also be searched.
-	indexQuery := msg
-	if hasFile {
-		indexQuery = searchText.String()
-	}
-	// The first search may build the project index. It runs as a background job,
-	// so an interrupted turn keeps the work instead of throwing it away.
-	a.prependWorkspaceIndex(ctx, &req, indexQuery)
 	if a.session.Pi != nil {
 		if err := a.compactPiIfNeeded(ctx, conversation, req); err != nil {
 			cancel()
@@ -2118,21 +2086,7 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 			streamed, assistantMarked = false, false
 			if a.markdown != nil && !busyBrowsing && a.chatWindow == nil {
 				label := formatToolCallSummary(call) + "…"
-				xerj := false
-				switch call.Name {
-				case semanticSearchTool.Name:
-					xerj = true
-					if a.needsWorkspaceIndex() {
-						label = a.tr("XERJ · 正在创建项目索引…", "XERJ · creating the project index…", "XERJ · プロジェクト索引を作成中…")
-					} else {
-						label = a.tr("XERJ · 正在检索项目…", "XERJ · searching the project…", "XERJ · プロジェクトを検索中…")
-					}
-				}
-				if xerj {
-					setSpinner(preview.showXerjSpinner(label))
-				} else {
-					setSpinner(preview.showSpinner(label))
-				}
+				setSpinner(preview.showSpinner(label))
 			}
 		}
 		req.OnToolResult = func(call chat.ToolCall, elapsed time.Duration, out chat.ToolOutput, err error) {
@@ -2955,7 +2909,7 @@ func externalPiCommandAllowed(command string) bool {
 		"/model", "/eco", "/set", "/clean", "/fullscreen", "/session", "/settings", "/history", "/search", "/tabbar", "/scrollbar",
 		"/clear", "/changes", "/show", "/tokens", "/export", "/lang",
 		"/think", "/theme", "/harness", "/style", "/config", "/", "/help",
-		"/rename", "/delete", "/index", "/xerj", "/plugins", "/web", "/reload",
+		"/rename", "/delete", "/web", "/reload",
 		"/mcp", "/login", "/update", "/queue":
 		return true
 	}
@@ -3001,7 +2955,7 @@ func (a *app) command(msg string) bool {
 		captureFeedback := blocked
 		if !captureFeedback {
 			switch command {
-			case "/model", "/eco", "/set", "/think", "/style", "/harness", "/theme", "/tabbar", "/scrollbar", "/lang", "/clean", "/fullscreen", "/web", "/queue", "/reload", "/name", "/export", "/image", "/index":
+			case "/model", "/eco", "/set", "/think", "/style", "/harness", "/theme", "/tabbar", "/scrollbar", "/lang", "/clean", "/fullscreen", "/web", "/queue", "/reload", "/name", "/export", "/image":
 				captureFeedback = true
 			}
 		}
@@ -3516,55 +3470,6 @@ func (a *app) command(msg string) bool {
 			break
 		}
 		a.showStyle()
-	case "/index":
-		if len(args) == 0 || len(args) == 1 && args[0] == "status" {
-			a.showIndex()
-			break
-		}
-		if len(args) != 1 {
-			a.line(a.tr("用法：/index [enable|disable|status|build|clear]", "Usage: /index [enable|disable|status|build|clear]", "使い方：/index [enable|disable|status|build|clear]"))
-			break
-		}
-		switch args[0] {
-		case "enable", "disable":
-			a.setIndexEnabled(args[0] == "enable")
-		case "build", "refresh":
-			interrupt, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-			ctx, cancel := context.WithTimeout(interrupt, 10*time.Minute)
-			err := a.buildIndex(ctx)
-			cancel()
-			interrupted := interrupt.Err() != nil
-			stop()
-			if interrupted && err != nil {
-				a.line(a.tr("已取消索引构建。", "Index build cancelled.", "インデックスの構築をキャンセルしました。"))
-			} else {
-				a.problem(err)
-			}
-		case "clear":
-			if err := a.clearSemanticIndex(); err != nil {
-				a.problem(err)
-				break
-			}
-			a.line(a.tr("语义索引已清除。", "Semantic index cleared.", "セマンティックインデックスを削除しました。"))
-		default:
-			bad()
-		}
-	case "/xerj":
-		if !pluginIsInstalled("xerj") {
-			a.problem(errors.New("install the XERJ plugin first with /plugins"))
-			break
-		}
-		if len(args) != 0 || a.editor == nil || !a.interactive {
-			bad()
-			break
-		}
-		a.xerjSettings()
-	case "/plugins":
-		if len(args) != 0 {
-			bad()
-			break
-		}
-		a.pluginSettings()
 	case "/update":
 		if len(args) != 0 {
 			a.line(a.tr("用法：/update", "Usage: /update", "使い方：/update"))

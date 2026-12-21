@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -29,19 +28,15 @@ type slashCommand struct {
 }
 
 func (a *app) slashCommands() []slashCommand {
-	return a.commandCatalog(tabEnabled(), pluginIsInstalled("xerj"), true)
+	return a.commandCatalog(tabEnabled(), true)
 }
 
-func (a *app) commandCatalog(tabs, xerj, skills bool) []slashCommand {
+func (a *app) commandCatalog(tabs, skills bool) []slashCommand {
 	thinkState := string(a.cfg.Thinking)
 	if thinkState == "" {
 		thinkState = "auto"
 	}
 	styleState := a.styleLabel(a.cfg.Style)
-	indexState := a.tr("关闭", "off", "無効")
-	if a.cfg.Index.Enabled {
-		indexState = a.tr("开启", "on", "有効")
-	}
 	commands := []slashCommand{
 		{"/harness", a.tr("工具权限", "Tool permissions", "ツール権限") + " [" + a.harnessMode() + "]", []string{store.HarnessChat, store.HarnessReadOnly, store.HarnessFull}},
 		{"/settings", a.tr("打开设置菜单", "Open settings menu", "設定メニューを開く"), nil},
@@ -63,9 +58,7 @@ func (a *app) commandCatalog(tabs, xerj, skills bool) []slashCommand {
 		{"/queue", a.tr("查看或管理任务队列", "View or manage queued prompts", "キューの確認・管理"), []string{"restore", "drop", "steer", "later", "clear"}},
 		{"/style", a.tr("回答风格", "Response style", "回答スタイル") + " [" + styleState + "]", []string{"brief", "normal", "detailed"}},
 		{"/clean", a.tr("干净模式（收缩工具调用）", "Clean mode (collapse tool calls)", "クリーンモード（ツール呼び出しを折りたたむ）") + " [" + a.onOff(a.chatWindow != nil && a.chatWindow.FocusedTools()) + "]", nil},
-		{"/index", a.tr("工作区检索", "Workspace search", "ワークスペース検索") + " [" + indexState + "]", []string{"enable", "disable", "status", "build", "clear"}},
 		{"/mcp", a.tr("查看 MCP 服务器", "List MCP servers", "MCP サーバーを表示"), nil},
-		{"/plugins", a.tr("安装、启用或停用插件", "Install, enable or disable plugins", "プラグインの導入・有効化・無効化"), nil},
 		{"/web", a.tr("本地网页聊天服务", "Local web chat service", "ローカルWebチャット"), []string{"start", "stop", "restart", "status"}},
 		{"/update", a.tr("检查并安装最新版本", "Check for and install the latest release", "最新版を確認・インストール"), nil},
 		{"/clear", a.tr("清屏，保留会话", "Clear screen, keep session", "画面を消去して会話を保持"), nil},
@@ -98,9 +91,6 @@ func (a *app) commandCatalog(tabs, xerj, skills bool) []slashCommand {
 			slashCommand{"/tabnext", a.tr("下一个标签页", "Next tab", "次のタブ"), nil},
 			slashCommand{"/tabdiff", a.tr("查看标签页变更", "Show tab diff", "タブの差分を表示"), nil},
 		)
-	}
-	if xerj {
-		commands = slices.Insert(commands, 11, slashCommand{"/xerj", "XERJ · " + a.xerjModeLabel(), nil})
 	}
 	if skills && skillCommandsEnabled(a.cwd(), !a.cfg.ReadOutside) {
 		for _, skill := range a.availableSkills() {
@@ -469,9 +459,6 @@ func (a *app) commandOptions(command string, args []string) ([]string, bool) {
 		if err != nil || idx < 0 || idx >= len(values) {
 			return nil, false
 		}
-		if command == "/index" && values[idx] == "clear" && !a.confirm(labels[idx], labels[idx]) {
-			return nil, false
-		}
 		return []string{values[idx]}, true
 	}
 	switch command {
@@ -493,9 +480,6 @@ func (a *app) commandOptions(command string, args []string) ([]string, bool) {
 			}
 		}
 		return []string{[]string{"codex", "xai"}[idx]}, true
-	case "/plugins":
-		a.pluginSettings()
-		return nil, false
 	case "/history", "/search":
 		query, ok := a.promptText(a.tr("搜索会话（留空显示全部）", "Search sessions (blank shows all)", "会話を検索（空欄で全件）"))
 		if ok {
@@ -793,12 +777,12 @@ func commandCompletion(command slashCommand, indent string) terminal.Completion 
 }
 
 func (a *app) leaderSuggestions() []terminal.Completion {
-	tabs, xerj := tabEnabled(), pluginIsInstalled("xerj")
-	catalog := a.commandCatalog(true, true, false)
+	tabs := tabEnabled()
+	catalog := a.commandCatalog(true, false)
 	out := make([]terminal.Completion, 0, len(catalog))
 	for _, command := range catalog {
 		item := commandCompletion(command, "")
-		item.Disabled = !tabs && tabCommandAction(command.name) != "" || !xerj && command.name == "/xerj"
+		item.Disabled = !tabs && tabCommandAction(command.name) != ""
 		if a.tabDraft {
 			switch command.name {
 			case "/resume", "/history", "/tree", "/fork", "/clone", "/compact", "/show", "/changes", "/export", "/tabdiff":
@@ -970,11 +954,7 @@ func (a *app) settingsMenu() {
 			return
 		}
 		selected = i
-		if items[i].Search == "/xerj" {
-			a.xerjSettings()
-		} else {
-			a.command(items[i].Search)
-		}
+		a.command(items[i].Search)
 		a.editor.PaintBottom()
 	}
 }
