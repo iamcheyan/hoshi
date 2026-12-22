@@ -1577,7 +1577,7 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	// Associate the completed turn with the model in use when it started,
 	// rather than a later selection made while the request is running.
 	turnModel := a.effectiveModel()
-	req := chat.Request{Model: a.session.Model, Text: msg, System: a.cfg.System, History: history, Images: imgs, BlockImages: a.cfg.PiRun.BlockImages() || a.textOnly(), ImageUnsupported: a.textOnly(), Thinking: thinking, Retry: a.cfg.PiRun.RetryPolicy(), PreserveStream: a.markdown == nil}
+	req := chat.Request{Model: a.session.Model, SessionID: a.session.ID, Text: msg, System: a.cfg.System, History: history, Images: imgs, BlockImages: a.cfg.PiRun.BlockImages() || a.textOnly(), ImageUnsupported: a.textOnly(), Thinking: thinking, Retry: a.cfg.PiRun.RetryPolicy(), PreserveStream: a.markdown == nil}
 	if localModel {
 		req.MaxOutput = maxOutput
 	}
