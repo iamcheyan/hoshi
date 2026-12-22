@@ -22,6 +22,7 @@ import (
 
 	"github.com/iamcheyan/hoshi/internal/chat"
 	"github.com/iamcheyan/hoshi/internal/images"
+	pisession "github.com/iamcheyan/hoshi/internal/session"
 	"github.com/iamcheyan/hoshi/internal/startupdiag"
 	"github.com/iamcheyan/hoshi/internal/store"
 	"github.com/iamcheyan/hoshi/internal/terminal"
@@ -3165,6 +3166,16 @@ func (a *app) command(msg string) bool {
 			}
 		}
 		a.line(a.tr("相对行号：", "Relative line numbers: ", "相対行番号：") + a.onOff(enabled))
+	case "/config-source":
+		if len(args) != 1 || (args[0] != pisession.ModelsSourcePi && args[0] != pisession.ModelsSourceHoshi) {
+			a.line(a.tr("用法：/config-source [pi|hoshi]", "Usage: /config-source [pi|hoshi]", "使い方：/config-source [pi|hoshi]"))
+			break
+		}
+		if err := pisession.SetModelsConfigSource(args[0]); err != nil {
+			a.problem(err)
+			break
+		}
+		a.line(a.tr("模型配置来源已切换为 "+args[0]+"；重启 Hoshi 后生效。", "Model configuration source changed to "+args[0]+"; restart Hoshi to apply it.", "モデル設定のソースを "+args[0]+" に変更しました。Hoshi を再起動すると反映されます。"))
 	case "/settings":
 		if len(args) != 0 {
 			bad()
