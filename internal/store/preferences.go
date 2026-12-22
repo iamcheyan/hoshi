@@ -35,6 +35,7 @@ type RuntimePreferences struct {
 	Stream              *bool    `json:"stream,omitempty"`
 	Tools               *bool    `json:"tools,omitempty"`
 	Eco                 *bool    `json:"eco,omitempty"`
+	LegacyIndexEnabled  *bool    `json:"index_enabled,omitempty"`
 	LegacyQuery1Enabled *bool    `json:"query1_enabled,omitempty"`
 	VimMode             *bool    `json:"vim_mode,omitempty"`
 	RelativeNumber      *bool    `json:"relative_number,omitempty"`
@@ -108,6 +109,7 @@ func (s Store) UpdateRuntimePreferences(update func(*RuntimePreferences) error) 
 	if err := update(&prefs); err != nil {
 		return errors.New("invalid runtime preferences update")
 	}
+	prefs.LegacyIndexEnabled = nil
 	prefs.LegacyQuery1Enabled = nil
 	if err := validatePreferences(prefs); err != nil {
 		return errors.New("invalid runtime preferences")

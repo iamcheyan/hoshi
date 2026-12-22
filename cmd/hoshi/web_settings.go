@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"os"
 	"strings"
 	"time"
 
@@ -48,6 +49,9 @@ func (a *app) restartWebService() error {
 		return errors.New("web service requires a configured model")
 	}
 	state, err := readWebServiceState(a.cfg)
+	if errors.Is(err, os.ErrNotExist) {
+		return a.setWebServiceEnabled(true)
+	}
 	if err != nil {
 		return err
 	}

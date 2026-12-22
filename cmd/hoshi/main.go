@@ -169,12 +169,36 @@ func run(args []string, in *os.File, out, stderr io.Writer) (exitCode int) {
 	}
 	prefix, id, qualified := strings.Cut(strings.TrimSpace(opt.Model), "/")
 	bedrockModel := qualified && (strings.EqualFold(prefix, "amazon-bedrock") || strings.EqualFold(prefix, "bedrock"))
+	var selectedPiProvider string
 	if bedrockModel {
 		if strings.TrimSpace(id) == "" || (opt.Provider != "" && opt.Provider != "bedrock") || opt.Endpoint != "" {
 			fmt.Fprintln(stderr, "Bedrock model requires a nonempty ID, --provider bedrock or no provider flag, and no --endpoint")
 			return 2
 		}
 		opt.Provider, opt.Model = "bedrock", strings.TrimSpace(id)
+	} else if opt.Endpoint == "" {
+		if models, loadErr := chat.LoadPiModels(); loadErr == nil {
+			if qualified && strings.TrimSpace(id) != "" && (opt.Provider == "" || strings.EqualFold(opt.Provider, prefix)) {
+				for _, m := range models {
+					if strings.EqualFold(m.Provider, prefix) && m.ID == strings.TrimSpace(id) {
+						selectedPiProvider = m.Provider
+						opt.Provider, opt.Model = "openai", m.ID
+						break
+					}
+				}
+			} else if opt.Provider != "" && opt.Provider != "bedrock" && opt.Provider != "openai" && opt.Provider != chat.NPUProvider && opt.Provider != chat.CodexProvider && opt.Provider != chat.XAIProvider {
+				for _, m := range models {
+					if strings.EqualFold(m.Provider, opt.Provider) && (opt.Model == "" || m.ID == strings.TrimSpace(opt.Model)) {
+						selectedPiProvider = m.Provider
+						opt.Provider = "openai"
+						if opt.Model == "" {
+							opt.Model = m.ID
+						}
+						break
+					}
+				}
+			}
+		}
 	}
 	phase = time.Now()
 	cfg, err := store.Load(opt)
@@ -182,6 +206,9 @@ func run(args []string, in *os.File, out, stderr io.Writer) (exitCode int) {
 	if err != nil {
 		fmt.Fprintln(stderr, clean(err.Error()))
 		return 1
+	}
+	if selectedPiProvider != "" {
+		cfg.PiProvider = selectedPiProvider
 	}
 	if startup.sessionDir != "" && !startup.noSession {
 		phase = time.Now()

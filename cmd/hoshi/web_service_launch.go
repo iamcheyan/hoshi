@@ -36,7 +36,12 @@ func runInternalWebService(args []string, out, stderr io.Writer) int {
 	if !cfg.History || !launch.History.Enabled || launch.Model == "" || args[0] != cfg.WebAddr {
 		return 2
 	}
-	server, listener, err := startWebService(cfg, launch.History, webServiceBackend(cfg), launch.Model, launch.Language, cfg.WebAddr)
+	cfg, backend, err := webServiceBackendForModel(cfg, launch.Model)
+	if err != nil {
+		fmt.Fprintln(stderr, clean(err.Error()))
+		return 1
+	}
+	server, listener, err := startWebService(cfg, launch.History, backend, launch.Model, launch.Language, cfg.WebAddr)
 	if err != nil {
 		fmt.Fprintln(stderr, clean(err.Error()))
 		return 1
@@ -51,6 +56,28 @@ func runInternalWebService(args []string, out, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+func webServiceBackendForModel(cfg store.Settings, model string) (store.Settings, chat.Backend, error) {
+	if cfg.Provider == "openai" {
+		if models, err := chat.LoadPiModels(); err == nil {
+			for _, m := range models {
+				if m.Provider == cfg.PiProvider && m.ID == model {
+					resolved, resolveErr := cfg.WithOpenAIEndpoint(m.Endpoint)
+					if resolveErr != nil {
+						return cfg, nil, resolveErr
+					}
+					resolved.PiProvider = m.Provider
+					backend, backendErr := chat.NewPiModelBackend(m, resolved.Stream, resolved.ResponseTimeout)
+					if backendErr != nil {
+						return cfg, nil, backendErr
+					}
+					return resolved, backend, nil
+				}
+			}
+		}
+	}
+	return cfg, webServiceBackend(cfg), nil
 }
 
 func webServiceBackend(cfg store.Settings) chat.Backend {
