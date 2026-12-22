@@ -68,6 +68,7 @@ type sessionView struct {
 	ID        string     `json:"id"`
 	Name      string     `json:"name"`
 	Model     string     `json:"model"`
+	Updated   string     `json:"updated,omitempty"`
 	Pinned    bool       `json:"pinned,omitempty"`
 	Folder    string     `json:"folder,omitempty"`
 	Source    string     `json:"source,omitempty"`
@@ -92,11 +93,7 @@ type turnView struct {
 func (s *Server) Handler() http.Handler {
 	s.startSessionIndex()
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/" {
-			http.NotFound(w, r)
-			return
-		}
+	servePage := func(w http.ResponseWriter, r *http.Request) {
 		// The page is embedded in the binary. PagePath remains for tests that
 		// inject a fixture document.
 		document := page
@@ -114,7 +111,15 @@ func (s *Server) Handler() http.Handler {
 			w.Header().Set("X-Hoshi-Voice-Available", "true")
 		}
 		_, _ = io.WriteString(w, document)
+	}
+	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" {
+			http.NotFound(w, r)
+			return
+		}
+		servePage(w, r)
 	})
+	mux.HandleFunc("GET /c/{id}", servePage)
 	mux.HandleFunc("GET /api/sessions", s.listSessions)
 	mux.HandleFunc("PATCH /api/sessions/{id}", s.updateSession)
 	mux.HandleFunc("DELETE /api/sessions/{id}", s.deleteSession)
@@ -131,7 +136,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/models", s.listModels)
 	mux.HandleFunc("GET /api/settings", s.settings)
 	mux.HandleFunc("PATCH /api/settings", s.updateSettings)
+	mux.HandleFunc("GET /api/voice/status", s.voiceStatus)
+	mux.HandleFunc("PATCH /api/voice/config", s.voiceUpdateConfig)
+	mux.HandleFunc("POST /api/voice/setup", s.voiceSetup)
+	mux.HandleFunc("POST /api/voice/preview", s.voicePreview)
 	mux.HandleFunc("GET /api/voice/greeting", s.voiceGreeting)
+	mux.HandleFunc("GET /api/sessions/{id}/voice/ws", s.voiceWS)
+	mux.HandleFunc("GET /api/sessions/{id}/voice/haru/ws", s.voiceHaruWS)
 	mux.HandleFunc("POST /api/sessions/{id}/voice", s.voiceTurn)
 	mux.HandleFunc("GET /api/voice/audio/{key}", s.voiceAudioFile)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -141,7 +152,7 @@ func (s *Server) Handler() http.Handler {
 		}
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data: blob:")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self' ws: wss:; img-src 'self' data: blob:; media-src 'self' data: blob:")
 		mux.ServeHTTP(w, r)
 		if r.Method != http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/") {
 			s.invalidateSessionIndex()
@@ -179,14 +190,46 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
 	})
 	out := make([]sessionView, 0, len(sessions))
 	for _, item := range sessions {
-		out = append(out, sessionView{ID: item.ID, Name: item.Name, Model: item.Model, Workspace: item.Cwd, Pinned: organization.Pinned[item.ID], Folder: organization.Folders[item.ID]})
+		out = append(out, sessionView{ID: item.ID, Name: item.Name, Model: item.Model, Workspace: item.Cwd, Updated: item.Updated, Pinned: organization.Pinned[item.ID], Folder: organization.Folders[item.ID]})
 	}
 	if s.piEnabled() {
 		for _, item := range piSessions {
-			out = append(out, sessionView{ID: item.ID, Name: item.Name, Model: item.Model, Workspace: item.Cwd, Source: "pi"})
+			out = append(out, sessionView{ID: item.ID, Name: item.Name, Model: item.Model, Workspace: item.Cwd, Updated: item.Updated, Source: "pi"})
 		}
 	}
 	writeJSON(w, out)
+}
+
+func (s *Server) lockConversationSilent(id string) (store.Session, func(), error) {
+	session, err := s.loadSession(id)
+	if err != nil {
+		return store.Session{}, nil, errors.New("Conversation not found")
+	}
+	value, _ := s.locks.LoadOrStore(session.ID, &sync.Mutex{})
+	lock := value.(*sync.Mutex)
+	if !lock.TryLock() {
+		return store.Session{}, nil, store.ErrSessionBusy
+	}
+	release, err := s.History.TrySessionTurn(session)
+	if err != nil {
+		lock.Unlock()
+		if errors.Is(err, store.ErrSessionBusy) {
+			return store.Session{}, nil, err
+		}
+		return store.Session{}, nil, errors.New("Could not lock conversation")
+	}
+	unlock := func() { release(); lock.Unlock() }
+	resolved := session.ID
+	if session.Pi != nil {
+		session, err = store.OpenPiPath(session.Pi.Path())
+	} else {
+		session, err = s.History.Load(resolved)
+	}
+	if err != nil || session.ID != resolved || session.ExternalPi {
+		unlock()
+		return store.Session{}, nil, errors.New("Conversation not found")
+	}
+	return session, unlock, nil
 }
 
 // lockConversation resolves aliases before locking, then reads the exact
@@ -406,7 +449,24 @@ func (s *Server) deleteFolder(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) newSession(w http.ResponseWriter, r *http.Request) {
-	session := s.History.New("New chat", s.Model)
+	model := s.Model
+	if r.Body != nil {
+		var req struct {
+			Model string `json:"model"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err == nil && req.Model != "" && req.Model != s.Model {
+			if s.ListLocalModels != nil {
+				ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+				models, listErr := s.ListLocalModels(ctx)
+				cancel()
+				if listErr == nil && contains(models, req.Model) {
+					model = req.Model
+					s.localModels.Store(req.Model, struct{}{})
+				}
+			}
+		}
+	}
+	session := s.History.New("New chat", model)
 	if err := s.History.State(&session); err != nil {
 		writeError(w, 500, "Could not create conversation")
 		return
@@ -417,7 +477,7 @@ func (s *Server) newSession(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	writeJSON(w, sessionView{ID: session.ID, Name: session.Name, Model: session.Model, Workspace: session.Cwd})
+	writeJSON(w, sessionView{ID: session.ID, Name: session.Name, Model: session.Model, Workspace: session.Cwd, Updated: session.Updated})
 }
 func (s *Server) forkSession(w http.ResponseWriter, r *http.Request) {
 	id, external := strings.CutPrefix(r.PathValue("id"), "pi-")
@@ -473,7 +533,8 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 404, "Conversation not found")
 		return
 	}
-	view := sessionView{ID: session.ID, Name: session.Name, Model: session.Model, Workspace: session.Cwd}
+	organization := s.loadOrganization()
+	view := sessionView{ID: session.ID, Name: session.Name, Model: session.Model, Workspace: session.Cwd, Updated: session.Updated, Pinned: organization.Pinned[session.ID], Folder: organization.Folders[session.ID]}
 	for _, turn := range session.Turns {
 		if turn.Status == "complete" || turn.Status == "interrupted" {
 			view.Turns = append(view.Turns, turnView{User: turn.User, Assistant: turn.Assistant, AssistantHTML: renderMarkdown(turn.Assistant), Model: turn.Model, Usage: turn.Usage, Timestamp: turn.Timestamp, Attachments: turn.Attachments})
@@ -745,7 +806,7 @@ func (s *Server) listModels(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) settings(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, map[string]any{"language": s.Language, "model": s.Model, "web_enabled": s.WebEnabled, "web_address": s.WebAddress, "pi_sessions": s.piEnabled()})
+	writeJSON(w, map[string]any{"language": s.Language, "model": s.Model, "provider": s.Provider, "web_enabled": s.WebEnabled, "web_address": s.WebAddress, "pi_sessions": s.piEnabled(), "voice_available": s.voiceModeAvailable()})
 }
 
 func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
@@ -792,23 +853,26 @@ func (s *Server) changeModel(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "Pi Agent sessions are read-only")
 		return
 	}
-	if s.ListLocalModels == nil {
-		writeError(w, http.StatusNotFound, "No installed local models are available")
-		return
-	}
 	var request struct {
 		Model string `json:"model"`
 	}
-	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&request) != nil {
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&request) != nil || strings.TrimSpace(request.Model) == "" {
 		writeError(w, http.StatusBadRequest, "Invalid model selection")
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
-	defer cancel()
-	models, err := s.ListLocalModels(ctx)
-	if err != nil || !contains(models, request.Model) {
-		writeError(w, http.StatusBadRequest, "Choose an installed local model")
-		return
+	isDefault := s.Model != "" && request.Model == s.Model
+	if !isDefault {
+		if s.ListLocalModels == nil {
+			writeError(w, http.StatusNotFound, "No installed local models are available")
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		models, err := s.ListLocalModels(ctx)
+		if err != nil || !contains(models, request.Model) {
+			writeError(w, http.StatusBadRequest, "Choose an installed local model")
+			return
+		}
 	}
 	id := r.PathValue("id")
 	session, unlock := s.lockConversation(w, id)
@@ -821,7 +885,9 @@ func (s *Server) changeModel(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "Could not update conversation")
 		return
 	}
-	s.localModels.Store(request.Model, struct{}{})
+	if !isDefault {
+		s.localModels.Store(request.Model, struct{}{})
+	}
 	writeJSON(w, map[string]string{"model": request.Model})
 }
 func isImage(name string) bool {

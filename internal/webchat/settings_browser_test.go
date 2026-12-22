@@ -26,12 +26,13 @@ func TestWebSettingsLanguagesAndThemesBrowser(t *testing.T) {
    option.click();
    assert(!menu.matches(':popover-open')&&document.activeElement===$(id+'Button'),id+' dismisses and returns focus');
  };
- await browserWait(()=>current==='local'&&!$('modelSelectButton').disabled,'settings and conversation loaded');
+ await browserWait(()=>conversations.some(s=>s.id==='local')&&!$('modelSelectButton').disabled,'settings and conversations loaded');
+ await openSession('local');
  if(sessionStorage.getItem('settings-reload')){
    assert(theme()==='dark'&&document.documentElement.lang==='ja','theme and language survive page reload');
    return;
  }
- assert(theme()==='light'&&document.documentElement.lang==='en','invalid preferences use valid defaults');
+ assert(theme()==='dark'&&document.documentElement.lang==='en','invalid preferences use valid defaults');
  const model=$('modelSelectButton');
  const key=(el,key)=>el.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
  model.focus();key(model,'ArrowDown');

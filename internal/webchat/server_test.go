@@ -169,6 +169,15 @@ func TestWebChatUsesInstalledLocalModelAndLanguageSetting(t *testing.T) {
 	if response.Code != http.StatusOK || !routedToLocal {
 		t.Fatalf("model did not route to installed local backend: code=%d local=%t", response.Code, routedToLocal)
 	}
+	// Switching back to the default configured model should succeed and route to remote backend.
+	switchBack := httptest.NewRecorder()
+	backReq := httptest.NewRequest(http.MethodPost, "/api/sessions/"+session.ID+"/model", strings.NewReader(`{"model":"remote-model"}`))
+	backReq.Host = "127.0.0.1"
+	backReq.Header.Set("Content-Type", "application/json")
+	handler.ServeHTTP(switchBack, backReq)
+	if switchBack.Code != http.StatusOK {
+		t.Fatalf("switch back to default model failed: %d %s", switchBack.Code, switchBack.Body.String())
+	}
 }
 
 func TestWebChatStopGenerationPersistsPartialTurn(t *testing.T) {
@@ -333,10 +342,12 @@ func TestWebChatReportsUnavailablePage(t *testing.T) {
 // The chat page is bundled, so a default build serves it without any plugin.
 func TestWebChatServesEmbeddedPageByDefault(t *testing.T) {
 	handler := (&Server{}).Handler()
-	response := httptest.NewRecorder()
-	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "http://127.0.0.1/", nil))
-	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "<html") {
-		t.Fatalf("embedded page response: status=%d body=%q", response.Code, response.Body.String()[:min(80, response.Body.Len())])
+	for _, path := range []string{"/", "/c/demo-session-123"} {
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "http://127.0.0.1"+path, nil))
+		if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "<html") {
+			t.Fatalf("embedded page response for %s: status=%d body=%q", path, response.Code, response.Body.String()[:min(80, response.Body.Len())])
+		}
 	}
 }
 

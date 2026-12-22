@@ -17,7 +17,10 @@ func TestLivePiAndWorkspaceIndexBrowser(t *testing.T) {
  const listed=label=>$('list').textContent.includes(label);
  const assistant=()=>$('messageList').querySelector('.assistant')?.textContent;
  const counts=()=>api('/fixture/counts');
- await browserWait(()=>current==='local','initial index ready and local session opened');
+ await browserWait(()=>listed('Local'),'initial index ready and local session listed');
+ assert(document.body.classList.contains('home-mode')&&current==='','starts on home screen');
+ await openSession('local');
+ assert(current==='local','opened local session');
  assert((await counts()).cached===1,'scan should be followed by a cache-only request');
  const message=$('message'), upload=$('upload');
  message.value='draft to keep';message.setSelectionRange(2,6);

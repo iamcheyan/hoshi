@@ -205,7 +205,7 @@ func TestDeleteReportsLegacyCleanupFailure(t *testing.T) {
 }
 
 func TestDeleteBrowser(t *testing.T) {
-	chrome, err := exec.LookPath("google-chrome")
+	chrome, err := findChrome()
 	if err != nil {
 		t.Skip("Chrome unavailable")
 	}

@@ -16,7 +16,8 @@ import (
 
 func TestComposerBrowser(t *testing.T) {
 	script := `(async()=>{
- await browserWait(()=>current==='local');
+ await browserWait(()=>conversations.some(s=>s.id==='local'));
+ await openSession('local');
  const t=document.querySelector('#message'), b=document.querySelector('#composerExpand');
  const expected=new URLSearchParams(location.search);
  if(innerWidth!==Number(expected.get('width'))||innerHeight!==Number(expected.get('height')))throw Error('viewport '+innerWidth+'x'+innerHeight);
@@ -85,9 +86,22 @@ func webChatBrowserPage(script string, api http.Handler) http.Handler {
 	})
 }
 
+func findChrome() (string, error) {
+	for _, candidate := range []string{
+		"google-chrome",
+		"chromium",
+		"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+	} {
+		if path, err := exec.LookPath(candidate); err == nil {
+			return path, nil
+		}
+	}
+	return "", exec.ErrNotFound
+}
+
 func runBrowserPage(t *testing.T, pageURL string, width, height int, handler http.Handler) {
 	t.Helper()
-	chrome, err := exec.LookPath("google-chrome")
+	chrome, err := findChrome()
 	if err != nil {
 		t.Skip("Chrome unavailable")
 	}
