@@ -31,7 +31,7 @@ func (f backendFunc) Send(ctx context.Context, req chat.Request, onText func(str
 }
 
 func TestWebChatStoresNoToolsAndSendsUploadedTextAndImage(t *testing.T) {
-	history := store.Store{Root: t.TempDir(), Enabled: true}
+	history := store.Store{Root: t.TempDir(), Enabled: true, SaveImages: true}
 	var received chat.Request
 	backend := backendFunc(func(_ context.Context, req chat.Request, onText func(string)) chat.Result {
 		received = req
@@ -94,6 +94,31 @@ func TestWebChatStoresNoToolsAndSendsUploadedTextAndImage(t *testing.T) {
 	}
 	if loaded.Name != "Review these attachments" {
 		t.Fatalf("conversation title = %q", loaded.Name)
+	}
+	getRec := httptest.NewRecorder()
+	getReq := httptest.NewRequest(http.MethodGet, "/api/sessions/"+session.ID, nil)
+	getReq.Host = "127.0.0.1"
+	handler.ServeHTTP(getRec, getReq)
+	if getRec.Code != http.StatusOK {
+		t.Fatalf("get session status %d", getRec.Code)
+	}
+	var got sessionView
+	if err := json.Unmarshal(getRec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Turns) != 1 || len(got.Turns[0].Attachments) != 1 {
+		t.Fatalf("expected 1 attachment view: %+v", got.Turns)
+	}
+	att := got.Turns[0].Attachments[0]
+	if att.Name != "pixel.png" || att.URL == "" {
+		t.Fatalf("expected lowercase name and thumbnail URL, got %+v", att)
+	}
+	imgRec := httptest.NewRecorder()
+	imgReq := httptest.NewRequest(http.MethodGet, att.URL, nil)
+	imgReq.Host = "127.0.0.1"
+	handler.ServeHTTP(imgRec, imgReq)
+	if imgRec.Code != http.StatusOK || imgRec.Header().Get("Content-Type") != "image/png" || imgRec.Body.Len() == 0 {
+		t.Fatalf("attachment endpoint failed: code=%d type=%q len=%d", imgRec.Code, imgRec.Header().Get("Content-Type"), imgRec.Body.Len())
 	}
 }
 
@@ -406,6 +431,13 @@ func TestWebChatServesEmbeddedPageByDefault(t *testing.T) {
 			t.Fatalf("embedded page response for %s: status=%d body=%q", path, response.Code, response.Body.String()[:min(80, response.Body.Len())])
 		}
 	}
+	for _, iconPath := range []string{"/favicon.svg", "/favicon.ico"} {
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "http://127.0.0.1"+iconPath, nil))
+		if response.Code != http.StatusOK || response.Header().Get("Content-Type") != "image/svg+xml" || !strings.Contains(response.Body.String(), "<svg") {
+			t.Fatalf("favicon response for %s: status=%d type=%q", iconPath, response.Code, response.Header().Get("Content-Type"))
+		}
+	}
 }
 
 func TestWebChatRejectsNonLocalHost(t *testing.T) {
@@ -590,5 +622,220 @@ func TestWebChatThinkingSetting(t *testing.T) {
 	handler.ServeHTTP(invalid, bad)
 	if invalid.Code != http.StatusBadRequest || server.Thinking != chat.ThinkingOn {
 		t.Fatalf("invalid thinking update was accepted: code=%d active=%q", invalid.Code, server.Thinking)
+	}
+}
+
+func TestWebChatModelCatalogFavoritesAndDynamicRouting(t *testing.T) {
+	history := store.Store{Root: t.TempDir(), Enabled: true}
+	var usedBackend, usedModel, favKey, startedKey string
+	var favVal bool
+	defaultB := backendFunc(func(_ context.Context, req chat.Request, _ func(string)) chat.Result {
+		usedBackend, usedModel = "default", req.Model
+		return chat.Result{Text: "from default", StopReason: "end_turn"}
+	})
+	magpieB := backendFunc(func(_ context.Context, req chat.Request, _ func(string)) chat.Result {
+		usedBackend, usedModel = "magpie", req.Model
+		return chat.Result{Text: "from magpie", StopReason: "end_turn"}
+	})
+	runningFalse := false
+	server := &Server{
+		History: history,
+		Backend: defaultB,
+		Model:   "mlx-community/Qwen4-35B-A3B-6bit",
+		ListCatalog: func(context.Context) ([]ModelEntry, error) {
+			return []ModelEntry{
+				{Key: "pi:splash-local:mlx-community/Qwen4-35B-A3B-6bit", ID: "mlx-community/Qwen4-35B-A3B-6bit", Provider: "splash-local", ContextWindow: 524288, MaxTokens: 32768, FavoriteKey: "fav-qwen", Current: true, Local: true, Running: &runningFalse, CanAutoStart: true},
+				{Key: "pi:magpie:codex/gpt-6-sol", ID: "codex/gpt-6-sol", Provider: "magpie", ContextWindow: 200000, MaxTokens: 16384, FavoriteKey: "fav-gpt"},
+			}, nil
+		},
+		ResolveModel: func(_ context.Context, model, key string) (ResolvedModel, error) {
+			if key == "pi:magpie:codex/gpt-6-sol" || model == "codex/gpt-6-sol" {
+				return ResolvedModel{Key: "pi:magpie:codex/gpt-6-sol", Model: "codex/gpt-6-sol", Provider: "magpie", API: "openai-completions", Backend: magpieB, ContextWindow: 200000}, nil
+			}
+			return ResolvedModel{Key: "pi:splash-local:mlx-community/Qwen4-35B-A3B-6bit", Model: "mlx-community/Qwen4-35B-A3B-6bit", Provider: "splash-local", API: "openai-completions", Backend: defaultB, ContextWindow: 524288, Local: true, Running: false, CanAutoStart: true}, nil
+		},
+		ToggleFavoriteModel: func(k string, fav bool) error {
+			favKey, favVal = k, fav
+			return nil
+		},
+		EnsureLocalModel: func(_ context.Context, _ string, key string) (bool, string, error) {
+			startedKey = key
+			return true, "started via LaunchAgent", nil
+		},
+	}
+	h := server.Handler()
+
+	// 1. GET /api/models exposes rich catalog
+	modelsRec := httptest.NewRecorder()
+	h.ServeHTTP(modelsRec, httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/models", nil))
+	if modelsRec.Code != http.StatusOK || !strings.Contains(modelsRec.Body.String(), `"context_window":524288`) || !strings.Contains(modelsRec.Body.String(), `"magpie"`) {
+		t.Fatalf("GET /api/models = %d %s", modelsRec.Code, modelsRec.Body.String())
+	}
+
+	// 2. POST /api/models/favorite toggles shared favorite
+	favReq := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/models/favorite", strings.NewReader(`{"favorite_key":"fav-qwen","favorite":true}`))
+	favReq.Header.Set("Content-Type", "application/json")
+	favRec := httptest.NewRecorder()
+	h.ServeHTTP(favRec, favReq)
+	if favRec.Code != http.StatusOK || favKey != "fav-qwen" || !favVal {
+		t.Fatalf("favorite failed: %d key=%q val=%t", favRec.Code, favKey, favVal)
+	}
+
+	// 3. POST /api/models/start triggers local auto-start
+	startReq := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/models/start", strings.NewReader(`{"model":"mlx-community/Qwen4-35B-A3B-6bit","key":"pi:splash-local:mlx-community/Qwen4-35B-A3B-6bit"}`))
+	startReq.Header.Set("Content-Type", "application/json")
+	startRec := httptest.NewRecorder()
+	h.ServeHTTP(startRec, startReq)
+	if startRec.Code != http.StatusOK || startedKey != "pi:splash-local:mlx-community/Qwen4-35B-A3B-6bit" {
+		t.Fatalf("local start failed: %d startedKey=%q body=%s", startRec.Code, startedKey, startRec.Body.String())
+	}
+
+	// 4. Switching session to magpie dynamically routes chat message to magpie backend
+	created := httptest.NewRecorder()
+	h.ServeHTTP(created, httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/sessions", nil))
+	var sess sessionView
+	if err := json.Unmarshal(created.Body.Bytes(), &sess); err != nil {
+		t.Fatal(err)
+	}
+	swReq := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/sessions/"+sess.ID+"/model", strings.NewReader(`{"model":"codex/gpt-6-sol","key":"pi:magpie:codex/gpt-6-sol"}`))
+	swReq.Header.Set("Content-Type", "application/json")
+	swRec := httptest.NewRecorder()
+	h.ServeHTTP(swRec, swReq)
+	if swRec.Code != http.StatusOK || !strings.Contains(swRec.Body.String(), `"provider":"magpie"`) {
+		t.Fatalf("switch model failed: %d %s", swRec.Code, swRec.Body.String())
+	}
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	_ = form.WriteField("message", "hi magpie")
+	_ = form.Close()
+	msgReq := httptest.NewRequest(http.MethodPost, "/api/sessions/"+sess.ID+"/messages", &body)
+	msgReq.Host = "127.0.0.1"
+	msgReq.Header.Set("Content-Type", form.FormDataContentType())
+	msgRec := httptest.NewRecorder()
+	h.ServeHTTP(msgRec, msgReq)
+	if msgRec.Code != http.StatusOK || usedBackend != "magpie" || usedModel != "codex/gpt-6-sol" {
+		t.Fatalf("dynamic backend routing failed: code=%d backend=%q model=%q", msgRec.Code, usedBackend, usedModel)
+	}
+}
+
+func TestWebChatStreamsAndPersistsThinkingAndWorkspaceFreeNewSession(t *testing.T) {
+	history := store.Store{Root: t.TempDir(), Enabled: true}
+	backend := backendFunc(func(_ context.Context, req chat.Request, onText func(string)) chat.Result {
+		if req.OnThinking != nil {
+			req.OnThinking("Step 1: analyze the question.\n")
+			req.OnThinking("Step 2: formulate answer.")
+		}
+		onText("Here is the final answer.")
+		return chat.Result{Text: "Here is the final answer.", StopReason: "end_turn"}
+	})
+	s := &Server{History: history, Backend: backend, Model: "qwen4", Thinking: chat.ThinkingOn}
+	h := s.Handler()
+
+	// 1. WebChat new session has no inherited daemon workspace.
+	created := httptest.NewRecorder()
+	h.ServeHTTP(created, httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/sessions", nil))
+	var sess sessionView
+	if err := json.Unmarshal(created.Body.Bytes(), &sess); err != nil {
+		t.Fatal(err)
+	}
+	if sess.Workspace != "" {
+		t.Fatalf("new WebChat session should have empty workspace, got %q", sess.Workspace)
+	}
+
+	// 2. Streaming emits event: thinking before event: delta and persists thinking in turn.
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	_ = form.WriteField("message", "explain recursion")
+	_ = form.Close()
+	req := httptest.NewRequest(http.MethodPost, "/api/sessions/"+sess.ID+"/messages", &body)
+	req.Host = "127.0.0.1"
+	req.Header.Set("Content-Type", form.FormDataContentType())
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "event: thinking") || !strings.Contains(rec.Body.String(), "Step 1: analyze") {
+		t.Fatalf("thinking SSE missing: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// 3. Reloading session returns Thinking and ThinkingHTML.
+	getRec := httptest.NewRecorder()
+	h.ServeHTTP(getRec, httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/sessions/"+sess.ID, nil))
+	var loaded sessionView
+	if err := json.Unmarshal(getRec.Body.Bytes(), &loaded); err != nil {
+		t.Fatal(err)
+	}
+	if len(loaded.Turns) != 1 || !strings.Contains(loaded.Turns[0].Thinking, "Step 2: formulate answer.") || !strings.Contains(loaded.Turns[0].ThinkingHTML, "<p>") {
+		t.Fatalf("persisted thinking missing on reload: %+v", loaded.Turns)
+	}
+}
+
+func TestWebChatRegeneratePersonaAndMarkdownEnhancements(t *testing.T) {
+	history := store.Store{Root: t.TempDir(), Enabled: true}
+	var lastSystem string
+	callNum := 0
+	backend := backendFunc(func(_ context.Context, req chat.Request, onText func(string)) chat.Result {
+		lastSystem = req.System
+		callNum++
+		reply := fmt.Sprintf("reply %d to %s", callNum, req.Text)
+		onText(reply)
+		return chat.Result{Text: reply, StopReason: "end_turn"}
+	})
+	h := (&Server{History: history, Backend: backend, Model: "test-model", System: "base sys"}).Handler()
+
+	// 1. Create session with persona preset
+	createReq := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/sessions", strings.NewReader(`{"system":"Speak Japanese","system_label":"日语教练"}`))
+	createReq.Header.Set("Content-Type", "application/json")
+	createRec := httptest.NewRecorder()
+	h.ServeHTTP(createRec, createReq)
+	var sess sessionView
+	if err := json.Unmarshal(createRec.Body.Bytes(), &sess); err != nil {
+		t.Fatal(err)
+	}
+	if sess.System != "Speak Japanese" || sess.SystemLabel != "日语教练" {
+		t.Fatalf("persona not persisted on create: %+v", sess)
+	}
+
+	send := func(msg, fromTurn string) {
+		var body bytes.Buffer
+		form := multipart.NewWriter(&body)
+		_ = form.WriteField("message", msg)
+		if fromTurn != "" {
+			_ = form.WriteField("from_turn", fromTurn)
+		}
+		_ = form.Close()
+		req := httptest.NewRequest(http.MethodPost, "/api/sessions/"+sess.ID+"/messages", &body)
+		req.Host = "127.0.0.1"
+		req.Header.Set("Content-Type", form.FormDataContentType())
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("send failed: %d %s", rec.Code, rec.Body.String())
+		}
+	}
+
+	send("first prompt", "")
+	if !strings.Contains(lastSystem, "base sys") || !strings.Contains(lastSystem, "Speak Japanese") {
+		t.Fatalf("system prompt not injected: %q", lastSystem)
+	}
+	send("second prompt", "")
+
+	// 2. Edit & resend from turn 0 truncates stale turns
+	send("edited first", "0")
+	getRec := httptest.NewRecorder()
+	h.ServeHTTP(getRec, httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/sessions/"+sess.ID, nil))
+	var loaded sessionView
+	if err := json.Unmarshal(getRec.Body.Bytes(), &loaded); err != nil {
+		t.Fatal(err)
+	}
+	if len(loaded.Turns) != 1 || loaded.Turns[0].User != "edited first" || loaded.Turns[0].Assistant != "reply 3 to edited first" {
+		t.Fatalf("from_turn truncate failed: %+v", loaded.Turns)
+	}
+
+	// 3. Markdown external links open in new tab & tables wrapped in .table-wrap
+	mdHTML := renderMarkdown("Visit [Hoshi](https://example.com/hoshi)\n\n| A | B |\n|---|---|\n| 1 | 2 |")
+	if !strings.Contains(mdHTML, `target="_blank" rel="noopener noreferrer"`) {
+		t.Fatalf("external link missing target=_blank: %s", mdHTML)
+	}
+	if !strings.Contains(mdHTML, `<div class="table-wrap"><table>`) {
+		t.Fatalf("table missing .table-wrap: %s", mdHTML)
 	}
 }

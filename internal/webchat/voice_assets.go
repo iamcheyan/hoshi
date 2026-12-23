@@ -7,3 +7,6 @@ var smartTurnServerPy string
 
 //go:embed haru_bridge.py
 var haruBridgePy string
+
+//go:embed favicon.svg
+var faviconSVG []byte

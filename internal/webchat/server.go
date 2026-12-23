@@ -2,6 +2,7 @@ package webchat
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -35,6 +37,10 @@ type Server struct {
 	Backend                      chat.Backend
 	LocalModelBackend            chat.Backend
 	ListLocalModels              func(context.Context) ([]string, error)
+	ListCatalog                  func(context.Context) ([]ModelEntry, error)
+	ResolveModel                 func(context.Context, string, string) (ResolvedModel, error)
+	ToggleFavoriteModel          func(string, bool) error
+	EnsureLocalModel             func(context.Context, string, string) (bool, string, error)
 	Model, System                string
 	ModelContextWindow           func(string) int
 	Language                     string
@@ -43,6 +49,7 @@ type Server struct {
 	MaxOutput, MaxEdge, MaxBytes int
 	locks                        sync.Map
 	localModels                  sync.Map
+	sessionModels                sync.Map
 	ListPiSessions               func() []store.Session
 	LoadPiSession                func(string) (store.Session, error)
 	UpdatePiSessions             func(bool) error
@@ -68,42 +75,77 @@ type Server struct {
 	indexPaths                   map[string]string
 }
 type sessionView struct {
-	Workspace string     `json:"workspace"`
-	ID        string     `json:"id"`
-	Name      string     `json:"name"`
-	Model     string     `json:"model"`
-	Updated   string     `json:"updated,omitempty"`
-	Pinned    bool       `json:"pinned,omitempty"`
-	Folder    string     `json:"folder,omitempty"`
-	Source    string     `json:"source,omitempty"`
-	Turns     []turnView `json:"turns,omitempty"`
+	Workspace   string     `json:"workspace"`
+	ID          string     `json:"id"`
+	Name        string     `json:"name"`
+	Model       string     `json:"model"`
+	Updated     string     `json:"updated,omitempty"`
+	Pinned      bool       `json:"pinned,omitempty"`
+	Folder      string     `json:"folder,omitempty"`
+	Source      string     `json:"source,omitempty"`
+	Empty       bool       `json:"empty,omitempty"`
+	System      string     `json:"system,omitempty"`
+	SystemLabel string     `json:"system_label,omitempty"`
+	Turns       []turnView `json:"turns,omitempty"`
 }
 
 type sessionOrganization struct {
-	Pinned  map[string]bool   `json:"pinned"`
-	Folders map[string]string `json:"folders"`
-	Groups  []string          `json:"groups"`
+	Pinned       map[string]bool   `json:"pinned"`
+	Folders      map[string]string `json:"folders"`
+	Groups       []string          `json:"groups"`
+	Prompts      map[string]string `json:"prompts,omitempty"`
+	PromptLabels map[string]string `json:"prompt_labels,omitempty"`
 }
-type turnView struct {
-	User            string             `json:"user"`
-	Assistant       string             `json:"assistant"`
-	AssistantHTML   string             `json:"assistant_html"`
-	Model           string             `json:"model"`
-	Usage           *chat.Usage        `json:"usage,omitempty"`
-	TokensPerSecond float64            `json:"tokens_per_second,omitempty"`
-	Timestamp       string             `json:"timestamp"`
-	Attachments     []store.Attachment `json:"attachments,omitempty"`
+type attachmentView struct {
+	Name   string `json:"name"`
+	Format string `json:"format,omitempty"`
+	Width  int    `json:"width,omitempty"`
+	Height int    `json:"height,omitempty"`
+	Size   int    `json:"size,omitempty"`
+	URL    string `json:"url,omitempty"`
 }
 
-func makeTurnView(turn store.Turn) turnView {
+type turnView struct {
+	User            string           `json:"user"`
+	Assistant       string           `json:"assistant"`
+	AssistantHTML   string           `json:"assistant_html"`
+	Thinking        string           `json:"thinking,omitempty"`
+	ThinkingHTML    string           `json:"thinking_html,omitempty"`
+	Model           string           `json:"model"`
+	Usage           *chat.Usage      `json:"usage,omitempty"`
+	TokensPerSecond float64          `json:"tokens_per_second,omitempty"`
+	Timestamp       string           `json:"timestamp"`
+	Attachments     []attachmentView `json:"attachments,omitempty"`
+}
+
+func makeTurnView(sessionID string, turnIndex int, turn store.Turn) turnView {
 	view := turnView{
 		User:          turn.User,
 		Assistant:     turn.Assistant,
 		AssistantHTML: renderMarkdown(turn.Assistant),
+		Thinking:      turn.Thinking,
 		Model:         turn.Model,
 		Usage:         turn.Usage,
 		Timestamp:     turn.Timestamp,
-		Attachments:   turn.Attachments,
+	}
+	if len(turn.Attachments) > 0 {
+		view.Attachments = make([]attachmentView, 0, len(turn.Attachments))
+		for attIndex, a := range turn.Attachments {
+			av := attachmentView{
+				Name:   a.Name,
+				Format: a.Format,
+				Width:  a.Width,
+				Height: a.Height,
+				Size:   a.Size,
+			}
+			if sessionID != "" && (a.Data != "" || a.File != "") {
+				av.URL = "/api/sessions/" + url.PathEscape(sessionID) + "/attachments/" + strconv.Itoa(turnIndex) + "/" + strconv.Itoa(attIndex)
+			}
+			view.Attachments = append(view.Attachments, av)
+		}
+	}
+	if strings.TrimSpace(turn.Thinking) != "" {
+		view.ThinkingHTML = renderMarkdown(turn.Thinking)
 	}
 	if turn.Usage != nil && turn.Elapsed > 0 && turn.Usage.OutputTokens > 0 {
 		view.TokensPerSecond = float64(turn.Usage.OutputTokens) / turn.Elapsed.Seconds()
@@ -140,11 +182,19 @@ func (s *Server) Handler() http.Handler {
 		}
 		servePage(w, r)
 	})
+	serveFavicon := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/svg+xml")
+		w.Header().Set("Cache-Control", "public, max-age=86400")
+		_, _ = w.Write(faviconSVG)
+	}
+	mux.HandleFunc("GET /favicon.svg", serveFavicon)
+	mux.HandleFunc("GET /favicon.ico", serveFavicon)
 	mux.HandleFunc("GET /c/{id}", servePage)
 	mux.HandleFunc("GET /api/sessions", s.listSessions)
 	mux.HandleFunc("PATCH /api/sessions/{id}", s.updateSession)
 	mux.HandleFunc("DELETE /api/sessions/{id}", s.deleteSession)
 	mux.HandleFunc("GET /api/sessions/{id}/export", s.exportSession)
+	mux.HandleFunc("GET /api/sessions/{id}/attachments/{turn}/{index}", s.getSessionAttachment)
 	mux.HandleFunc("GET /api/folders", s.listFolders)
 	mux.HandleFunc("POST /api/folders", s.createFolder)
 	mux.HandleFunc("DELETE /api/folders/{name}", s.deleteFolder)
@@ -155,6 +205,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/sessions/{id}/generation", s.stopGeneration)
 	mux.HandleFunc("POST /api/sessions/{id}/model", s.changeModel)
 	mux.HandleFunc("GET /api/models", s.listModels)
+	mux.HandleFunc("POST /api/models/favorite", s.toggleModelFavorite)
+	mux.HandleFunc("POST /api/models/start", s.startLocalModel)
 	mux.HandleFunc("GET /api/settings", s.settings)
 	mux.HandleFunc("PATCH /api/settings", s.updateSettings)
 	mux.HandleFunc("POST /api/web/restart", s.restartWebService)
@@ -212,11 +264,11 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
 	})
 	out := make([]sessionView, 0, len(sessions))
 	for _, item := range sessions {
-		out = append(out, sessionView{ID: item.ID, Name: item.Name, Model: item.Model, Workspace: item.Cwd, Updated: item.Updated, Pinned: organization.Pinned[item.ID], Folder: organization.Folders[item.ID]})
+		out = append(out, sessionView{ID: item.ID, Name: item.Name, Model: item.Model, Workspace: item.Cwd, Updated: item.Updated, Pinned: organization.Pinned[item.ID], Folder: organization.Folders[item.ID], Empty: item.Empty})
 	}
 	if s.piEnabled() {
 		for _, item := range piSessions {
-			out = append(out, sessionView{ID: item.ID, Name: item.Name, Model: item.Model, Workspace: item.Cwd, Updated: item.Updated, Source: "pi"})
+			out = append(out, sessionView{ID: item.ID, Name: item.Name, Model: item.Model, Workspace: item.Cwd, Updated: item.Updated, Source: "pi", Empty: item.Empty})
 		}
 	}
 	writeJSON(w, out)
@@ -300,11 +352,13 @@ func (s *Server) updateSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Name   *string `json:"name"`
-		Pinned *bool   `json:"pinned"`
-		Folder *string `json:"folder"`
+		Name        *string `json:"name"`
+		Pinned      *bool   `json:"pinned"`
+		Folder      *string `json:"folder"`
+		System      *string `json:"system"`
+		SystemLabel *string `json:"system_label"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32768)).Decode(&req); err != nil {
 		writeError(w, 400, "Invalid session update")
 		return
 	}
@@ -325,6 +379,10 @@ func (s *Server) updateSession(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if req.System != nil && len(*req.System) > 16384 {
+		writeError(w, 400, "System prompt is too long")
+		return
+	}
 	if err := s.updateOrganization(func(o *sessionOrganization) {
 		if req.Pinned != nil {
 			o.Pinned[id] = *req.Pinned
@@ -337,12 +395,45 @@ func (s *Server) updateSession(w http.ResponseWriter, r *http.Request) {
 				o.Folders[id] = folder
 			}
 		}
+		if req.System != nil {
+			prompt := strings.TrimSpace(*req.System)
+			if prompt == "" {
+				delete(o.Prompts, id)
+				delete(o.PromptLabels, id)
+			} else {
+				o.Prompts[id] = prompt
+				if req.SystemLabel != nil {
+					label := strings.TrimSpace(*req.SystemLabel)
+					if label == "" {
+						delete(o.PromptLabels, id)
+					} else {
+						o.PromptLabels[id] = label
+					}
+				}
+			}
+		} else if req.SystemLabel != nil {
+			label := strings.TrimSpace(*req.SystemLabel)
+			if label == "" {
+				delete(o.PromptLabels, id)
+			} else {
+				o.PromptLabels[id] = label
+			}
+		}
 	}); err != nil {
 		writeError(w, 500, "Could not save conversation organization")
 		return
 	}
 	organization := s.loadOrganization()
-	writeJSON(w, sessionView{ID: session.ID, Name: session.Name, Model: session.Model, Workspace: session.Cwd, Pinned: organization.Pinned[id], Folder: organization.Folders[id]})
+	writeJSON(w, sessionView{
+		ID:          session.ID,
+		Name:        session.Name,
+		Model:       session.Model,
+		Workspace:   session.Cwd,
+		Pinned:      organization.Pinned[id],
+		Folder:      organization.Folders[id],
+		System:      organization.Prompts[id],
+		SystemLabel: organization.PromptLabels[id],
+	})
 }
 
 func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request) {
@@ -370,7 +461,12 @@ func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request) {
 	}
 	s.removeFromSessionIndex(id)
 	// Deletion has succeeded even if optional organization cleanup fails.
-	_ = s.updateOrganization(func(o *sessionOrganization) { delete(o.Pinned, id); delete(o.Folders, id) })
+	_ = s.updateOrganization(func(o *sessionOrganization) {
+		delete(o.Pinned, id)
+		delete(o.Folders, id)
+		delete(o.Prompts, id)
+		delete(o.PromptLabels, id)
+	})
 	if cacheWarning != nil {
 		writeJSON(w, map[string]string{"warning": "cleanup_failed"})
 		return
@@ -472,23 +568,43 @@ func (s *Server) deleteFolder(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) newSession(w http.ResponseWriter, r *http.Request) {
 	model := s.Model
+	var resolved *ResolvedModel
+	var customSystem, customLabel string
 	if r.Body != nil {
 		var req struct {
-			Model string `json:"model"`
+			Model       string `json:"model"`
+			Key         string `json:"key"`
+			System      string `json:"system"`
+			SystemLabel string `json:"system_label"`
 		}
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err == nil && req.Model != "" && req.Model != s.Model {
-			if s.ListLocalModels != nil {
-				ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
-				models, listErr := s.ListLocalModels(ctx)
-				cancel()
-				if listErr == nil && contains(models, req.Model) {
-					model = req.Model
-					s.localModels.Store(req.Model, struct{}{})
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32768)).Decode(&req); err == nil {
+			customSystem = strings.TrimSpace(req.System)
+			customLabel = strings.TrimSpace(req.SystemLabel)
+			if len(customSystem) > 16384 {
+				customSystem = customSystem[:16384]
+			}
+			if req.Model != "" || req.Key != "" {
+				if s.ResolveModel != nil {
+					ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+					res, resolveErr := s.ResolveModel(ctx, strings.TrimSpace(req.Model), strings.TrimSpace(req.Key))
+					cancel()
+					if resolveErr == nil && res.Model != "" {
+						model = res.Model
+						resolved = &res
+					}
+				} else if req.Model != "" && req.Model != s.Model && s.ListLocalModels != nil {
+					ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+					models, listErr := s.ListLocalModels(ctx)
+					cancel()
+					if listErr == nil && contains(models, req.Model) {
+						model = req.Model
+						s.localModels.Store(req.Model, struct{}{})
+					}
 				}
 			}
 		}
 	}
-	session := s.History.New("New chat", model)
+	session := s.History.NewGeneral("New chat", model)
 	if err := s.History.State(&session); err != nil {
 		writeError(w, 500, "Could not create conversation")
 		return
@@ -499,7 +615,26 @@ func (s *Server) newSession(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	writeJSON(w, sessionView{ID: session.ID, Name: session.Name, Model: session.Model, Workspace: session.Cwd, Updated: session.Updated})
+	if resolved != nil {
+		s.sessionModels.Store(session.ID, *resolved)
+	}
+	if customSystem != "" {
+		_ = s.updateOrganization(func(o *sessionOrganization) {
+			o.Prompts[session.ID] = customSystem
+			if customLabel != "" {
+				o.PromptLabels[session.ID] = customLabel
+			}
+		})
+	}
+	writeJSON(w, sessionView{
+		ID:          session.ID,
+		Name:        session.Name,
+		Model:       session.Model,
+		Workspace:   session.Cwd,
+		Updated:     session.Updated,
+		System:      customSystem,
+		SystemLabel: customLabel,
+	})
 }
 func (s *Server) forkSession(w http.ResponseWriter, r *http.Request) {
 	id, external := strings.CutPrefix(r.PathValue("id"), "pi-")
@@ -544,8 +679,8 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		view := sessionView{ID: session.ID, Name: session.Name, Model: session.Model, Workspace: session.Cwd, Source: "pi"}
-		for _, turn := range session.Turns {
-			view.Turns = append(view.Turns, makeTurnView(turn))
+		for idx, turn := range session.Turns {
+			view.Turns = append(view.Turns, makeTurnView(id, idx, turn))
 		}
 		writeJSON(w, view)
 		return
@@ -556,13 +691,98 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	organization := s.loadOrganization()
-	view := sessionView{ID: session.ID, Name: session.Name, Model: session.Model, Workspace: session.Cwd, Updated: session.Updated, Pinned: organization.Pinned[session.ID], Folder: organization.Folders[session.ID]}
-	for _, turn := range session.Turns {
+	view := sessionView{
+		ID:          session.ID,
+		Name:        session.Name,
+		Model:       session.Model,
+		Workspace:   session.Cwd,
+		Updated:     session.Updated,
+		Pinned:      organization.Pinned[session.ID],
+		Folder:      organization.Folders[session.ID],
+		System:      organization.Prompts[session.ID],
+		SystemLabel: organization.PromptLabels[session.ID],
+	}
+	for idx, turn := range session.Turns {
 		if turn.Status == "complete" || turn.Status == "interrupted" {
-			view.Turns = append(view.Turns, makeTurnView(turn))
+			view.Turns = append(view.Turns, makeTurnView(session.ID, idx, turn))
 		}
 	}
 	writeJSON(w, view)
+}
+
+func (s *Server) getSessionAttachment(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	turnIdx, err1 := strconv.Atoi(r.PathValue("turn"))
+	attIdx, err2 := strconv.Atoi(r.PathValue("index"))
+	if err1 != nil || err2 != nil || turnIdx < 0 || attIdx < 0 {
+		http.NotFound(w, r)
+		return
+	}
+	if strings.HasPrefix(id, "pi-") && !s.piEnabled() {
+		http.NotFound(w, r)
+		return
+	}
+	var session store.Session
+	var err error
+	if strings.HasPrefix(id, "pi-") && s.LoadPiSession != nil {
+		session, err = s.LoadPiSession(strings.TrimPrefix(id, "pi-"))
+	} else {
+		session, err = s.loadSession(id)
+	}
+	if err != nil || turnIdx >= len(session.Turns) || attIdx >= len(session.Turns[turnIdx].Attachments) {
+		http.NotFound(w, r)
+		return
+	}
+	att := session.Turns[turnIdx].Attachments[attIdx]
+	var raw []byte
+	if att.Data != "" {
+		raw, err = base64.StdEncoding.DecodeString(att.Data)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+	} else if att.File != "" && s.History.PiDir == "" && s.History.Root != "" {
+		if !strings.HasPrefix(att.File, "attachments/") || strings.Contains(att.File, "..") {
+			http.NotFound(w, r)
+			return
+		}
+		root, openErr := os.OpenRoot(filepath.Join(s.History.Root, session.ID))
+		if openErr != nil {
+			http.NotFound(w, r)
+			return
+		}
+		defer root.Close()
+		raw, err = root.ReadFile(att.File)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+	} else {
+		http.NotFound(w, r)
+		return
+	}
+	mediaType := http.DetectContentType(raw)
+	switch mediaType {
+	case "image/png", "image/jpeg", "image/webp", "image/gif":
+	default:
+		switch strings.ToLower(att.Format) {
+		case "png":
+			mediaType = "image/png"
+		case "jpg", "jpeg":
+			mediaType = "image/jpeg"
+		case "webp":
+			mediaType = "image/webp"
+		case "gif":
+			mediaType = "image/gif"
+		default:
+			http.NotFound(w, r)
+			return
+		}
+	}
+	w.Header().Set("Content-Type", mediaType)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	_, _ = w.Write(raw)
 }
 func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(r.PathValue("id"), "pi-") {
@@ -628,7 +848,9 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 		names = append(names, name)
 	}
 	text := original + content.String()
-	if strings.TrimSpace(text) == "" && len(imgs) == 0 {
+	fromTurnRaw := strings.TrimSpace(r.FormValue("from_turn"))
+	keepTurnImages := r.FormValue("keep_turn_images") == "1"
+	if strings.TrimSpace(text) == "" && len(imgs) == 0 && !(fromTurnRaw != "" && keepTurnImages) {
 		writeError(w, 400, "Enter a message or attach a file")
 		return
 	}
@@ -646,8 +868,79 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 403, "Pi sessions are read-only")
 		return
 	}
+	if fromTurnRaw != "" {
+		fromTurn, convErr := strconv.Atoi(fromTurnRaw)
+		if convErr != nil || fromTurn < 0 {
+			writeError(w, 400, "Invalid from_turn")
+			return
+		}
+		if keepTurnImages && len(imgs) == 0 && fromTurn < len(session.Turns) {
+			for _, att := range session.Turns[fromTurn].Attachments {
+				if att.Data != "" {
+					if raw, decErr := base64.StdEncoding.DecodeString(att.Data); decErr == nil && len(raw) > 0 {
+						imgs = append(imgs, chat.Image{Name: att.Name, Format: att.Format, Data: raw, Width: att.Width, Height: att.Height})
+					}
+				} else if att.File != "" && s.History.PiDir == "" && s.History.Root != "" {
+					if strings.HasPrefix(att.File, "attachments/") && !strings.Contains(att.File, "..") {
+						if root, openErr := os.OpenRoot(filepath.Join(s.History.Root, session.ID)); openErr == nil {
+							if raw, readErr := root.ReadFile(att.File); readErr == nil && len(raw) > 0 {
+								imgs = append(imgs, chat.Image{Name: att.Name, Format: att.Format, Data: raw, Width: att.Width, Height: att.Height})
+							}
+							_ = root.Close()
+						}
+					}
+				}
+			}
+		}
+		if strings.TrimSpace(text) == "" && len(imgs) == 0 {
+			writeError(w, 400, "Enter a message or attach a file")
+			return
+		}
+		if session.Pi != nil {
+			userIndex := 0
+			for _, entry := range session.Pi.ActiveBranch() {
+				if entry.Type != "message" {
+					continue
+				}
+				var msg pimsg.Message
+				if json.Unmarshal(entry.Message, &msg) != nil || msg.Role != pimsg.RoleUser {
+					continue
+				}
+				if userIndex == fromTurn {
+					if entry.ParentID == nil || *entry.ParentID == "" {
+						session.Pi.ResetLeaf()
+					} else if err := session.Pi.Branch(*entry.ParentID); err != nil {
+						writeError(w, 500, "Could not branch conversation")
+						return
+					}
+					break
+				}
+				userIndex++
+			}
+		} else if err := s.History.TruncateTurns(&session, fromTurn); err != nil {
+			writeError(w, 500, "Could not truncate conversation")
+			return
+		}
+	}
 	if session.Model == "" {
 		session.Model = s.Model
+	}
+	if s.EnsureLocalModel != nil {
+		var key string
+		if bound, ok := s.sessionModels.Load(session.ID); ok {
+			res := bound.(ResolvedModel)
+			key = res.Key
+			if res.Local && !res.Running && res.CanAutoStart {
+				_, _, _ = s.EnsureLocalModel(ctx, res.Model, res.Key)
+			}
+		} else if s.ResolveModel != nil {
+			if res, err := s.ResolveModel(ctx, session.Model, key); err == nil {
+				s.sessionModels.Store(session.ID, res)
+				if res.Local && !res.Running && res.CanAutoStart {
+					_, _, _ = s.EnsureLocalModel(ctx, res.Model, res.Key)
+				}
+			}
+		}
 	}
 	backend, request, piConversation := s.conversationRequest(session, text, imgs)
 	if piConversation != nil {
@@ -668,11 +961,15 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 	flusher.Flush()
 	var streamMu sync.Mutex
 	var streamText strings.Builder
+	var thinkingText strings.Builder
+	var thinkingStarted time.Time
 	streamErr := false
 	resetStream := func() error {
 		streamMu.Lock()
 		defer streamMu.Unlock()
 		streamText.Reset()
+		thinkingText.Reset()
+		thinkingStarted = time.Time{}
 		if _, err := io.WriteString(w, "event: retry\ndata: {}\n\n"); err != nil {
 			streamErr = true
 			return err
@@ -690,6 +987,30 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 		return resetStream()
 	}
 	request.OnContextRetry = resetStream
+	request.OnThinking = func(chunk string) {
+		if chunk == "" {
+			return
+		}
+		streamMu.Lock()
+		defer streamMu.Unlock()
+		if streamErr {
+			return
+		}
+		if thinkingStarted.IsZero() {
+			thinkingStarted = time.Now()
+		}
+		thinkingText.WriteString(chunk)
+		data, _ := json.Marshal(map[string]any{
+			"text":       chunk,
+			"html":       renderMarkdown(thinkingText.String()),
+			"elapsed_ms": time.Since(thinkingStarted).Milliseconds(),
+		})
+		if _, err := fmt.Fprintf(w, "event: thinking\ndata: %s\n\n", data); err != nil {
+			streamErr = true
+			return
+		}
+		flusher.Flush()
+	}
 	started := time.Now()
 	result := backend.Send(ctx, request, func(chunk string) {
 		streamMu.Lock()
@@ -707,6 +1028,7 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 	})
 	streamMu.Lock()
 	writeFailed := streamErr
+	finalThinking := strings.TrimSpace(thinkingText.String())
 	streamMu.Unlock()
 	if r.Context().Err() != nil {
 		return
@@ -736,7 +1058,7 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 	if status == "interrupted" {
 		result.Usage = interruptedUsage(request, result)
 	}
-	turn := store.Turn{Model: session.Model, User: text, Assistant: result.Text, Status: status, Usage: result.Usage, Elapsed: max(time.Nanosecond, time.Since(started))}
+	turn := store.Turn{Model: session.Model, User: text, Assistant: result.Text, Thinking: finalThinking, Status: status, Usage: result.Usage, Elapsed: max(time.Nanosecond, time.Since(started))}
 	if err := s.History.State(&session); err != nil {
 		data, _ := json.Marshal(map[string]string{"error": "Could not update conversation"})
 		_, _ = fmt.Fprintf(w, "event: error\ndata: %s\n\n", data)
@@ -780,20 +1102,65 @@ func interruptedUsage(request chat.Request, result chat.Result) *chat.Usage {
 func (s *Server) conversationRequest(session store.Session, text string, images []chat.Image) (chat.Backend, chat.Request, *store.PiConversation) {
 	backend := s.Backend
 	provider, api := s.Provider, s.API
-	if _, installed := s.localModels.Load(session.Model); s.LocalModelBackend != nil && installed {
+	modelName := session.Model
+	contextWindow := 0
+	if bound, ok := s.sessionModels.Load(session.ID); ok {
+		res := bound.(ResolvedModel)
+		if res.Backend != nil {
+			backend = res.Backend
+		}
+		if res.Model != "" {
+			modelName = res.Model
+		}
+		if res.Provider != "" {
+			provider = res.Provider
+		}
+		if res.API != "" {
+			api = res.API
+		}
+		contextWindow = res.ContextWindow
+	} else if s.ResolveModel != nil && modelName != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		res, err := s.ResolveModel(ctx, modelName, "")
+		cancel()
+		if err == nil && res.Backend != nil {
+			backend = res.Backend
+			if res.Model != "" {
+				modelName = res.Model
+			}
+			if res.Provider != "" {
+				provider = res.Provider
+			}
+			if res.API != "" {
+				api = res.API
+			}
+			contextWindow = res.ContextWindow
+			s.sessionModels.Store(session.ID, res)
+		}
+	} else if _, installed := s.localModels.Load(session.Model); s.LocalModelBackend != nil && installed {
 		backend, provider, api = s.LocalModelBackend, "openai", "openai-completions"
 	}
 	settings := store.MergePiRunSettings(s.PiRunSettings, store.LoadPiRunSettings(session.Cwd))
 	s.settingsMu.RLock()
 	thinking := s.Thinking
 	s.settingsMu.RUnlock()
-	request := chat.Request{BlockImages: settings.BlockImages(), Model: session.Model, Text: text, System: s.System, Images: images, Thinking: thinking, MaxOutput: s.MaxOutput, Provider: provider, API: api, Retry: chat.DefaultRetryPolicy()}
+	systemPrompt := s.System
+	if customPrompt := strings.TrimSpace(s.loadOrganization().Prompts[session.ID]); customPrompt != "" {
+		if strings.TrimSpace(systemPrompt) != "" {
+			systemPrompt = systemPrompt + "\n\n" + customPrompt
+		} else {
+			systemPrompt = customPrompt
+		}
+	}
+	request := chat.Request{BlockImages: settings.BlockImages(), Model: modelName, Text: text, System: systemPrompt, Images: images, Thinking: thinking, MaxOutput: s.MaxOutput, Provider: provider, API: api, Retry: chat.DefaultRetryPolicy()}
 	var conversation *store.PiConversation
 	if session.Pi != nil {
 		if store.IsHoshiPiSession(session.Pi) {
 			conversation = &store.PiConversation{Session: session.Pi, Backend: backend, Settings: settings}
-			if s.ModelContextWindow != nil {
-				conversation.Window = s.ModelContextWindow(session.Model)
+			if contextWindow > 0 {
+				conversation.Window = contextWindow
+			} else if s.ModelContextWindow != nil {
+				conversation.Window = s.ModelContextWindow(modelName)
 			}
 			conversation.Bind(&request)
 			request.BeforeSettle = func(ctx context.Context) error {
@@ -837,6 +1204,32 @@ func contains(models []string, model string) bool {
 }
 
 func (s *Server) listModels(w http.ResponseWriter, r *http.Request) {
+	if s.ListCatalog != nil {
+		ctx, cancel := context.WithTimeout(r.Context(), 6*time.Second)
+		defer cancel()
+		entries, err := s.ListCatalog(ctx)
+		if err == nil {
+			installed := make([]string, 0, len(entries))
+			seen := make(map[string]bool, len(entries))
+			currentKey := ""
+			for _, e := range entries {
+				if e.Current && currentKey == "" {
+					currentKey = e.Key
+				}
+				if !seen[e.ID] {
+					installed = append(installed, e.ID)
+					seen[e.ID] = true
+				}
+			}
+			writeJSON(w, map[string]any{
+				"current":     s.Model,
+				"current_key": currentKey,
+				"installed":   installed,
+				"models":      entries,
+			})
+			return
+		}
+	}
 	models := []string{}
 	if s.ListLocalModels != nil {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
@@ -949,23 +1342,39 @@ func (s *Server) changeModel(w http.ResponseWriter, r *http.Request) {
 	}
 	var request struct {
 		Model string `json:"model"`
+		Key   string `json:"key"`
 	}
-	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&request) != nil || strings.TrimSpace(request.Model) == "" {
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&request) != nil || (strings.TrimSpace(request.Model) == "" && strings.TrimSpace(request.Key) == "") {
 		writeError(w, http.StatusBadRequest, "Invalid model selection")
 		return
 	}
-	isDefault := s.Model != "" && request.Model == s.Model
-	if !isDefault {
-		if s.ListLocalModels == nil {
-			writeError(w, http.StatusNotFound, "No installed local models are available")
+	modelID := strings.TrimSpace(request.Model)
+	modelKey := strings.TrimSpace(request.Key)
+	var resolved *ResolvedModel
+	if s.ResolveModel != nil {
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		res, err := s.ResolveModel(ctx, modelID, modelKey)
+		cancel()
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
-		defer cancel()
-		models, err := s.ListLocalModels(ctx)
-		if err != nil || !contains(models, request.Model) {
-			writeError(w, http.StatusBadRequest, "Choose an installed local model")
-			return
+		modelID = res.Model
+		resolved = &res
+	} else {
+		isDefault := s.Model != "" && modelID == s.Model
+		if !isDefault {
+			if s.ListLocalModels == nil {
+				writeError(w, http.StatusNotFound, "No installed local models are available")
+				return
+			}
+			ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+			defer cancel()
+			models, err := s.ListLocalModels(ctx)
+			if err != nil || !contains(models, modelID) {
+				writeError(w, http.StatusBadRequest, "Choose an installed local model")
+				return
+			}
 		}
 	}
 	id := r.PathValue("id")
@@ -974,15 +1383,28 @@ func (s *Server) changeModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer unlock()
-	session.Model = request.Model
+	session.Model = modelID
 	if err := s.History.State(&session); err != nil {
 		writeError(w, http.StatusInternalServerError, "Could not update conversation")
 		return
 	}
-	if !isDefault {
-		s.localModels.Store(request.Model, struct{}{})
+	if resolved != nil {
+		s.sessionModels.Store(id, *resolved)
+		writeJSON(w, map[string]any{
+			"model":          resolved.Model,
+			"key":            resolved.Key,
+			"provider":       resolved.Provider,
+			"context_window": resolved.ContextWindow,
+			"local":          resolved.Local,
+			"running":        resolved.Running,
+			"can_auto_start": resolved.CanAutoStart,
+		})
+		return
 	}
-	writeJSON(w, map[string]string{"model": request.Model})
+	if s.Model == "" || modelID != s.Model {
+		s.localModels.Store(modelID, struct{}{})
+	}
+	writeJSON(w, map[string]string{"model": modelID})
 }
 func isImage(name string) bool {
 	ext := strings.ToLower(filepath.Ext(name))
@@ -1014,7 +1436,14 @@ func decodeImage(name string, data []byte, edge, limit int) (chat.Image, error) 
 		return chat.Image{}, err
 	}
 	defer os.Remove(imagePath)
-	return images.Read(imagePath, edge, limit)
+	img, err := images.Read(imagePath, edge, limit)
+	if err != nil {
+		return chat.Image{}, err
+	}
+	if base := filepath.Base(name); base != "" && base != "." && base != string(filepath.Separator) {
+		img.Name = base
+	}
+	return img, nil
 }
 func firstRunes(value string, count int) string {
 	runes := []rune(strings.Join(strings.Fields(value), " "))
