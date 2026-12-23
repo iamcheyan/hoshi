@@ -711,10 +711,6 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 	if ctx.Err() != nil || result.StopReason == "interrupted" {
 		status = "interrupted"
 	}
-	if status == "interrupted" && strings.TrimSpace(result.Text) == "" {
-		_, _ = io.WriteString(w, "event: stopped-before-token\ndata: {}\n\n")
-		return
-	}
 	turn := store.Turn{Model: session.Model, User: text, Assistant: result.Text, Status: status, Usage: result.Usage}
 	if err := s.History.State(&session); err != nil {
 		data, _ := json.Marshal(map[string]string{"error": "Could not update conversation"})
@@ -767,8 +763,14 @@ func (s *Server) conversationRequest(session store.Session, text string, images 
 		}
 	} else {
 		for _, turn := range session.Turns {
-			if (turn.Status == "complete" || turn.Status == "interrupted") && strings.TrimSpace(turn.User) != "" && strings.TrimSpace(turn.Assistant) != "" {
-				request.History = append(request.History, chat.Pair{User: turn.User, Assistant: turn.Assistant})
+			if (turn.Status == "complete" || turn.Status == "interrupted") && strings.TrimSpace(turn.User) != "" {
+				assistant := turn.Assistant
+				if turn.Status == "interrupted" && strings.TrimSpace(assistant) == "" {
+					assistant = chat.InterruptedAssistantContext
+				}
+				if strings.TrimSpace(assistant) != "" {
+					request.History = append(request.History, chat.Pair{User: turn.User, Assistant: assistant})
+				}
 			}
 		}
 	}

@@ -1591,8 +1591,14 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	}()
 	var history []chat.Pair
 	for _, t := range a.session.Turns[min(max(a.session.ContextStart, 0), len(a.session.Turns)):] {
-		if (t.Status == "complete" || t.Status == "interrupted") && strings.TrimSpace(t.User) != "" && strings.TrimSpace(t.Assistant) != "" {
-			history = append(history, chat.Pair{User: t.User, Assistant: t.Assistant})
+		if (t.Status == "complete" || t.Status == "interrupted") && strings.TrimSpace(t.User) != "" {
+			assistant := t.Assistant
+			if t.Status == "interrupted" && strings.TrimSpace(assistant) == "" {
+				assistant = chat.InterruptedAssistantContext
+			}
+			if strings.TrimSpace(assistant) != "" {
+				history = append(history, chat.Pair{User: t.User, Assistant: assistant})
+			}
 		}
 	}
 	thinking := a.cfg.Thinking
@@ -2371,7 +2377,7 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		} else if a.cfg.History {
 			a.problem(a.prefs.SaveModel(a.session.Model))
 		}
-	} else if status == "interrupted" && answerShown {
+	} else if status == "interrupted" {
 		a.draft = nil
 	} else {
 		a.draft = parts

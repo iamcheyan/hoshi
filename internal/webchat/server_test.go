@@ -220,6 +220,63 @@ func TestWebChatStopGenerationPersistsPartialTurn(t *testing.T) {
 	}
 }
 
+func TestWebChatStopBeforeTokenPreservesPromptForFollowUp(t *testing.T) {
+	history := store.Store{Root: t.TempDir(), Enabled: true}
+	started := make(chan struct{})
+	var calls atomic.Int32
+	var followupHistory []chat.Pair
+	backend := backendFunc(func(ctx context.Context, req chat.Request, _ func(string)) chat.Result {
+		if calls.Add(1) == 1 {
+			close(started)
+			<-ctx.Done()
+			return chat.Result{StopReason: "interrupted", Err: ctx.Err()}
+		}
+		followupHistory = append([]chat.Pair(nil), req.History...)
+		return chat.Result{Text: "continued", StopReason: "end_turn"}
+	})
+	server := &Server{History: history, Backend: backend, Model: "test-model"}
+	handler := server.Handler()
+	created := httptest.NewRecorder()
+	handler.ServeHTTP(created, httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/sessions", nil))
+	var session sessionView
+	if err := json.Unmarshal(created.Body.Bytes(), &session); err != nil {
+		t.Fatal(err)
+	}
+	send := func(text string) *httptest.ResponseRecorder {
+		var body bytes.Buffer
+		form := multipart.NewWriter(&body)
+		if err := form.WriteField("message", text); err != nil {
+			t.Fatal(err)
+		}
+		if err := form.Close(); err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodPost, "/api/sessions/"+session.ID+"/messages", &body)
+		req.Host = "127.0.0.1"
+		req.Header.Set("Content-Type", form.FormDataContentType())
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, req)
+		return response
+	}
+	firstDone := make(chan *httptest.ResponseRecorder, 1)
+	go func() { firstDone <- send("first prompt") }()
+	<-started
+	stop := httptest.NewRecorder()
+	handler.ServeHTTP(stop, httptest.NewRequest(http.MethodDelete, "http://127.0.0.1/api/sessions/"+session.ID+"/generation", nil))
+	first := <-firstDone
+	if first.Code != http.StatusOK || !strings.Contains(first.Body.String(), "event: stopped") {
+		t.Fatalf("first request was not saved as stopped: %d %s", first.Code, first.Body.String())
+	}
+	second := send("continue from there")
+	if second.Code != http.StatusOK || len(followupHistory) != 1 || followupHistory[0].User != "first prompt" || followupHistory[0].Assistant != chat.InterruptedAssistantContext {
+		t.Fatalf("follow-up lost interrupted prompt context: code=%d history=%+v", second.Code, followupHistory)
+	}
+	loaded, err := history.Load(session.ID)
+	if err != nil || len(loaded.Turns) != 2 || loaded.Turns[0].Status != "interrupted" {
+		t.Fatalf("interrupted prompt was not persisted: turns=%+v err=%v", loaded.Turns, err)
+	}
+}
+
 func TestWebSessionManagementRenamePinFolderExportAndDelete(t *testing.T) {
 	history := store.Store{Root: t.TempDir(), Enabled: true}
 	server := &Server{History: history, Model: "test-model"}
