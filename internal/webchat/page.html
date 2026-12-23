@@ -1361,7 +1361,7 @@ body.home-mode .home-chips {
 
 /* Composer Container */
 .composer-wrap {
-  padding: 8px 20px max(20px, env(safe-area-inset-bottom));
+  padding: 4px 20px max(14px, env(safe-area-inset-bottom));
   background: linear-gradient(transparent, var(--bg) 22%);
   position: relative;
   flex: 0 0 auto;
@@ -1411,14 +1411,14 @@ body.home-mode .scroll-bottom {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 2px;
-  max-width: 740px;
+  gap: 0;
+  max-width: 760px;
   margin: 0 auto;
   border: 1px solid var(--border-strong);
-  border-radius: 30px;
+  border-radius: 24px;
   background: var(--surface);
   box-shadow: var(--shadow-composer);
-  padding: 5px 7px;
+  padding: 4px 6px;
   cursor: text;
   transition: border-color 0.16s ease, box-shadow 0.16s ease;
 }
@@ -1429,11 +1429,11 @@ body.home-mode .scroll-bottom {
 
 .composer:focus-within {
   border-color: var(--border-focus);
-  box-shadow: 0 6px 28px rgba(0, 0, 0, 0.32);
+  box-shadow: 0 5px 20px rgba(0, 0, 0, 0.28);
 }
 
 :root[data-theme="light"] .composer:focus-within {
-  box-shadow: 0 6px 28px rgba(0, 0, 0, 0.1);
+  box-shadow: 0 5px 20px rgba(0, 0, 0, 0.09);
 }
 
 .composer.drop-target {
@@ -1502,17 +1502,17 @@ body.home-mode .scroll-bottom {
   display: block;
   width: 100%;
   resize: none;
-  min-height: 46px;
-  height: 46px;
+  min-height: 40px;
+  height: 40px;
   max-height: min(200px, 34dvh);
   overflow-y: auto;
   border: 0;
   outline: 0;
   background: transparent;
   color: var(--text);
-  padding: 11px 44px 9px 15px;
+  padding: 8px 40px 8px 14px;
   font-size: 15px;
-  line-height: 1.55;
+  line-height: 1.5;
   scrollbar-width: thin;
   scrollbar-color: var(--scroll-thumb) var(--scroll-track);
 }
@@ -1523,11 +1523,11 @@ body.home-mode .scroll-bottom {
 
 .composer-expand {
   position: absolute;
-  right: 8px;
-  top: 10px;
-  width: 30px;
-  height: 30px;
-  border-radius: 8px;
+  right: 7px;
+  top: 6px;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
   display: grid;
   place-items: center;
   color: var(--text-muted);
@@ -1548,8 +1548,8 @@ body.home-mode .scroll-bottom {
 }
 
 .composer-expand svg {
-  width: 15px;
-  height: 15px;
+  width: 14px;
+  height: 14px;
   fill: none;
   stroke: currentColor;
   stroke-width: 1.8;
@@ -1560,14 +1560,14 @@ body.home-mode .scroll-bottom {
 .actions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   flex: 0 0 auto;
   padding: 0 2px 0 0;
 }
 
 .composer-icon-btn {
-  width: 34px;
-  height: 34px;
+  width: 30px;
+  height: 30px;
   border-radius: 50%;
   display: inline-grid;
   place-items: center;
@@ -1605,8 +1605,8 @@ body.home-mode .hint {
 }
 
 .send {
-  width: 34px;
-  height: 34px;
+  width: 30px;
+  height: 30px;
   border-radius: 50%;
   display: inline-grid;
   place-items: center;
@@ -2394,8 +2394,8 @@ body.mobile-sidebar::after {
   .notice-banner { margin: 2px 10px 0; padding: 10px 12px; font-size: 12.5px; }
   body.home-mode .stage { padding: 0 12px 6vh; }
   .messages { padding: 16px 14px 12px; }
-  .composer-wrap { padding: 6px 10px max(12px, env(safe-area-inset-bottom)); }
-  .composer { border-radius: 26px; }
+  .composer-wrap { padding: 4px 10px max(10px, env(safe-area-inset-bottom)); }
+  .composer { border-radius: 22px; }
   .textarea { max-height: 28dvh; font-size: 15px; }
   .hint { display: none; }
   .user { max-width: 90%; }
@@ -4460,7 +4460,7 @@ function resizeMessage() {
   const t = $('message');
   if ($('composerWrap').classList.contains('expanded')) return;
   t.style.height = 'auto';
-  t.style.height = Math.max(52, Math.min(t.scrollHeight, Math.min(200, innerHeight * 0.34))) + 'px';
+  t.style.height = Math.max(40, Math.min(t.scrollHeight, Math.min(200, innerHeight * 0.34))) + 'px';
 }
 
 $('composerExpand').addEventListener('mousedown', e => e.preventDefault());
