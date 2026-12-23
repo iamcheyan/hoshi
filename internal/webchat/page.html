@@ -557,6 +557,15 @@ body.collapsed aside#sidebar {
   min-width: 0;
 }
 
+.item-notice-dot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: #35c979;
+  box-shadow: 0 0 0 3px color-mix(in srgb, #35c979 16%, transparent);
+}
+
 .pi-badge {
   font-size: 10px;
   font-weight: 600;
@@ -2991,6 +3000,7 @@ const words = {
     close: '关闭',
     removeFile: '移除附件',
     stopGeneration: '停止生成',
+    replyReady: '回答已完成，点击查看',
     stopVoice: '结束语音模式',
     finishRecording: '发送语音',
     themeSetting: '外观主题',
@@ -3106,6 +3116,7 @@ const words = {
     close: 'Close',
     removeFile: 'Remove attachment',
     stopGeneration: 'Stop generation',
+    replyReady: 'Reply ready, click to view',
     stopVoice: 'End voice mode',
     finishRecording: 'Finish recording',
     themeSetting: 'Color theme',
@@ -3221,6 +3232,7 @@ const words = {
     close: '閉じる',
     removeFile: '添付ファイルを削除',
     stopGeneration: '生成を停止',
+    replyReady: '回答が完了しました。クリックして表示',
     stopVoice: '音声モードを終了',
     finishRecording: '録音を終了',
     themeSetting: 'カラーテーマ',
@@ -3319,11 +3331,12 @@ const composerLabels = {
   ja: ['エディターを全画面表示', 'エディターを縮小']
 };
 
-let lang = 'en', current = '', conversations = [], folders = [], busy = false, started = false;
+let lang = 'en', current = '', conversations = [], folders = [], busy = false;
 let installed = [], defaultModel = '', draftModel = '', queuedFiles = [];
 let indexStatus = 'ready', indexTimer = null, indexRequest = 0, indexStarted = false;
 let filterPinnedOnly = false, starterPageIndex = 0, webServiceAddress = '', voiceAvailable = false, voiceStatusData = null;
 let navigationRequest = 0, navigationPending = false, activeSession = null, transcriptTimer, transcriptRequest;
+const generationTasks = new Map(), unreadSessions = new Set();
 let activeFloatingMenu = null;
 const collapsedGroups = new Set();
 
@@ -3611,6 +3624,20 @@ function updateSendButton() {
   nameControl(btn, tr(busy ? 'stopGeneration' : 'send'));
 }
 
+function syncBusyState() {
+  const task = current ? generationTasks.get(current) : null;
+  busy = Boolean(task);
+  const button = $('send');
+  if (busy) {
+    button.dataset.busy = 'true';
+    button.dataset.session = current;
+  } else {
+    delete button.dataset.busy;
+    delete button.dataset.session;
+  }
+  updateSendButton();
+}
+
 function paintBanner() {
   const banner = $('noticeBanner'), text = $('noticeText'), action = $('noticeAction'), closeBtn = $('noticeClose');
   if (activeSession?.source === 'pi') {
@@ -3812,6 +3839,7 @@ function enterHomeDraft(syncURL = true) {
   navigationPending = false;
   current = '';
   activeSession = null;
+  syncBusyState();
   document.body.classList.remove('pi-readonly');
   $('message').readOnly = false;
   for (const id of ['attach', 'send', 'voice']) $(id).disabled = false;
@@ -4069,6 +4097,12 @@ function sessionRow(s) {
   e.href = sessionHref(s.id);
   if (s.pinned) e.append(node('span', 'item-pin', '★'));
   e.append(node('span', 'item-text', s.name || tr('unnamed')));
+  if (unreadSessions.has(s.id)) {
+    const dot = node('span', 'item-notice-dot');
+    dot.title = tr('replyReady');
+    dot.setAttribute('aria-label', tr('replyReady'));
+    e.append(dot);
+  }
   if (s.source === 'pi') e.append(node('span', 'pi-badge', 'Pi'));
   e.title = s.name || tr('unnamed');
   e.onclick = ev => {
@@ -4256,6 +4290,8 @@ scrollBottom.onclick = () => { messages.focus({ preventScroll: true }); scrollTo
 function draw(session, scroll) {
   activeSession = session;
   current = session.id;
+  unreadSessions.delete(session.id);
+  syncBusyState();
   const readonly = session.source === 'pi';
   document.body.classList.toggle('pi-readonly', readonly);
   $('message').readOnly = readonly;
@@ -4766,7 +4802,7 @@ $('composer').onsubmit = async e => {
   e.preventDefault();
   const requested = navigationRequest;
   await fileQueue;
-  if (busy || navigationPending || requested !== navigationRequest || activeSession?.source === 'pi') return;
+  if (navigationPending || requested !== navigationRequest || activeSession?.source === 'pi') return;
   const draft = $('message').value, value = draft.trim(), files = [...queuedFiles];
   if (!value && !files.length) return;
 
@@ -4777,13 +4813,12 @@ $('composer').onsubmit = async e => {
   }
 
   if (!current && !await create()) return;
-  if (busy) return;
-  const sessionId = current, request = navigationRequest;
-  const stillViewing = () => request === navigationRequest;
+  if (generationTasks.has(current)) return;
+  const sessionId = current;
+  const stillViewing = () => current === sessionId;
   const redrawAfterSend = () => stillViewing() ? openSession(sessionId, beginNavigation(), true) : Promise.resolve(false);
 
   setHomeMode(false);
-  started = false;
   const article = node('article', 'msg');
   article.append(buildUserBubble(value, files.map(f => ({ name: f.name }))));
   const reply = node('div', 'assistant');
@@ -4797,22 +4832,19 @@ $('composer').onsubmit = async e => {
   messageList.append(article);
   scrollToBottom();
 
-  const button = $('send'), body = new FormData();
+  const body = new FormData();
   body.append('message', value);
   for (const file of files) body.append('files', file);
   $('message').value = '';
   resizeMessage();
   queuedFiles = [];
   renderQueuedFiles();
-  busy = true;
-  started = false;
-  button.dataset.busy = 'true';
-  button.dataset.session = sessionId;
-  updateSendButton();
   $('error').textContent = '';
 
   const controller = new AbortController();
-  window.activeChatController = controller;
+  generationTasks.set(sessionId, { controller, reply, typing, draft, files });
+  syncBusyState();
+  let completed = false;
 
   try {
     const response = await fetch('/api/sessions/' + encodeURIComponent(sessionId) + '/messages', {
@@ -4839,24 +4871,24 @@ $('composer').onsubmit = async e => {
         const payload = JSON.parse(data);
         if (event === 'delta') {
           const follow = stillViewing() && nearBottom();
-          started = true;
           answer += payload.text;
           reply.innerHTML = payload.html || escapeHTML(answer).replace(/\n/g, '<br>');
           if (follow) scrollToBottom();
         } else if (event === 'retry') {
           const follow = stillViewing() && nearBottom();
           answer = '';
-          started = false;
           reply.replaceChildren(typing);
           if (follow) scrollToBottom();
         } else if (event === 'error') {
           throw Error(payload.error);
         } else if (event === 'stopped-before-token') {
-          const input = $('message');
-          input.value = input.value ? draft + '\n' + input.value : draft;
-          resizeMessage();
-          queuedFiles = [...files, ...queuedFiles];
-          renderQueuedFiles();
+          if (stillViewing()) {
+            const input = $('message');
+            input.value = input.value ? draft + '\n' + input.value : draft;
+            resizeMessage();
+            queuedFiles = [...files, ...queuedFiles];
+            renderQueuedFiles();
+          }
           await redrawAfterSend();
           return;
         } else if (event === 'stopped') {
@@ -4865,11 +4897,12 @@ $('composer').onsubmit = async e => {
         }
       }
     }
+    completed = true;
     await redrawAfterSend();
     void refresh();
   } catch (err) {
     if (err.name !== 'AbortError') {
-      showError(err.message);
+      if (stillViewing()) showError(err.message);
       if (reply.querySelector('.typing')) reply.textContent = err.message;
     } else {
       await redrawAfterSend();
@@ -4880,11 +4913,12 @@ $('composer').onsubmit = async e => {
       addCodeCopyControls(reply);
       if (follow) scrollToBottom();
     }
-    busy = false;
-    delete button.dataset.busy;
-    delete button.dataset.session;
-    updateSendButton();
-    window.activeChatController = null;
+    generationTasks.delete(sessionId);
+    if (completed && current !== sessionId) {
+      unreadSessions.add(sessionId);
+      paintList();
+    }
+    syncBusyState();
     if (current === sessionId && !navigationPending) $('message').focus();
   }
 };
