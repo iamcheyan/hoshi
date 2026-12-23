@@ -3040,6 +3040,9 @@ func (a *app) command(msg string) bool {
 			return true
 		}
 	}
+	if len(args) == 1 {
+		a.rememberSettingChoice(command, args[0])
+	}
 	switch command {
 	case "/mcp":
 		mcpArgs := []string{"list"}

@@ -40,6 +40,31 @@ func (a *app) modelConfigSourceLabel() string {
 	}
 }
 
+func (a *app) rememberedSettingInitial(command string, values []string, fallback int) int {
+	prefs, err := a.prefs.RuntimePreferences()
+	if err != nil {
+		return fallback
+	}
+	if index := slices.Index(values, prefs.LastSettingChoices[command]); index >= 0 {
+		return index
+	}
+	return fallback
+}
+
+func (a *app) rememberSettingChoice(command, value string) {
+	_, _, values, _ := a.settingOptions(command)
+	if !slices.Contains(values, value) {
+		return
+	}
+	a.problem(a.prefs.UpdateRuntimePreferences(func(p *store.RuntimePreferences) error {
+		if p.LastSettingChoices == nil {
+			p.LastSettingChoices = make(map[string]string)
+		}
+		p.LastSettingChoices[command] = value
+		return nil
+	}))
+}
+
 // settingsChoices stores the command to run in each choice's Search field.
 func (a *app) settingsChoices() []terminal.Choice {
 	model := a.effectiveModel()
@@ -161,6 +186,9 @@ func (a *app) settingOptions(command string) (title string, labels, values []str
 			labels[i] = fmt.Sprintf("%s · %s", name, a.themeLabel(name))
 		}
 		initial = slices.Index(values, current)
+	}
+	if len(values) > 0 {
+		initial = a.rememberedSettingInitial(command, values, initial)
 	}
 	return title, labels, values, initial
 }
