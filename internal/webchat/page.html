@@ -2956,6 +2956,7 @@ const words = {
     tokens: 'Token',
     input: '输入',
     output: '输出',
+    tokenPerSecond: 'Token/s',
     unnamed: '未命名',
     settings: '设置',
     voiceUnavailable: '本地语音组件尚未就绪',
@@ -3070,6 +3071,7 @@ const words = {
     tokens: 'tokens',
     input: 'in',
     output: 'out',
+    tokenPerSecond: 'token/s',
     unnamed: 'Untitled',
     settings: 'Settings',
     voiceUnavailable: 'Local speech engines are not ready',
@@ -3184,6 +3186,7 @@ const words = {
     tokens: 'トークン',
     input: '入力',
     output: '出力',
+    tokenPerSecond: 'Token/s',
     unnamed: '無題',
     settings: '設定',
     voiceUnavailable: 'ローカル音声エンジンが準備できていません',
@@ -4222,10 +4225,14 @@ function buildTurnFooter(turn, sessionModel) {
   footer.append(copyBtn);
   if (turn.usage) {
     const modelName = turn.model || sessionModel || defaultModel;
+    const rate = Number(turn.tokens_per_second);
+    const rateLabel = Number.isFinite(rate) && rate > 0
+      ? ' · ' + (rate >= 100 ? rate.toFixed(0) : rate.toFixed(1)) + ' ' + tr('tokenPerSecond')
+      : '';
     footer.append(node('span', 'token-line',
       (modelName ? modelName + ' · ' : '') +
       (turn.usage.input_tokens || 0) + ' ' + tr('input') + ' / ' +
-      (turn.usage.output_tokens || 0) + ' ' + tr('output')
+      (turn.usage.output_tokens || 0) + ' ' + tr('output') + rateLabel
     ));
   }
   return footer;

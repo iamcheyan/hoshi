@@ -82,13 +82,30 @@ type sessionOrganization struct {
 	Groups  []string          `json:"groups"`
 }
 type turnView struct {
-	User          string             `json:"user"`
-	Assistant     string             `json:"assistant"`
-	AssistantHTML string             `json:"assistant_html"`
-	Model         string             `json:"model"`
-	Usage         *chat.Usage        `json:"usage,omitempty"`
-	Timestamp     string             `json:"timestamp"`
-	Attachments   []store.Attachment `json:"attachments,omitempty"`
+	User            string             `json:"user"`
+	Assistant       string             `json:"assistant"`
+	AssistantHTML   string             `json:"assistant_html"`
+	Model           string             `json:"model"`
+	Usage           *chat.Usage        `json:"usage,omitempty"`
+	TokensPerSecond float64            `json:"tokens_per_second,omitempty"`
+	Timestamp       string             `json:"timestamp"`
+	Attachments     []store.Attachment `json:"attachments,omitempty"`
+}
+
+func makeTurnView(turn store.Turn) turnView {
+	view := turnView{
+		User:          turn.User,
+		Assistant:     turn.Assistant,
+		AssistantHTML: renderMarkdown(turn.Assistant),
+		Model:         turn.Model,
+		Usage:         turn.Usage,
+		Timestamp:     turn.Timestamp,
+		Attachments:   turn.Attachments,
+	}
+	if turn.Usage != nil && turn.Elapsed > 0 && turn.Usage.OutputTokens > 0 {
+		view.TokensPerSecond = float64(turn.Usage.OutputTokens) / turn.Elapsed.Seconds()
+	}
+	return view
 }
 
 func (s *Server) Handler() http.Handler {
@@ -524,7 +541,7 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 		}
 		view := sessionView{ID: session.ID, Name: session.Name, Model: session.Model, Workspace: session.Cwd, Source: "pi"}
 		for _, turn := range session.Turns {
-			view.Turns = append(view.Turns, turnView{User: turn.User, Assistant: turn.Assistant, AssistantHTML: renderMarkdown(turn.Assistant), Model: turn.Model, Timestamp: turn.Timestamp})
+			view.Turns = append(view.Turns, makeTurnView(turn))
 		}
 		writeJSON(w, view)
 		return
@@ -538,7 +555,7 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 	view := sessionView{ID: session.ID, Name: session.Name, Model: session.Model, Workspace: session.Cwd, Updated: session.Updated, Pinned: organization.Pinned[session.ID], Folder: organization.Folders[session.ID]}
 	for _, turn := range session.Turns {
 		if turn.Status == "complete" || turn.Status == "interrupted" {
-			view.Turns = append(view.Turns, turnView{User: turn.User, Assistant: turn.Assistant, AssistantHTML: renderMarkdown(turn.Assistant), Model: turn.Model, Usage: turn.Usage, Timestamp: turn.Timestamp, Attachments: turn.Attachments})
+			view.Turns = append(view.Turns, makeTurnView(turn))
 		}
 	}
 	writeJSON(w, view)
@@ -669,6 +686,7 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 		return resetStream()
 	}
 	request.OnContextRetry = resetStream
+	started := time.Now()
 	result := backend.Send(ctx, request, func(chunk string) {
 		streamMu.Lock()
 		defer streamMu.Unlock()
@@ -711,7 +729,10 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 	if ctx.Err() != nil || result.StopReason == "interrupted" {
 		status = "interrupted"
 	}
-	turn := store.Turn{Model: session.Model, User: text, Assistant: result.Text, Status: status, Usage: result.Usage}
+	if status == "interrupted" {
+		result.Usage = interruptedUsage(request, result)
+	}
+	turn := store.Turn{Model: session.Model, User: text, Assistant: result.Text, Status: status, Usage: result.Usage, Elapsed: max(time.Nanosecond, time.Since(started))}
 	if err := s.History.State(&session); err != nil {
 		data, _ := json.Marshal(map[string]string{"error": "Could not update conversation"})
 		_, _ = fmt.Fprintf(w, "event: error\ndata: %s\n\n", data)
@@ -732,6 +753,24 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, _ = io.WriteString(w, "event: done\ndata: {}\n\n")
+}
+
+func interruptedUsage(request chat.Request, result chat.Result) *chat.Usage {
+	var usage chat.Usage
+	if result.Usage != nil {
+		usage = *result.Usage
+	}
+	if usage.InputTokens <= 0 {
+		usage.InputTokens = chat.EstimateInput(request)
+	}
+	if usage.OutputTokens <= 0 {
+		usage.OutputTokens = chat.EstimateTextTokens(result.Text)
+	}
+	minimum := usage.InputTokens + usage.OutputTokens
+	if usage.TotalTokens < minimum {
+		usage.TotalTokens = minimum
+	}
+	return &usage
 }
 
 func (s *Server) conversationRequest(session store.Session, text string, images []chat.Image) (chat.Backend, chat.Request, *store.PiConversation) {
