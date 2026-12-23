@@ -1798,6 +1798,8 @@ body.home-mode .hint {
 .composer-wrap.expanded .composer-editor {
   display: flex;
   flex: 1;
+  width: 100%;
+  min-width: 0;
   min-height: 0;
 }
 
@@ -1809,7 +1811,17 @@ body.home-mode .hint {
 }
 
 .composer-wrap.expanded .actions {
+  width: 100%;
   flex: none;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 8px 6px 2px;
+  border-top: 1px solid var(--border);
+}
+
+.composer-wrap.expanded .textarea {
+  padding-right: 42px;
+  overflow-y: scroll;
 }
 
 /* Pi Read-Only State */
@@ -2723,7 +2735,7 @@ html, body { font-size: 15px; }
         <div class="error" id="error" role="alert"></div>
         <form class="composer" id="composer">
           <div class="files scroll" id="files"></div>
-          <div class="composer-editor">
+          <div class="composer-editor" id="composerEditor">
             <button type="button" class="composer-icon-btn attach" id="attach">
               <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
             </button>
@@ -2732,7 +2744,7 @@ html, body { font-size: 15px; }
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>
             </button>
           </div>
-          <div class="actions">
+          <div class="actions" id="actions">
             <input type="file" id="upload" multiple hidden>
             <span class="hint" data-i="enterHint"></span>
             <button type="button" class="composer-icon-btn" id="voice" aria-label="Voice mode">
@@ -4700,10 +4712,17 @@ function resizeMessage() {
   t.style.height = Math.max(minimum, Math.min(t.scrollHeight, Math.min(200, innerHeight * 0.34))) + 'px';
 }
 
+function syncExpandedAttachment(expanded) {
+  const attach = $('attach');
+  if (expanded) $('actions').insertBefore(attach, $('actions').firstChild);
+  else $('composerEditor').insertBefore(attach, $('composerEditor').firstChild);
+}
+
 $('composerExpand').addEventListener('mousedown', e => e.preventDefault());
 $('composerExpand').onclick = () => {
   const t = $('message'), start = t.selectionStart, end = t.selectionEnd, direction = t.selectionDirection;
-  $('composerWrap').classList.toggle('expanded');
+  const expanded = $('composerWrap').classList.toggle('expanded');
+  syncExpandedAttachment(expanded);
   updateComposerLabel();
   resizeMessage();
   t.focus();
@@ -4746,6 +4765,7 @@ $('composer').onsubmit = async e => {
 
   if ($('composerWrap').classList.contains('expanded')) {
     $('composerWrap').classList.remove('expanded');
+    syncExpandedAttachment(false);
     updateComposerLabel();
   }
 
