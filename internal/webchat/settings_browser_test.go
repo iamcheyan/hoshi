@@ -42,10 +42,12 @@ func TestWebSettingsLanguagesAndThemesBrowser(t *testing.T) {
  key(document.activeElement,'Escape');
  assert(document.activeElement===model&&!$('modelSelectOptions').matches(':popover-open'),'Escape dismisses custom model menu');
  choose('modelSelect',1);
- await browserWait(()=>$('sidebarModel').textContent==='two','model action is persisted by API');
+ await browserWait(()=>$('modelSelectButton').textContent.trim()==='two','model action is persisted by API');
  await addFiles([new File(['text'],'file.txt')]);
  $('toggle').click();$('sidebarSettings').click();
  const pop=$('settingsPop'), workspace=document.querySelector('.workspace');
+ const popRect=pop.getBoundingClientRect();
+ assert(Math.abs(popRect.left+popRect.width/2-innerWidth/2)<1&&Math.abs(popRect.top+popRect.height/2-innerHeight/2)<1,'settings dialog is centered');
  const backgrounds=()=>[workspace,pop,document.querySelector('.assistant pre')].map(background);
  for(const [index,language,refresh,settings,toggle,remove,light,dark,voiceClose] of [
    [0,'zh-CN','刷新会话','设置','切换侧栏','移除附件','浅色','深色','关闭'],
