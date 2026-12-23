@@ -894,27 +894,7 @@ header.top {
 }
 
 .top-thinking-btn {
-  min-width: 92px;
-  height: 32px;
-  padding: 0 10px;
-  border: 1px solid transparent;
-  border-radius: 9px;
-  color: var(--text-secondary);
-  font-size: 12px;
-  text-align: left;
-  white-space: nowrap;
-  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
-}
-
-.top-thinking-btn:hover {
-  background: var(--surface-2);
-  border-color: var(--border-strong);
-  color: var(--text);
-}
-
-.top-thinking-btn .thinking-value {
-  color: var(--text);
-  font-weight: 550;
+  min-width: 120px;
 }
 
 body.home-mode .page-heading {
@@ -938,8 +918,8 @@ body.home-mode .page-heading {
   overflow: hidden;
   text-overflow: ellipsis;
   max-width: min(36vw, 400px);
-  direction: rtl;
-  text-align: left;
+  direction: ltr;
+  text-align: center;
   unicode-bidi: plaintext;
   cursor: pointer;
 }
@@ -1856,7 +1836,7 @@ body.home-mode .hint {
   top: 50%;
   transform: translate(-50%, -50%);
   z-index: 35;
-  width: min(520px, calc(100vw - 40px));
+  width: min(760px, calc(100vw - 40px));
   max-height: min(720px, calc(100dvh - 40px));
   overflow-y: auto;
   padding: 24px 26px;
@@ -1899,6 +1879,12 @@ body.settings-open::before {
   font-weight: 600;
   letter-spacing: -0.02em;
 }
+
+.settings-layout { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 22px; }
+.settings-tabs { display: flex; flex-direction: column; gap: 4px; padding-right: 14px; border-right: 1px solid var(--border); }
+.settings-tab { padding: 10px 12px; border-radius: 9px; color: var(--text-secondary); text-align: left; font-size: 13.5px; }
+.settings-tab:hover, .settings-tab.is-active { background: var(--surface-2); color: var(--text); }
+.settings-panel[hidden] { display: none; }
 
 .setting-row {
   display: flex;
@@ -2573,6 +2559,9 @@ body.mobile-sidebar::after {
     max-height: calc(100dvh - 24px);
     padding: 20px 18px;
   }
+  .settings-layout { grid-template-columns: 1fr; gap: 14px; }
+  .settings-tabs { flex-direction: row; overflow-x: auto; padding: 0 0 8px; border-right: 0; border-bottom: 1px solid var(--border); }
+  .settings-tab { white-space: nowrap; }
   .voice-setup-box { width: calc(100vw - 20px); }
   .voice-config-grid { grid-template-columns: 1fr; }
   .top-pill-btn span.pill-label { display: none; }
@@ -2613,6 +2602,8 @@ html, body { font-size: 15px; }
         <span class="brand-name">Hoshi</span>
       </button>
       <span class="grow"></span>
+      <button type="button" class="icon-btn" id="sidebarQuickNew" title="New chat" hidden><svg class="ic ic-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+      <button type="button" class="icon-btn" id="sidebarQuickSearch" title="Search" hidden><svg class="ic ic-sm" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></button>
       <button type="button" class="icon-btn" id="sidebarRefresh" title="Refresh">
         <svg class="ic ic-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
       </button>
@@ -2703,17 +2694,12 @@ html, body { font-size: 15px; }
       <div class="model-select-wrap">
         <select class="model-select" id="modelSelect" aria-label="Model"></select>
       </div>
-      <button type="button" class="top-thinking-btn" id="topThinkingButton">
-        <span data-i="thinkingSetting"></span>: <span class="thinking-value" id="topThinkingValue"></span>
-      </button>
+      <div class="model-select-wrap"><select class="select-button model-select top-thinking-btn" id="topThinkingSelect" aria-label="Thinking"><option value="auto"></option><option value="on"></option><option value="off"></option></select></div>
       <span id="title" hidden></span>
       <span class="grow"></span>
       <div class="top-right">
         <button type="button" class="icon-btn" id="topNewChat" title="New chat">
           <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20a8 8 0 1 0-6.3-3.1L4 21l4.2-1.1A8 8 0 0 0 12 20z" stroke-dasharray="3 2.5"/></svg>
-        </button>
-        <button type="button" class="top-pill-btn" id="topActionPill">
-          <span class="pill-label" id="topActionLabel"></span>
         </button>
         <button type="button" class="icon-btn" id="topMore" title="More options">
           <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.4" fill="currentColor" stroke="none"/></svg>
@@ -2776,47 +2762,33 @@ html, body { font-size: 15px; }
           <svg class="ic ic-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
         </button>
       </div>
-      <div class="setting-row">
-        <span data-i="languageSetting"></span>
-        <select id="settingsLanguage">
-          <option value="zh">中文</option>
-          <option value="en">English</option>
-          <option value="ja">日本語</option>
-        </select>
+      <div class="settings-layout">
+        <nav class="settings-tabs" aria-label="Settings sections">
+          <button type="button" class="settings-tab is-active" data-settings-tab="general" data-i="settingsGeneral"></button>
+          <button type="button" class="settings-tab" data-settings-tab="model" data-i="settingsModelTab"></button>
+          <button type="button" class="settings-tab" data-settings-tab="web" data-i="webService"></button>
+          <button type="button" class="settings-tab" data-settings-tab="voice" data-i="offlineVoiceSetting"></button>
+        </nav>
+        <div class="settings-panels">
+          <div class="settings-panel" data-settings-panel="general">
+            <div class="setting-row"><span data-i="languageSetting"></span><select id="settingsLanguage"><option value="zh">中文</option><option value="en">English</option><option value="ja">日本語</option></select></div>
+            <div class="setting-row"><span data-i="themeSetting"></span><select id="settingsTheme"><option value="light"></option><option value="dark"></option></select></div>
+            <label class="setting-row"><span data-i="hideUntitled"></span><input id="settingsHideUntitled" type="checkbox"></label>
+          </div>
+          <div class="settings-panel" data-settings-panel="model" hidden>
+            <div class="setting-row"><span data-i="modelSetting"></span><select id="settingsModel"></select></div>
+            <div class="setting-row"><span data-i="thinkingSetting"></span><select id="settingsThinking"><option value="auto"></option><option value="on"></option><option value="off"></option></select></div>
+            <label class="setting-row"><span data-i="piSessions"></span><input id="piSessions" type="checkbox"></label>
+          </div>
+          <div class="settings-panel" data-settings-panel="web" hidden>
+            <div class="setting-row" id="webServiceInfo"></div>
+            <div class="setting-row"><span data-i="restartWebService"></span><button type="button" class="setting-action-btn" id="restartWebService"></button></div>
+            <label class="setting-row"><span data-i="webAutostart"></span><input id="webAutostart" type="checkbox"></label>
+          </div>
+          <div class="settings-panel" data-settings-panel="voice" hidden><div class="setting-row"><span data-i="offlineVoiceSetting"></span><button type="button" class="setting-action-btn" id="settingsVoiceBtn"></button></div></div>
+          <div class="settings-note" data-i="privacyNote"></div>
+        </div>
       </div>
-      <div class="setting-row">
-        <span data-i="themeSetting"></span>
-        <select id="settingsTheme">
-          <option value="light"></option>
-          <option value="dark"></option>
-        </select>
-      </div>
-      <label class="setting-row">
-        <span data-i="hideUntitled"></span>
-        <input id="settingsHideUntitled" type="checkbox">
-      </label>
-      <div class="setting-row">
-        <span data-i="modelSetting"></span>
-        <select id="settingsModel"></select>
-      </div>
-      <div class="setting-row">
-        <span data-i="thinkingSetting"></span>
-        <select id="settingsThinking">
-          <option value="auto"></option>
-          <option value="on"></option>
-          <option value="off"></option>
-        </select>
-      </div>
-      <label class="setting-row">
-        <span data-i="piSessions"></span>
-        <input id="piSessions" type="checkbox">
-      </label>
-      <div class="setting-row">
-        <span data-i="offlineVoiceSetting"></span>
-        <button type="button" class="setting-action-btn" id="settingsVoiceBtn"></button>
-      </div>
-      <div class="setting-row" id="webServiceInfo"></div>
-      <div class="settings-note" data-i="privacyNote"></div>
     </section>
 
     <section class="voice-overlay" id="voiceOverlay" hidden>
@@ -2968,6 +2940,8 @@ const words = {
     tokenPerSecond: 'Token/s',
     unnamed: '未命名',
     settings: '设置',
+    settingsGeneral: '常规',
+    settingsModelTab: '模型',
     voiceUnavailable: '本地语音组件尚未就绪',
     voiceLabel: '语音模式',
     permission: '请允许麦克风访问并确认设备可用。',
@@ -2979,6 +2953,8 @@ const words = {
     thinkingOff: '关闭',
     piSessions: '显示 Pi Agent 会话（只读）',
     webService: '网页服务',
+    restartWebService: '重启 WebChat 服务',
+    webAutostart: '登录后自动启动 WebChat',
     privacyNote: '仅绑定本机回环地址。网页聊天不启用工作区写入工具。',
     bannerLocal: 'Hoshi 网页聊天仅在本地运行，对话保存在本机且不启用工作区工具。',
     bannerMore: '了解更多',
@@ -3084,6 +3060,8 @@ const words = {
     tokenPerSecond: 'token/s',
     unnamed: 'Untitled',
     settings: 'Settings',
+    settingsGeneral: 'General',
+    settingsModelTab: 'Model',
     voiceUnavailable: 'Local speech engines are not ready',
     voiceLabel: 'Voice mode',
     permission: 'Allow microphone access and check that a device is available.',
@@ -3095,6 +3073,8 @@ const words = {
     thinkingOff: 'Off',
     piSessions: 'Show Pi Agent sessions (read-only)',
     webService: 'Web service',
+    restartWebService: 'Restart WebChat service',
+    webAutostart: 'Start WebChat at login',
     privacyNote: 'Local-only loopback service. Workspace write tools are disabled in web chat.',
     bannerLocal: 'Hoshi web chat runs locally on your machine with workspace tools disabled.',
     bannerMore: 'Learn more',
@@ -3200,6 +3180,8 @@ const words = {
     tokenPerSecond: 'Token/s',
     unnamed: '無題',
     settings: '設定',
+    settingsGeneral: '一般',
+    settingsModelTab: 'モデル',
     voiceUnavailable: 'ローカル音声エンジンが準備できていません',
     voiceLabel: '音声モード',
     permission: 'マイクの使用を許可し、デバイスを確認してください。',
@@ -3211,6 +3193,8 @@ const words = {
     thinkingOff: 'オフ',
     piSessions: 'Pi Agent セッションを表示（読み取り専用）',
     webService: 'Web サービス',
+    restartWebService: 'WebChat サービスを再起動',
+    webAutostart: 'ログイン時に WebChat を自動起動',
     privacyNote: 'ローカル限定。Web チャットではワークスペースツールを使用しません。',
     bannerLocal: 'Hoshi Web チャットはローカルのみで動作し、ワークスペースツールは無効です。',
     bannerMore: '詳細情報',
@@ -3516,6 +3500,7 @@ function createSelect(id, label) {
 
 const selectControls = {
   modelSelect: createSelect('modelSelect', 'model'),
+  topThinkingSelect: createSelect('topThinkingSelect', 'thinkingSetting'),
   settingsLanguage: createSelect('settingsLanguage', 'languageSetting'),
   settingsModel: createSelect('settingsModel', 'modelSetting'),
   settingsThinking: createSelect('settingsThinking', 'thinkingSetting'),
@@ -3544,8 +3529,8 @@ function thinkingText(mode) {
 
 function updateThinkingTopButton() {
   const mode = $('settingsThinking').value || 'auto';
-  $('topThinkingValue').textContent = thinkingText(mode);
-  nameControl($('topThinkingButton'), tr('thinkingSetting') + ': ' + thinkingText(mode));
+  $('topThinkingSelect').value = mode;
+  selectControls.topThinkingSelect.sync();
 }
 
 async function saveThinkingMode(mode) {
@@ -3588,6 +3573,8 @@ $('sideThemeToggle').onclick = () => {
 const controlNames = {
   scrollBottom: 'scrollBottom',
   sidebarRefresh: 'refresh',
+  sidebarQuickNew: 'newChat',
+  sidebarQuickSearch: 'searchNav',
   sidebarToggle: 'collapseSidebar',
   sidebarSettings: 'settings',
   search: 'search',
@@ -3669,21 +3656,6 @@ $('noticeClose').onclick = () => {
   paintBanner();
 };
 
-function paintTopAction() {
-  const btn = $('topActionPill'), label = $('topActionLabel');
-  if (activeSession?.source === 'pi') {
-    label.textContent = tr('forkPi');
-    btn.onclick = () => sessionAction(activeSession.id, 'fork');
-  } else if (current && activeSession?.turns?.length) {
-    label.textContent = tr('export');
-    btn.onclick = () => sessionAction(current, 'export');
-  } else {
-    const isDark = document.documentElement.dataset.theme !== 'light';
-    label.textContent = tr(isDark ? 'light' : 'dark');
-    btn.onclick = () => $('sideThemeToggle').click();
-  }
-}
-
 function renderHomeChips() {
   const box = $('homeChips');
   const pages = starterPages[lang] || starterPages.en;
@@ -3725,9 +3697,10 @@ function applyLanguage() {
   for (const [id, key] of Object.entries(controlNames)) nameControl($(id), tr(key));
   $('settingsLanguage').value = lang;
   for (const option of $('settingsTheme').options) option.textContent = tr(option.value);
-  for (const option of $('settingsThinking').options) option.textContent = tr('thinking' + option.value[0].toUpperCase() + option.value.slice(1));
+  for (const select of [$('settingsThinking'), $('topThinkingSelect')]) for (const option of select.options) option.textContent = thinkingText(option.value);
   for (const select of Object.values(selectControls)) select.sync();
   $('webServiceInfo').textContent = tr('webService') + ': ' + (webServiceAddress || tr('off'));
+  $('restartWebService').textContent = tr('restartWebService');
   paintVoiceSettingsButton();
   $('voiceCmdCopy').textContent = tr('copyCode');
   $('voiceRecheck').textContent = tr('voiceRecheckBtn');
@@ -3741,7 +3714,6 @@ function applyLanguage() {
   renameAttachmentButtons();
   renderHomeChips();
   paintBanner();
-  paintTopAction();
   paintIndexStatus();
   document.title = 'Hoshi · ' + tr('local');
   if (current) $('title').textContent = activeSession?.name || tr('newChat');
@@ -3799,7 +3771,6 @@ function setHomeMode(isHome) {
   document.body.classList.toggle('home-mode', isHome);
   $('new').classList.toggle('is-active', isHome);
   paintBanner();
-  paintTopAction();
   updateScrollBottom();
 }
 
@@ -4543,6 +4514,17 @@ $('railSearch').onclick = () => {
 };
 $('sidebarRefresh').onclick = () => refresh('1');
 $('railRefresh').onclick = () => refresh('1');
+$('sidebarQuickNew').onclick = () => enterHomeDraft();
+$('sidebarQuickSearch').onclick = () => toggleSearchDrawer(true);
+$('sidebarQuickNew').setAttribute('aria-label', tr('newChat'));
+$('sidebarQuickSearch').setAttribute('aria-label', tr('searchNav'));
+const sidebarScroll = document.querySelector('.sidebar-scroll');
+function updateSidebarQuickActions() {
+  const visible = sidebarScroll.scrollTop > 8;
+  $('sidebarQuickNew').hidden = !visible;
+  $('sidebarQuickSearch').hidden = !visible;
+}
+sidebarScroll.addEventListener('scroll', updateSidebarQuickActions, { passive: true });
 $('workspacePath').onclick = () => $('workspacePath').classList.toggle('expanded');
 
 $('topMore').onclick = ev => {
@@ -4602,12 +4584,14 @@ $('hideUntitled').onchange = paintList;
 $('settingsModel').onchange = e => changeModel(e.target.value);
 $('modelSelect').onchange = e => changeModel(e.target.value);
 $('settingsThinking').onchange = () => void saveThinkingMode($('settingsThinking').value);
-$('topThinkingButton').onclick = () => {
-  const modes = ['auto', 'on', 'off'];
-  const currentMode = $('settingsThinking').value || 'auto';
-  const next = modes[(modes.indexOf(currentMode) + 1) % modes.length];
-  void saveThinkingMode(next);
-};
+$('topThinkingSelect').onchange = () => void saveThinkingMode($('topThinkingSelect').value);
+document.querySelectorAll('[data-settings-tab]').forEach(tab => {
+  tab.onclick = () => {
+    const selected = tab.dataset.settingsTab;
+    document.querySelectorAll('[data-settings-tab]').forEach(item => item.classList.toggle('is-active', item === tab));
+    document.querySelectorAll('[data-settings-panel]').forEach(panel => { panel.hidden = panel.dataset.settingsPanel !== selected; });
+  };
+});
 $('settingsLanguage').onchange = () => {
   lang = $('settingsLanguage').value;
   writePreference('hoshi-web-language', lang);
@@ -4941,6 +4925,7 @@ async function start() {
     $('settingsThinking').value = settings.thinking || 'auto';
     $('settingsThinking').dataset.previous = $('settingsThinking').value;
     $('piSessions').checked = Boolean(settings.pi_sessions);
+    $('webAutostart').checked = Boolean(settings.web_autostart);
     $('piSessions').onchange = async () => {
       const input = $('piSessions');
       input.disabled = true;
@@ -5006,6 +4991,35 @@ const voiceLabels = {
   zh: { listen: '正在聆听…（说完自动发送）', transcribing: '本地 Whisper 识别中…', think: '正在思考…', speak: '正在播报…（开口即可打断）', idle: '实时离线语音', unavailable: '本地离线语音组件尚未就绪', permission: '请允许麦克风访问并确认设备可用。', interrupted: '已打断，请继续说…', haruLoading: '正在加载 Haru-4B 全双工模型…（首次需下载 ~10GB）', haruLive: 'Haru-4B 133ms 全双工通话中（随时开口/自然打断，建议佩戴耳机）', haruMuted: '麦克风已静音（Haru-4B 仍在线）' },
   en: { listen: 'Listening…', transcribing: 'Transcribing locally…', think: 'Thinking…', speak: 'Speaking… (speak anytime to interrupt)', idle: 'Realtime offline voice', unavailable: 'Offline local voice engine is not ready', permission: 'Allow microphone access and check that a device is available.', interrupted: 'Interrupted — listening…', haruLoading: 'Loading Haru-4B full-duplex model…', haruLive: 'Haru-4B 133ms full-duplex live (speak anytime, headphones recommended)', haruMuted: 'Microphone muted (Haru-4B connected)' },
   ja: { listen: '聞いています…（話し終えると自動送信）', transcribing: 'ローカル音声認識中…', think: '考えています…', speak: '話しています…（いつでも割り込み可能）', idle: 'オフライン音声会話', unavailable: 'オフライン音声エンジンが未設定です', permission: 'マイクの使用を許可し、デバイスを確認してください。', interrupted: '割り込みました。どうぞ話してください…', haruLoading: 'Haru-4B フルデュプレックスを読み込み中…', haruLive: 'Haru-4B 133ms 通話中（いつでも割り込み可能・イヤホン推奨）', haruMuted: 'マイクミュート中（Haru-4B 接続中）' }
+};
+$('restartWebService').onclick = async () => {
+  const button = $('restartWebService');
+  button.disabled = true;
+  try {
+    await api('/api/web/restart', { method: 'POST' });
+    button.textContent = tr('restartWebService') + ' ✓';
+    setTimeout(() => { window.location.reload(); }, 700);
+  } catch (e) {
+    button.disabled = false;
+    showError(e.message);
+  }
+};
+$('webAutostart').onchange = async () => {
+  const input = $('webAutostart');
+  input.disabled = true;
+  try {
+    const updated = await api('/api/settings', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ web_autostart: input.checked })
+    });
+    input.checked = Boolean(updated.web_autostart);
+  } catch (e) {
+    input.checked = !input.checked;
+    showError(e.message);
+  } finally {
+    input.disabled = false;
+  }
 };
 
 function isSmartTurnActive() {

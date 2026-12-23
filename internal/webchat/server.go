@@ -48,11 +48,14 @@ type Server struct {
 	UpdatePiSessions             func(bool) error
 	UpdateThinking               func(chat.Thinking) error
 	UpdateWebService             func(bool) error
+	RestartWebService            func() error
+	UpdateWebAutostart           func(bool) error
 	PiSessionsEnabled            bool
 	PiSessionsSetting            func() (bool, error)
 	settingsMu                   sync.RWMutex
 	WebAddress                   string
 	WebEnabled                   bool
+	WebAutostart                 bool
 	voiceAudio                   sync.Map
 	organizationMu               sync.Mutex
 	organization                 sessionOrganization
@@ -154,6 +157,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/models", s.listModels)
 	mux.HandleFunc("GET /api/settings", s.settings)
 	mux.HandleFunc("PATCH /api/settings", s.updateSettings)
+	mux.HandleFunc("POST /api/web/restart", s.restartWebService)
 	mux.HandleFunc("GET /api/voice/status", s.voiceStatus)
 	mux.HandleFunc("PATCH /api/voice/config", s.voiceUpdateConfig)
 	mux.HandleFunc("POST /api/voice/setup", s.voiceSetup)
@@ -854,16 +858,17 @@ func (s *Server) settings(w http.ResponseWriter, _ *http.Request) {
 	s.settingsMu.RLock()
 	thinking := s.Thinking
 	s.settingsMu.RUnlock()
-	writeJSON(w, map[string]any{"language": s.Language, "model": s.Model, "provider": s.Provider, "thinking": thinking, "web_enabled": s.WebEnabled, "web_address": s.WebAddress, "pi_sessions": s.piEnabled(), "voice_available": s.voiceModeAvailable()})
+	writeJSON(w, map[string]any{"language": s.Language, "model": s.Model, "provider": s.Provider, "thinking": thinking, "web_enabled": s.WebEnabled, "web_address": s.WebAddress, "web_autostart": s.WebAutostart, "pi_sessions": s.piEnabled(), "voice_available": s.voiceModeAvailable()})
 }
 
 func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		PiSessions *bool          `json:"pi_sessions"`
-		WebEnabled *bool          `json:"web_enabled"`
-		Thinking   *chat.Thinking `json:"thinking"`
+		PiSessions   *bool          `json:"pi_sessions"`
+		WebEnabled   *bool          `json:"web_enabled"`
+		WebAutostart *bool          `json:"web_autostart"`
+		Thinking     *chat.Thinking `json:"thinking"`
 	}
-	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req) != nil || req.PiSessions == nil && req.WebEnabled == nil && req.Thinking == nil {
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req) != nil || req.PiSessions == nil && req.WebEnabled == nil && req.WebAutostart == nil && req.Thinking == nil {
 		writeError(w, 400, "Invalid settings update")
 		return
 	}
@@ -894,6 +899,18 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 		s.WebEnabled = *req.WebEnabled
 		result["web_enabled"] = *req.WebEnabled
 	}
+	if req.WebAutostart != nil {
+		if s.UpdateWebAutostart == nil {
+			writeError(w, http.StatusServiceUnavailable, "Web service autostart is unavailable")
+			return
+		}
+		if err := s.UpdateWebAutostart(*req.WebAutostart); err != nil {
+			writeError(w, 500, "Could not save WebChat autostart")
+			return
+		}
+		s.WebAutostart = *req.WebAutostart
+		result["web_autostart"] = *req.WebAutostart
+	}
 	if req.Thinking != nil {
 		if !req.Thinking.Valid() {
 			writeError(w, http.StatusBadRequest, "Thinking must be auto, on, or off")
@@ -911,6 +928,18 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 		result["thinking"] = *req.Thinking
 	}
 	writeJSON(w, result)
+}
+
+func (s *Server) restartWebService(w http.ResponseWriter, _ *http.Request) {
+	if s.RestartWebService == nil {
+		writeError(w, http.StatusServiceUnavailable, "Web service restart is unavailable")
+		return
+	}
+	if err := s.RestartWebService(); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, map[string]any{"restarting": true})
 }
 
 func (s *Server) changeModel(w http.ResponseWriter, r *http.Request) {

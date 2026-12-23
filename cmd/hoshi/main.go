@@ -42,6 +42,9 @@ func run(args []string, in *os.File, out, stderr io.Writer) (exitCode int) {
 	if len(args) > 0 && args[0] == webServiceCommand {
 		return runInternalWebService(args[1:], out, stderr)
 	}
+	if len(args) > 0 && args[0] == webServiceAutostartCommand {
+		return runInternalWebServiceAutostart(args[1:], out, stderr)
+	}
 	if len(args) > 0 && args[0] == "auth" {
 		return runAuthWithInput(args[1:], in, out, stderr)
 	}

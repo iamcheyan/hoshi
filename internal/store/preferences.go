@@ -48,6 +48,7 @@ type RuntimePreferences struct {
 	MaxEdge             int               `json:"max_edge,omitempty"`
 	MaxBytes            int               `json:"max_bytes,omitempty"`
 	WebEnabled          *bool             `json:"web_enabled,omitempty"`
+	WebAutostart        *bool             `json:"web_autostart,omitempty"`
 	WebAddr             string            `json:"web_addr,omitempty"`
 	WebPiSessions       *bool             `json:"web_pi_sessions,omitempty"`
 	LastSettingChoices  map[string]string `json:"last_setting_choices,omitempty"`
