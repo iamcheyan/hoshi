@@ -112,3 +112,75 @@ func TestWebSettingsLanguagesAndThemesBrowser(t *testing.T) {
 		_, _ = io.WriteString(w, strings.Replace(html, "</body>", browserScript(script)+"</body>", 1))
 	}))
 }
+
+func TestRichModelPickerBrowser(t *testing.T) {
+	var favToggled atomic.Bool
+	script := `(async()=>{
+ const assert=(ok,label)=>{if(!ok)throw Error(label)};
+ await browserWait(()=>catalogModels.length===2&&!$('modelSelectButton').disabled,'rich catalog loaded');
+ const btn=$('modelSelectButton'), menu=$('modelSelectOptions');
+ const isHidden=()=>!menu.matches(':popover-open')&&getComputedStyle(menu).display==='none';
+ const isShown=()=>menu.matches(':popover-open')&&getComputedStyle(menu).display==='flex';
+
+ // 1. Open and dismiss via Escape from search input
+ btn.click();
+ assert(isShown(),'opens rich model picker');
+ const search=menu.querySelector('.mp-search');
+ assert(document.activeElement===search,'focuses search input');
+ search.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+ assert(isHidden(),'Escape hides model picker completely');
+
+ // 2. Open and dismiss via close button
+ btn.click();
+ assert(isShown(),'reopens rich model picker');
+ menu.querySelector('.mp-close').click();
+ assert(isHidden(),'close button hides model picker completely');
+
+ // 3. Open and dismiss via outside pointerdown
+ btn.click();
+ assert(isShown(),'reopens before outside click');
+ document.body.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));
+ assert(isHidden(),'outside click hides model picker completely');
+
+ // 4. Open and dismiss via toggle click on trigger button
+ btn.click();
+ assert(isShown(),'reopens before toggle click');
+ btn.click();
+ assert(isHidden(),'second button click closes model picker');
+
+ // 5. Open, search, favorite, and select via Enter
+ btn.click();
+ const s2=menu.querySelector('.mp-search');
+ s2.value='magpie';
+ s2.dispatchEvent(new Event('input'));
+ const rows=menu.querySelectorAll('.mp-row');
+ assert(rows.length===1,'search filters to magpie');
+ rows[0].querySelector('.mp-star').click();
+ await browserWait(()=>catalogModels.find(m=>m.id==='codex/gpt-6-sol')?.favorite===true,'star toggles favorite');
+ s2.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
+ assert(isHidden(),'Enter selects and hides model picker');
+ await browserWait(()=>btn.textContent.trim()==='codex/gpt-6-sol','model switched');
+ })()`
+	handler := webChatBrowserPage(script, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/settings":
+			_, _ = io.WriteString(w, `{"language":"zh"}`)
+		case "/api/sessions":
+			_, _ = io.WriteString(w, `[]`)
+		case "/api/folders":
+			_, _ = io.WriteString(w, `[]`)
+		case "/api/models":
+			_, _ = io.WriteString(w, `{"current":"mlx-community/Qwen4-35B-A3B-6bit","current_key":"pi:splash-local:mlx-community/Qwen4-35B-A3B-6bit","installed":["mlx-community/Qwen4-35B-A3B-6bit","codex/gpt-6-sol"],"models":[{"key":"pi:splash-local:mlx-community/Qwen4-35B-A3B-6bit","id":"mlx-community/Qwen4-35B-A3B-6bit","provider":"splash-local","context_window":524288,"max_tokens":16384,"favorite_key":"fav1","current":true,"local":true,"running":true,"can_auto_start":true},{"key":"pi:magpie:codex/gpt-6-sol","id":"codex/gpt-6-sol","provider":"magpie","context_window":200000,"max_tokens":32768,"favorite_key":"fav2"}]}`)
+		case "/api/models/favorite":
+			favToggled.Store(true)
+			_, _ = io.WriteString(w, `{"favorite_key":"fav2","favorite":true}`)
+		default:
+			_, _ = io.WriteString(w, `{}`)
+		}
+	}))
+	runBrowserPage(t, "/page", 1280, 800, handler)
+	if !favToggled.Load() {
+		t.Fatal("favorite API was not called")
+	}
+}
