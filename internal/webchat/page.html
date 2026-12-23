@@ -1502,17 +1502,17 @@ body.home-mode .scroll-bottom {
   display: block;
   width: 100%;
   resize: none;
-  min-height: 40px;
-  height: 40px;
+  min-height: 36px;
+  height: 36px;
   max-height: min(200px, 34dvh);
   overflow-y: auto;
   border: 0;
   outline: 0;
   background: transparent;
   color: var(--text);
-  padding: 8px 40px 8px 14px;
+  padding: 6px 38px 6px 13px;
   font-size: 15px;
-  line-height: 1.5;
+  line-height: 1.35;
   scrollbar-width: thin;
   scrollbar-color: var(--scroll-thumb) var(--scroll-track);
 }
@@ -1524,7 +1524,7 @@ body.home-mode .scroll-bottom {
 .composer-expand {
   position: absolute;
   right: 7px;
-  top: 6px;
+  top: 4px;
   width: 28px;
   height: 28px;
   border-radius: 7px;
@@ -2395,7 +2395,7 @@ body.mobile-sidebar::after {
   body.home-mode .stage { padding: 0 12px 6vh; }
   .messages { padding: 16px 14px 12px; }
   .composer-wrap { padding: 4px 10px max(10px, env(safe-area-inset-bottom)); }
-  .composer { border-radius: 22px; }
+  .composer { border-radius: 20px; }
   .textarea { max-height: 28dvh; font-size: 15px; }
   .hint { display: none; }
   .user { max-width: 90%; }
@@ -4460,7 +4460,7 @@ function resizeMessage() {
   const t = $('message');
   if ($('composerWrap').classList.contains('expanded')) return;
   t.style.height = 'auto';
-  t.style.height = Math.max(40, Math.min(t.scrollHeight, Math.min(200, innerHeight * 0.34))) + 'px';
+  t.style.height = Math.max(36, Math.min(t.scrollHeight, Math.min(200, innerHeight * 0.34))) + 'px';
 }
 
 $('composerExpand').addEventListener('mousedown', e => e.preventDefault());
