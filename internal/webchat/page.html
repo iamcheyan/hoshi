@@ -477,6 +477,10 @@ body.collapsed aside#sidebar {
   gap: 7px;
 }
 
+.item-row {
+  position: relative;
+}
+
 .item-row:hover .item,
 .item.active {
   color: var(--text);
@@ -511,10 +515,17 @@ body.collapsed aside#sidebar {
 }
 
 .item-actions {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
   display: flex;
   align-items: center;
   gap: 2px;
-  padding-right: 4px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
   opacity: 0;
   transition: opacity 0.12s ease;
 }
@@ -818,6 +829,30 @@ header.top {
   flex-direction: column;
   line-height: 1.25;
   margin-left: 4px;
+}
+
+.top-thinking-btn {
+  min-width: 92px;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  text-align: left;
+  white-space: nowrap;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.top-thinking-btn:hover {
+  background: var(--surface-2);
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.top-thinking-btn .thinking-value {
+  color: var(--text);
+  font-weight: 550;
 }
 
 body.home-mode .page-heading {
@@ -1394,6 +1429,27 @@ body.home-mode .scroll-bottom {
   display: none !important;
 }
 
+.composer-workspace {
+  max-width: 760px;
+  margin: 6px auto 0;
+  padding: 0 10px;
+  color: var(--text-muted);
+  font: 11px/1.35 var(--font-mono);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  direction: rtl;
+  text-align: left;
+  cursor: pointer;
+}
+
+.composer-workspace.expanded {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  direction: ltr;
+  color: var(--text-secondary);
+}
+
 .error {
   max-width: 740px;
   margin: 0 auto 8px;
@@ -1496,6 +1552,31 @@ body.home-mode .scroll-bottom {
   position: relative;
   flex: 1 1 0;
   min-width: 120px;
+}
+
+.composer-editor .attach {
+  position: absolute;
+  left: 5px;
+  top: 4px;
+  z-index: 1;
+}
+
+body.home-mode .composer {
+  border-radius: 22px;
+}
+
+body.home-mode .composer .textarea {
+  min-height: 70px;
+  height: 70px;
+  padding-top: 14px;
+  padding-bottom: 12px;
+}
+
+.file-type-icon {
+  display: inline-grid;
+  place-items: center;
+  color: var(--text-secondary);
+  flex: none;
 }
 
 .textarea {
@@ -1710,6 +1791,16 @@ body.home-mode .hint {
   border-radius: 22px;
   box-shadow: var(--shadow-pop);
   overscroll-behavior: contain;
+}
+
+.voice-setup-box {
+  width: min(760px, calc(100vw - 32px));
+}
+
+.voice-config-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 18px;
+  row-gap: 10px;
 }
 
 body.settings-open::before {
@@ -2014,8 +2105,9 @@ input[type="checkbox"]:checked::before {
 
 .voice-config-grid {
   display: grid;
-  grid-template-columns: 1fr;
-  gap: 8px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 18px;
+  row-gap: 10px;
   padding: 12px;
   border-radius: 12px;
   background: var(--bg);
@@ -2058,7 +2150,7 @@ input[type="checkbox"]:checked::before {
 
 /* Offline Voice Setup Modal */
 .voice-setup-box {
-  width: min(530px, 100%);
+  width: min(760px, calc(100vw - 32px));
   max-height: calc(100dvh - 32px);
   overflow-y: auto;
   background: var(--surface);
@@ -2396,6 +2488,8 @@ body.mobile-sidebar::after {
   .messages { padding: 16px 14px 12px; }
   .composer-wrap { padding: 4px 10px max(10px, env(safe-area-inset-bottom)); }
   .composer { border-radius: 20px; }
+  .composer-workspace { margin-top: 5px; padding: 0 6px; }
+  .top-thinking-btn { min-width: 0; padding: 0 7px; }
   .textarea { max-height: 28dvh; font-size: 15px; }
   .hint { display: none; }
   .user { max-width: 90%; }
@@ -2405,6 +2499,8 @@ body.mobile-sidebar::after {
     max-height: calc(100dvh - 24px);
     padding: 20px 18px;
   }
+  .voice-setup-box { width: calc(100vw - 20px); }
+  .voice-config-grid { grid-template-columns: 1fr; }
   .top-pill-btn span.pill-label { display: none; }
   .top-pill-btn { padding: 0 10px; }
 }
@@ -2508,10 +2604,10 @@ body.mobile-sidebar::after {
       <div class="model-select-wrap">
         <select class="model-select" id="modelSelect" aria-label="Model"></select>
       </div>
-      <div class="page-heading">
-        <span class="page-title" id="title"></span>
-        <span class="workspace-path" id="workspacePath" hidden></span>
-      </div>
+      <button type="button" class="top-thinking-btn" id="topThinkingButton">
+        <span data-i="thinkingSetting"></span>: <span class="thinking-value" id="topThinkingValue"></span>
+      </button>
+      <span id="title" hidden></span>
       <span class="grow"></span>
       <div class="top-right">
         <button type="button" class="icon-btn" id="topNewChat" title="New chat">
@@ -2550,15 +2646,15 @@ body.mobile-sidebar::after {
         <form class="composer" id="composer">
           <div class="files scroll" id="files"></div>
           <div class="composer-editor">
+            <button type="button" class="composer-icon-btn attach" id="attach">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+            </button>
             <textarea class="textarea" id="message" data-placeholder="message" aria-label="Message" rows="1"></textarea>
             <button class="composer-expand" id="composerExpand" type="button" aria-controls="message" aria-expanded="false">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>
             </button>
           </div>
           <div class="actions">
-            <button type="button" class="composer-icon-btn attach" id="attach">
-              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-            </button>
             <input type="file" id="upload" multiple hidden>
             <span class="hint" data-i="enterHint"></span>
             <button type="button" class="composer-icon-btn" id="voice" aria-label="Voice mode">
@@ -2569,6 +2665,7 @@ body.mobile-sidebar::after {
             </button>
           </div>
         </form>
+        <div class="composer-workspace" id="workspacePath" title="~">~</div>
         <div class="home-chips" id="homeChips"></div>
       </div>
     </div>
@@ -3217,6 +3314,9 @@ const ICONS = {
   check: '<svg class="ic ic-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>',
   settings: '<svg class="ic ic-sm" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.08a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>',
   file: '<svg class="ic ic-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>',
+  code: '<svg class="ic ic-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 8-4 4 4 4M16 8l4 4-4 4M14 4l-4 16"/></svg>',
+  image: '<svg class="ic ic-sm" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>',
+  archive: '<svg class="ic ic-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16v13H4zM3 4h18v3H3z"/><path d="M9 11h6M9 15h6"/></svg>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>',
   moon: '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>',
   arrowUp: '<path d="M12 19V5M6 11l6-6 6 6"/>',
@@ -3326,6 +3426,42 @@ function updateThemeButton() {
   const isDark = document.documentElement.dataset.theme !== 'light';
   $('sideThemeIcon').innerHTML = isDark ? ICONS.sun : ICONS.moon;
   $('sideThemeLabel').textContent = tr(isDark ? 'switchToLight' : 'switchToDark');
+}
+
+function thinkingText(mode) {
+  const key = 'thinking' + mode[0].toUpperCase() + mode.slice(1);
+  return tr(key);
+}
+
+function updateThinkingTopButton() {
+  const mode = $('settingsThinking').value || 'auto';
+  $('topThinkingValue').textContent = thinkingText(mode);
+  nameControl($('topThinkingButton'), tr('thinkingSetting') + ': ' + thinkingText(mode));
+}
+
+async function saveThinkingMode(mode) {
+  const select = $('settingsThinking');
+  const previous = select.dataset.previous || select.value;
+  select.value = mode;
+  select.disabled = true;
+  try {
+    const updated = await api('/api/settings', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ thinking: mode })
+    });
+    select.value = updated.thinking || mode;
+    select.dataset.previous = select.value;
+    selectControls.settingsThinking.sync();
+    updateThinkingTopButton();
+  } catch (e) {
+    select.value = previous;
+    selectControls.settingsThinking.sync();
+    updateThinkingTopButton();
+    showError(e.message);
+  } finally {
+    select.disabled = false;
+  }
 }
 
 $('settingsTheme').onchange = () => {
@@ -3478,6 +3614,7 @@ function applyLanguage() {
   updateSendButton();
   updateComposerLabel();
   updateThemeButton();
+  updateThinkingTopButton();
   renameAttachmentButtons();
   renderHomeChips();
   paintBanner();
@@ -3583,7 +3720,9 @@ function enterHomeDraft(syncURL = true) {
   $('message').readOnly = false;
   for (const id of ['attach', 'send', 'voice']) $(id).disabled = false;
   $('title').textContent = '';
-  $('workspacePath').hidden = true;
+  $('workspacePath').textContent = '~';
+  $('workspacePath').title = '~';
+  $('workspacePath').hidden = false;
   $('workspacePath').classList.remove('expanded');
   paintModels();
   paintList();
@@ -3826,12 +3965,6 @@ function sessionRow(s) {
     fork.onclick = ev => { ev.stopPropagation(); sessionAction(s.id, 'fork'); };
     actions.append(fork);
   } else {
-    const del = node('button', 'session-delete');
-    del.type = 'button';
-    del.innerHTML = ICONS.trash;
-    nameControl(del, tr('delete') + ' ' + (s.name || tr('unnamed')));
-    del.onclick = ev => { ev.stopPropagation(); sessionAction(s.id, 'delete'); };
-
     const trigger = node('button', 'session-menu-trigger');
     trigger.type = 'button';
     trigger.innerHTML = ICONS.dots;
@@ -3848,7 +3981,7 @@ function sessionRow(s) {
         { icon: ICONS.trash, label: tr('delete'), danger: true, onClick: () => sessionAction(s.id, 'delete') }
       ]);
     };
-    actions.append(del, trigger);
+    actions.append(trigger);
   }
   row.append(e, actions);
   return row;
@@ -4004,10 +4137,10 @@ function draw(session, scroll) {
   for (const id of ['attach', 'send', 'voice']) $(id).disabled = readonly;
   $('title').textContent = session.name || tr('newChat');
   $('workspacePath').classList.remove('expanded');
-  const workspace = session.workspace || '';
+  const workspace = session.workspace || '~';
   $('workspacePath').textContent = workspace;
   $('workspacePath').title = workspace;
-  $('workspacePath').hidden = !workspace;
+  $('workspacePath').hidden = false;
   const isHome = !readonly && (!session.turns || session.turns.length === 0);
   setHomeMode(isHome);
   paintModels();
@@ -4307,26 +4440,12 @@ $('settingsHideUntitled').onchange = e => {
 $('hideUntitled').onchange = paintList;
 $('settingsModel').onchange = e => changeModel(e.target.value);
 $('modelSelect').onchange = e => changeModel(e.target.value);
-$('settingsThinking').onchange = async () => {
-  const select = $('settingsThinking');
-  const previous = select.dataset.previous || select.value;
-  select.disabled = true;
-  try {
-    const updated = await api('/api/settings', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ thinking: select.value })
-    });
-    select.value = updated.thinking || select.value;
-    select.dataset.previous = select.value;
-    selectControls.settingsThinking.sync();
-  } catch (e) {
-    select.value = previous;
-    selectControls.settingsThinking.sync();
-    showError(e.message);
-  } finally {
-    select.disabled = false;
-  }
+$('settingsThinking').onchange = () => void saveThinkingMode($('settingsThinking').value);
+$('topThinkingButton').onclick = () => {
+  const modes = ['auto', 'on', 'off'];
+  const currentMode = $('settingsThinking').value || 'auto';
+  const next = modes[(modes.indexOf(currentMode) + 1) % modes.length];
+  void saveThinkingMode(next);
 };
 $('settingsLanguage').onchange = () => {
   lang = $('settingsLanguage').value;
@@ -4383,6 +4502,9 @@ function renderQueuedFiles() {
     remove.dataset.fileName = f.name;
     nameControl(remove, tr('removeFile') + ': ' + f.name);
     remove.onclick = () => { queuedFiles.splice(i, 1); renderQueuedFiles(); };
+    const typeIcon = node('span', 'file-type-icon');
+    typeIcon.innerHTML = fileTypeIcon(f);
+    chip.append(typeIcon);
     if (isImageFile(f)) {
       const preview = node('img', 'attachment-preview');
       preview.src = URL.createObjectURL(f);
@@ -4402,6 +4524,14 @@ function renameAttachmentButtons() {
 }
 
 function isImageFile(file) { return /\.(png|jpe?g)$/i.test(file.name); }
+
+function fileTypeIcon(file) {
+  const name = String(file.name || '').toLowerCase();
+  if (isImageFile(file) || file.type?.startsWith('image/')) return ICONS.image;
+  if (/\.(js|jsx|ts|tsx|go|py|rb|rs|java|c|cc|cpp|h|hpp|css|html|vue|svelte|sh|bash|zsh)$/i.test(name)) return ICONS.code;
+  if (/\.(zip|tar|gz|bz2|7z|rar)$/i.test(name)) return ICONS.archive;
+  return ICONS.file;
+}
 
 async function supportedFile(file) {
   if (file.size > 16 * 1024 * 1024) return false;
@@ -4460,7 +4590,8 @@ function resizeMessage() {
   const t = $('message');
   if ($('composerWrap').classList.contains('expanded')) return;
   t.style.height = 'auto';
-  t.style.height = Math.max(36, Math.min(t.scrollHeight, Math.min(200, innerHeight * 0.34))) + 'px';
+  const minimum = document.body.classList.contains('home-mode') ? 70 : 36;
+  t.style.height = Math.max(minimum, Math.min(t.scrollHeight, Math.min(200, innerHeight * 0.34))) + 'px';
 }
 
 $('composerExpand').addEventListener('mousedown', e => e.preventDefault());
