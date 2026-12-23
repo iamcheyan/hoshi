@@ -32,7 +32,8 @@ func startWebService(cfg store.Settings, history store.Store, backend chat.Backe
 	piRoots := piSessionRoots(cwd)
 	prefs := store.Store{Root: cfg.StateDir, Enabled: history.Enabled}
 	provider := piProviderForSettings(cfg)
-	server := &http.Server{Addr: addr, Handler: (&webchat.Server{Provider: provider, API: piProviderAPI(provider), PiRunSettings: cfg.PiRun, ASR: voice, TTS: voice, History: history, Backend: backend, LocalModelBackend: localModel, ListLocalModels: localModel.ListModels, ListPiSessions: func() []store.Session {
+	modelMgr := newWebModelManager(cfg, prefs, backend, model, localModel)
+	server := &http.Server{Addr: addr, Handler: (&webchat.Server{Provider: provider, API: piProviderAPI(provider), PiRunSettings: cfg.PiRun, ASR: voice, TTS: voice, History: history, Backend: backend, LocalModelBackend: localModel, ListLocalModels: localModel.ListModels, ListCatalog: modelMgr.ListCatalog, ResolveModel: modelMgr.ResolveModel, ToggleFavoriteModel: modelMgr.ToggleFavorite, EnsureLocalModel: modelMgr.EnsureLocalModel, ListPiSessions: func() []store.Session {
 		var sessions []store.Session
 		for _, root := range piRoots {
 			sessions = append(sessions, listPiWebSessions(root)...)

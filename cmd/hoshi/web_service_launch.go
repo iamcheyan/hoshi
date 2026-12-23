@@ -161,19 +161,17 @@ func launchReplacementWebService(launch webServiceLaunch) error {
 func webServiceBackendForModel(cfg store.Settings, model string) (store.Settings, chat.Backend, error) {
 	if cfg.Provider == "openai" {
 		if models, err := chat.LoadPiModels(); err == nil {
-			for _, m := range models {
-				if m.Provider == cfg.PiProvider && m.ID == model {
-					resolved, resolveErr := cfg.WithOpenAIEndpoint(m.Endpoint)
-					if resolveErr != nil {
-						return cfg, nil, resolveErr
-					}
-					resolved.PiProvider = m.Provider
-					backend, backendErr := chat.NewPiModelBackend(m, resolved.Stream, resolved.ResponseTimeout)
-					if backendErr != nil {
-						return cfg, nil, backendErr
-					}
-					return resolved, backend, nil
+			if m, ok := findBestPiModel(models, cfg.PiProvider, cfg.Endpoint, model); ok {
+				resolved, resolveErr := cfg.WithOpenAIEndpoint(m.Endpoint)
+				if resolveErr != nil {
+					return cfg, nil, resolveErr
 				}
+				resolved.PiProvider = m.Provider
+				backend, backendErr := chat.NewPiModelBackend(m, resolved.Stream, resolved.ResponseTimeout)
+				if backendErr != nil {
+					return cfg, nil, backendErr
+				}
+				return resolved, backend, nil
 			}
 		}
 	}
