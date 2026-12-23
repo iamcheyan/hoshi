@@ -131,6 +131,14 @@ func (a *app) settingOptions(command string) (title string, labels, values []str
 		initial = slices.Index(values, pisession.ModelsConfigSource())
 	case "/web":
 		title = a.webServiceStatus()
+		values = []string{"start", "stop", "restart", "status"}
+		labels = []string{
+			"start · " + a.tr("开启", "Start", "開始"),
+			"stop · " + a.tr("关闭", "Stop", "停止"),
+			"restart · " + a.tr("重新启动", "Restart", "再起動"),
+			"status · " + a.tr("查看状态", "Status", "状態を確認"),
+		}
+		initial = 3
 	case "/style":
 		current := a.cfg.Style
 		if current == "" {
