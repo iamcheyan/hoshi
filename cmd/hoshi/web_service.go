@@ -116,7 +116,7 @@ func webServiceRunning(cfg store.Settings) bool {
 	if err != nil || state.PID < 1 {
 		return false
 	}
-	return isOwnedWebService(state)
+	return isWebServiceProcess(state)
 }
 
 func webServiceExecutable() string {
@@ -184,7 +184,7 @@ func stopDetachedWebService(cfg store.Settings) error {
 	if err != nil {
 		return err
 	}
-	if !isOwnedWebService(state) {
+	if !isWebServiceProcess(state) {
 		return errors.New("cannot verify web service process identity; refusing to signal PID")
 	}
 	process, err := os.FindProcess(state.PID)

@@ -96,7 +96,7 @@ func webServiceBackend(cfg store.Settings) chat.Backend {
 }
 
 func (a *app) webServiceStatus() string {
-	if state, err := readWebServiceState(a.cfg); err == nil && isOwnedWebService(state) {
+	if state, err := readWebServiceState(a.cfg); err == nil && isWebServiceProcess(state) {
 		return "Web service: running · " + webServiceDetails(state.Address)
 	}
 	return "Web service: stopped · " + webServiceDetails(a.cfg.WebAddr)
