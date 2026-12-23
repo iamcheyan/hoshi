@@ -46,6 +46,7 @@ type Server struct {
 	ListPiSessions               func() []store.Session
 	LoadPiSession                func(string) (store.Session, error)
 	UpdatePiSessions             func(bool) error
+	UpdateThinking               func(chat.Thinking) error
 	UpdateWebService             func(bool) error
 	PiSessionsEnabled            bool
 	PiSessionsSetting            func() (bool, error)
@@ -744,7 +745,10 @@ func (s *Server) conversationRequest(session store.Session, text string, images 
 		backend, provider, api = s.LocalModelBackend, "openai", "openai-completions"
 	}
 	settings := store.MergePiRunSettings(s.PiRunSettings, store.LoadPiRunSettings(session.Cwd))
-	request := chat.Request{BlockImages: settings.BlockImages(), Model: session.Model, Text: text, System: s.System, Images: images, Thinking: s.Thinking, MaxOutput: s.MaxOutput, Provider: provider, API: api, Retry: chat.DefaultRetryPolicy()}
+	s.settingsMu.RLock()
+	thinking := s.Thinking
+	s.settingsMu.RUnlock()
+	request := chat.Request{BlockImages: settings.BlockImages(), Model: session.Model, Text: text, System: s.System, Images: images, Thinking: thinking, MaxOutput: s.MaxOutput, Provider: provider, API: api, Retry: chat.DefaultRetryPolicy()}
 	var conversation *store.PiConversation
 	if session.Pi != nil {
 		if store.IsHoshiPiSession(session.Pi) {
@@ -806,19 +810,23 @@ func (s *Server) listModels(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) settings(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, map[string]any{"language": s.Language, "model": s.Model, "provider": s.Provider, "web_enabled": s.WebEnabled, "web_address": s.WebAddress, "pi_sessions": s.piEnabled(), "voice_available": s.voiceModeAvailable()})
+	s.settingsMu.RLock()
+	thinking := s.Thinking
+	s.settingsMu.RUnlock()
+	writeJSON(w, map[string]any{"language": s.Language, "model": s.Model, "provider": s.Provider, "thinking": thinking, "web_enabled": s.WebEnabled, "web_address": s.WebAddress, "pi_sessions": s.piEnabled(), "voice_available": s.voiceModeAvailable()})
 }
 
 func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		PiSessions *bool `json:"pi_sessions"`
-		WebEnabled *bool `json:"web_enabled"`
+		PiSessions *bool          `json:"pi_sessions"`
+		WebEnabled *bool          `json:"web_enabled"`
+		Thinking   *chat.Thinking `json:"thinking"`
 	}
-	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req) != nil || req.PiSessions == nil && req.WebEnabled == nil {
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req) != nil || req.PiSessions == nil && req.WebEnabled == nil && req.Thinking == nil {
 		writeError(w, 400, "Invalid settings update")
 		return
 	}
-	result := map[string]bool{}
+	result := map[string]any{}
 	if req.PiSessions != nil {
 		if s.UpdatePiSessions == nil {
 			writeError(w, 503, "Pi session setting is read-only")
@@ -844,6 +852,22 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		s.WebEnabled = *req.WebEnabled
 		result["web_enabled"] = *req.WebEnabled
+	}
+	if req.Thinking != nil {
+		if !req.Thinking.Valid() {
+			writeError(w, http.StatusBadRequest, "Thinking must be auto, on, or off")
+			return
+		}
+		if s.UpdateThinking != nil {
+			if err := s.UpdateThinking(*req.Thinking); err != nil {
+				writeError(w, 500, "Could not save thinking setting")
+				return
+			}
+		}
+		s.settingsMu.Lock()
+		s.Thinking = *req.Thinking
+		s.settingsMu.Unlock()
+		result["thinking"] = *req.Thinking
 	}
 	writeJSON(w, result)
 }

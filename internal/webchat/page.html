@@ -2603,6 +2603,14 @@ body.mobile-sidebar::after {
         <span data-i="modelSetting"></span>
         <select id="settingsModel"></select>
       </div>
+      <div class="setting-row">
+        <span data-i="thinkingSetting"></span>
+        <select id="settingsThinking">
+          <option value="auto"></option>
+          <option value="on"></option>
+          <option value="off"></option>
+        </select>
+      </div>
       <label class="setting-row">
         <span data-i="piSessions"></span>
         <input id="piSessions" type="checkbox">
@@ -2767,6 +2775,10 @@ const words = {
     permission: '请允许麦克风访问并确认设备可用。',
     languageSetting: '界面语言',
     modelSetting: '当前会话模型',
+    thinkingSetting: '模型思考',
+    thinkingAuto: '自动',
+    thinkingOn: '打开',
+    thinkingOff: '关闭',
     piSessions: '显示 Pi Agent 会话（只读）',
     webService: '网页服务',
     privacyNote: '仅绑定本机回环地址。网页聊天不启用工作区写入工具。',
@@ -2876,6 +2888,10 @@ const words = {
     permission: 'Allow microphone access and check that a device is available.',
     languageSetting: 'Interface language',
     modelSetting: 'Conversation model',
+    thinkingSetting: 'Model thinking',
+    thinkingAuto: 'Auto',
+    thinkingOn: 'On',
+    thinkingOff: 'Off',
     piSessions: 'Show Pi Agent sessions (read-only)',
     webService: 'Web service',
     privacyNote: 'Local-only loopback service. Workspace write tools are disabled in web chat.',
@@ -2985,6 +3001,10 @@ const words = {
     permission: 'マイクの使用を許可し、デバイスを確認してください。',
     languageSetting: '表示言語',
     modelSetting: '会話モデル',
+    thinkingSetting: 'モデル思考',
+    thinkingAuto: '自動',
+    thinkingOn: 'オン',
+    thinkingOff: 'オフ',
     piSessions: 'Pi Agent セッションを表示（読み取り専用）',
     webService: 'Web サービス',
     privacyNote: 'ローカル限定。Web チャットではワークスペースツールを使用しません。',
@@ -3289,6 +3309,7 @@ const selectControls = {
   modelSelect: createSelect('modelSelect', 'model'),
   settingsLanguage: createSelect('settingsLanguage', 'languageSetting'),
   settingsModel: createSelect('settingsModel', 'modelSetting'),
+  settingsThinking: createSelect('settingsThinking', 'thinkingSetting'),
   settingsTheme: createSelect('settingsTheme', 'themeSetting')
 };
 
@@ -3445,6 +3466,7 @@ function applyLanguage() {
   for (const [id, key] of Object.entries(controlNames)) nameControl($(id), tr(key));
   $('settingsLanguage').value = lang;
   for (const option of $('settingsTheme').options) option.textContent = tr(option.value);
+  for (const option of $('settingsThinking').options) option.textContent = tr('thinking' + option.value[0].toUpperCase() + option.value.slice(1));
   for (const select of Object.values(selectControls)) select.sync();
   $('webServiceInfo').textContent = tr('webService') + ': ' + (webServiceAddress || tr('off'));
   paintVoiceSettingsButton();
@@ -4285,6 +4307,27 @@ $('settingsHideUntitled').onchange = e => {
 $('hideUntitled').onchange = paintList;
 $('settingsModel').onchange = e => changeModel(e.target.value);
 $('modelSelect').onchange = e => changeModel(e.target.value);
+$('settingsThinking').onchange = async () => {
+  const select = $('settingsThinking');
+  const previous = select.dataset.previous || select.value;
+  select.disabled = true;
+  try {
+    const updated = await api('/api/settings', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ thinking: select.value })
+    });
+    select.value = updated.thinking || select.value;
+    select.dataset.previous = select.value;
+    selectControls.settingsThinking.sync();
+  } catch (e) {
+    select.value = previous;
+    selectControls.settingsThinking.sync();
+    showError(e.message);
+  } finally {
+    select.disabled = false;
+  }
+};
 $('settingsLanguage').onchange = () => {
   lang = $('settingsLanguage').value;
   writePreference('hoshi-web-language', lang);
@@ -4597,6 +4640,8 @@ async function start() {
     $('hideUntitled').checked = false;
     $('settingsHideUntitled').checked = false;
     $('settingsLanguage').value = settings.language || 'zh';
+    $('settingsThinking').value = settings.thinking || 'auto';
+    $('settingsThinking').dataset.previous = $('settingsThinking').value;
     $('piSessions').checked = Boolean(settings.pi_sessions);
     $('piSessions').onchange = async () => {
       const input = $('piSessions');

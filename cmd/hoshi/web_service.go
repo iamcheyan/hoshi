@@ -56,6 +56,8 @@ func startWebService(cfg store.Settings, history store.Store, backend chat.Backe
 			return *p.WebPiSessions, nil
 		}
 		return cfg.WebPiSessions, nil
+	}, UpdateThinking: func(mode chat.Thinking) error {
+		return prefs.UpdateRuntimePreferences(func(p *store.RuntimePreferences) error { p.Thinking = string(mode); return nil })
 	}, PiSessionsEnabled: cfg.WebPiSessions, WebAddress: addr, WebEnabled: cfg.WebEnabled, Model: model, ModelContextWindow: func(id string) int { return configuredContextWindow(cfg, id) }, Language: lang, System: appendSystemInstruction(cfg.System, styleInstruction(cfg.Style)), Thinking: cfg.Thinking, MaxOutput: cfg.MaxOutput, MaxEdge: cfg.MaxEdge, MaxBytes: cfg.MaxBytes}).Handler(), ReadHeaderTimeout: 5 * time.Second}
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {

@@ -473,3 +473,65 @@ func TestPiWebContextOverflowRecovery(t *testing.T) {
 		})
 	}
 }
+
+func TestWebChatThinkingSetting(t *testing.T) {
+	history := store.Store{Root: t.TempDir(), Enabled: true}
+	var received chat.Thinking
+	var persisted chat.Thinking
+	backend := backendFunc(func(_ context.Context, req chat.Request, _ func(string)) chat.Result {
+		received = req.Thinking
+		return chat.Result{Text: "reply", StopReason: "end_turn"}
+	})
+	server := &Server{
+		History:  history,
+		Backend:  backend,
+		Model:    "test-model",
+		Thinking: chat.ThinkingAuto,
+		UpdateThinking: func(mode chat.Thinking) error {
+			persisted = mode
+			return nil
+		},
+	}
+	handler := server.Handler()
+	settings := httptest.NewRecorder()
+	handler.ServeHTTP(settings, httptest.NewRequest(http.MethodGet, "http://localhost/api/settings", nil))
+	if !strings.Contains(settings.Body.String(), "\"thinking\":\"auto\"") {
+		t.Fatalf("initial thinking setting missing: %s", settings.Body.String())
+	}
+	updated := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPatch, "http://localhost/api/settings", strings.NewReader(`{"thinking":"on"}`))
+	request.Header.Set("Content-Type", "application/json")
+	handler.ServeHTTP(updated, request)
+	if updated.Code != http.StatusOK || persisted != chat.ThinkingOn || server.Thinking != chat.ThinkingOn {
+		t.Fatalf("thinking update failed: code=%d persisted=%q active=%q body=%s", updated.Code, persisted, server.Thinking, updated.Body.String())
+	}
+	created := httptest.NewRecorder()
+	handler.ServeHTTP(created, httptest.NewRequest(http.MethodPost, "http://localhost/api/sessions", nil))
+	var session sessionView
+	if err := json.Unmarshal(created.Body.Bytes(), &session); err != nil {
+		t.Fatal(err)
+	}
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	if err := form.WriteField("message", "thinking prompt"); err != nil {
+		t.Fatal(err)
+	}
+	if err := form.Close(); err != nil {
+		t.Fatal(err)
+	}
+	message := httptest.NewRequest(http.MethodPost, "/api/sessions/"+session.ID+"/messages", &body)
+	message.Host = "localhost"
+	message.Header.Set("Content-Type", form.FormDataContentType())
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, message)
+	if response.Code != http.StatusOK || received != chat.ThinkingOn {
+		t.Fatalf("request did not use selected thinking mode: code=%d thinking=%q", response.Code, received)
+	}
+	invalid := httptest.NewRecorder()
+	bad := httptest.NewRequest(http.MethodPatch, "http://localhost/api/settings", strings.NewReader(`{"thinking":"invalid"}`))
+	bad.Header.Set("Content-Type", "application/json")
+	handler.ServeHTTP(invalid, bad)
+	if invalid.Code != http.StatusBadRequest || server.Thinking != chat.ThinkingOn {
+		t.Fatalf("invalid thinking update was accepted: code=%d active=%q", invalid.Code, server.Thinking)
+	}
+}

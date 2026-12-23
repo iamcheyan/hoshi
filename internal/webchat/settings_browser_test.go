@@ -48,6 +48,9 @@ func TestWebSettingsLanguagesAndThemesBrowser(t *testing.T) {
  const pop=$('settingsPop'), workspace=document.querySelector('.workspace');
  const popRect=pop.getBoundingClientRect();
  assert(Math.abs(popRect.left+popRect.width/2-innerWidth/2)<1&&Math.abs(popRect.top+popRect.height/2-innerHeight/2)<1,'settings dialog is centered');
+ choose('settingsThinking',1);
+ assert($('settingsThinkingButton').textContent==='On','thinking mode selection');
+ choose('settingsThinking',0);
  const backgrounds=()=>[workspace,pop,document.querySelector('.assistant pre')].map(background);
  for(const [index,language,refresh,settings,toggle,remove,light,dark,voiceClose] of [
    [0,'zh-CN','刷新会话','设置','切换侧栏','移除附件','浅色','深色','关闭'],
