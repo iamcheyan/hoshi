@@ -218,6 +218,13 @@ body.collapsed aside#sidebar {
   gap: 2px;
 }
 
+.sidebar-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
 .nav-item {
   width: 100%;
   height: 38px;
@@ -323,10 +330,56 @@ body.collapsed aside#sidebar {
 
 /* Recent Section */
 .recent-header {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: space-between;
+  padding: 14px 16px 6px;
+  background: var(--sidebar);
+  box-shadow: 0 1px 0 var(--border);
+}
+
+.recent-header-title {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 14px 16px 6px;
+}
+
+.recent-project-caption {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.recent-projects {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding-top: 8px;
+  scrollbar-width: none;
+}
+
+.recent-projects::-webkit-scrollbar { display: none; }
+
+.recent-project-chip {
+  flex: 0 0 auto;
+  max-width: 150px;
+  padding: 5px 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text-secondary);
+  font: 11.5px/1.2 var(--font-mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.recent-project-chip:hover {
+  background: var(--surface-2);
+  color: var(--text);
 }
 
 .section-label {
@@ -343,8 +396,8 @@ body.collapsed aside#sidebar {
 }
 
 .list {
-  flex: 1;
-  overflow-y: auto;
+  flex: none;
+  overflow: visible;
   padding: 2px 8px 10px;
   min-height: 0;
 }
@@ -2528,6 +2581,7 @@ body.mobile-sidebar::after {
       </button>
     </div>
 
+    <div class="sidebar-scroll scroll">
     <div class="side-nav">
       <button type="button" class="nav-item is-active" id="new">
         <span class="nav-plus-circle"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span>
@@ -2557,10 +2611,15 @@ body.mobile-sidebar::after {
     </div>
 
     <div class="recent-header">
-      <span class="section-label" data-i="recent"></span>
+      <div class="recent-header-title">
+        <span class="section-label" data-i="recent"></span>
+        <span class="recent-project-caption" data-i="recentProjects"></span>
+      </div>
+      <div class="recent-projects" id="recentProjects"></div>
     </div>
     <div id="indexStatus" class="index-status" role="status" aria-live="polite" hidden></div>
-    <div class="list scroll" id="list"></div>
+    <div class="list" id="list"></div>
+    </div>
 
     <input id="hideUntitled" type="checkbox" hidden>
 
@@ -2850,6 +2909,7 @@ const words = {
     newFolder: '新建文件夹',
     search: '搜索会话…',
     recent: '最近使用',
+    recentProjects: '最近项目',
     emptyActivity: '还没有活动记录。开始使用 Hoshi 后，你可以在这里随时返回最近的聊天和会话。',
     hideUntitled: '隐藏未命名会话',
     local: '本地会话',
@@ -2963,6 +3023,7 @@ const words = {
     newFolder: 'New folder',
     search: 'Search chats…',
     recent: 'Recent',
+    recentProjects: 'Recent projects',
     emptyActivity: "No activity yet. Once you start using Hoshi, you'll be able to return to your recent chats and sessions here.",
     hideUntitled: 'Hide untitled chats',
     local: 'Local chat',
@@ -3076,6 +3137,7 @@ const words = {
     newFolder: '新しいフォルダ',
     search: 'チャットを検索…',
     recent: '最近使用した項目',
+    recentProjects: '最近のプロジェクト',
     emptyActivity: 'アクティビティはまだありません。Hoshi の使用を開始すると、ここで最近のチャットとセッションに戻ることができます。',
     hideUntitled: '名前のない会話を隠す',
     local: 'ローカルチャット',
@@ -3862,8 +3924,33 @@ async function deleteFolder(folder, button) {
   finally { button.disabled = false; }
 }
 
+function paintRecentProjects() {
+  const box = $('recentProjects');
+  if (!box) return;
+  const projects = [];
+  const seen = new Set();
+  for (const session of conversations) {
+    const workspace = session.workspace || '~';
+    if (seen.has(workspace)) continue;
+    seen.add(workspace);
+    projects.push({ workspace, session: session.id });
+    if (projects.length >= 4) break;
+  }
+  box.replaceChildren(...projects.map(project => {
+    const button = node('button', 'recent-project-chip');
+    button.type = 'button';
+    const parts = project.workspace.split(/[\\/]/).filter(Boolean);
+    button.textContent = project.workspace === '~' ? '~' : (parts.at(-1) || project.workspace);
+    button.title = project.workspace;
+    button.onclick = () => openSession(project.session);
+    return button;
+  }));
+  box.hidden = projects.length === 0;
+}
+
 function paintList() {
   const list = $('list'), q = $('search').value.trim().toLocaleLowerCase();
+  paintRecentProjects();
   list.replaceChildren();
   const pinnedTotal = conversations.filter(s => s.pinned).length;
   const badge = $('pinnedCount');
