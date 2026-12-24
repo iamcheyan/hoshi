@@ -5356,6 +5356,63 @@ const collapsedGroups = new Set();
 const $ = id => document.getElementById(id);
 const messageList = $('messageList'), messages = $('messages');
 const tr = k => words[lang]?.[k] || words.en[k] || k;
+const pendingStreamHTML = new WeakMap();
+const streamSelectionLocks = new WeakSet();
+const pendingStreamReplies = new Set();
+
+function selectionTouches(element) {
+  const selection = window.getSelection();
+  if (!selection || selection.isCollapsed || !selection.rangeCount) return false;
+  try { return selection.getRangeAt(0).intersectsNode(element); } catch { return false; }
+}
+
+function flushStreamSelection(element) {
+  if (streamSelectionLocks.has(element) || selectionTouches(element)) return;
+  const html = pendingStreamHTML.get(element);
+  if (html !== undefined) {
+    pendingStreamHTML.delete(element);
+    element.innerHTML = html;
+  }
+  if (element.dataset.enhanceAfterSelection === 'true') {
+    delete element.dataset.enhanceAfterSelection;
+    enhanceAssistantContent(element);
+  }
+  pendingStreamReplies.delete(element);
+}
+
+function updateStreamingReply(element, html) {
+  if (streamSelectionLocks.has(element) || selectionTouches(element)) {
+    pendingStreamHTML.set(element, html);
+    pendingStreamReplies.add(element);
+    return;
+  }
+  element.innerHTML = html;
+}
+
+document.addEventListener('selectstart', event => {
+  const target = event.target;
+  for (const task of generationTasks.values()) {
+    if (target && (task.reply === target || task.reply.contains(target))) {
+      streamSelectionLocks.add(task.reply);
+      pendingStreamReplies.add(task.reply);
+      break;
+    }
+  }
+});
+
+function releaseStreamSelectionLocks() {
+  for (const element of pendingStreamReplies) {
+    if (!streamSelectionLocks.has(element)) continue;
+    streamSelectionLocks.delete(element);
+    flushStreamSelection(element);
+  }
+}
+
+document.addEventListener('pointerup', () => setTimeout(releaseStreamSelectionLocks, 0), true);
+document.addEventListener('mouseup', () => setTimeout(releaseStreamSelectionLocks, 0), true);
+document.addEventListener('selectionchange', () => {
+  for (const element of pendingStreamReplies) flushStreamSelection(element);
+});
 
 function node(tag, cls, text) {
   const e = document.createElement(tag);
@@ -8799,7 +8856,7 @@ async function submitTurn({ text = '', files = [], fromTurn = null, keepTurnImag
             if (thinkingElapsedMs > 0) turnThinkingDurations.set(sessionId + ':' + expectedTurnIndex, thinkingElapsedMs);
           }
           answer += payload.text;
-          reply.innerHTML = payload.html || escapeHTML(answer).replace(/\n/g, '<br>');
+          updateStreamingReply(reply, payload.html || escapeHTML(answer).replace(/\n/g, '<br>'));
           if (follow) scrollToBottom();
         } else if (event === 'retry') {
           const follow = stillViewing() && nearBottom();
@@ -8879,7 +8936,12 @@ async function submitTurn({ text = '', files = [], fromTurn = null, keepTurnImag
   } finally {
     if (messageList.contains(reply) && !reply.querySelector('.reply-error-card')) {
       const follow = nearBottom();
-      enhanceAssistantContent(reply);
+      if (streamSelectionLocks.has(reply) || selectionTouches(reply)) {
+        reply.dataset.enhanceAfterSelection = 'true';
+        pendingStreamReplies.add(reply);
+      } else {
+        enhanceAssistantContent(reply);
+      }
       if (follow) scrollToBottom();
     }
     generationTasks.delete(sessionId);
