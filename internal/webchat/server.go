@@ -1150,6 +1150,12 @@ func (s *Server) conversationRequest(session store.Session, text string, images 
 	systemPrompt := s.System
 	if flashMode {
 		thinking = chat.ThinkingOff
+		flashPrompt := "Please answer concisely and directly. Avoid unnecessary explanations, filler text, or verbose elaboration. Be brief and to the point."
+		if strings.TrimSpace(systemPrompt) != "" {
+			systemPrompt = systemPrompt + "\n\n" + flashPrompt
+		} else {
+			systemPrompt = flashPrompt
+		}
 	}
 	if customPrompt := strings.TrimSpace(s.loadOrganization().Prompts[session.ID]); customPrompt != "" {
 		if strings.TrimSpace(systemPrompt) != "" {

@@ -700,6 +700,9 @@ func TestWebChatFlashModeIsHoshiOnlyAndPersisted(t *testing.T) {
 	if len(flashRequest.History) != 0 || flashRequest.Text != "new question" {
 		t.Fatalf("flash request included old context: history=%d text=%q", len(flashRequest.History), flashRequest.Text)
 	}
+	if flashRequest.Thinking != chat.ThinkingOff || !strings.Contains(flashRequest.System, "Please answer concisely and directly") {
+		t.Fatalf("flash request did not disable thinking and request concise output: thinking=%q system=%q", flashRequest.Thinking, flashRequest.System)
+	}
 	server.FlashMode = false
 	_, normalRequest, _ := server.conversationRequest(session, "follow-up", nil)
 	if len(normalRequest.History) != 1 {
@@ -732,6 +735,9 @@ func TestWebChatFlashModeIsHoshiOnlyAndPersisted(t *testing.T) {
 	_, hoshiPiRequest, piConversation := server.conversationRequest(hoshiPiSession, "fresh Hoshi prompt", nil)
 	if piConversation == nil || len(hoshiPiRequest.Context) != 0 || hoshiPiRequest.ProjectContext != nil {
 		t.Fatalf("flash mode retained Hoshi Pi-format context: conversation=%t context=%d project=%t", piConversation != nil, len(hoshiPiRequest.Context), hoshiPiRequest.ProjectContext != nil)
+	}
+	if hoshiPiRequest.Thinking != chat.ThinkingOff || !strings.Contains(hoshiPiRequest.System, "Please answer concisely and directly") {
+		t.Fatalf("flash mode did not apply concise output to Hoshi Pi-format session: thinking=%q system=%q", hoshiPiRequest.Thinking, hoshiPiRequest.System)
 	}
 }
 
