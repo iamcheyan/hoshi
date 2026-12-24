@@ -141,7 +141,10 @@ func PiSessionView(manager *pisession.Manager) Session {
 				for _, call := range calls {
 					batch.Calls = append(batch.Calls, ToolCallTrace{ID: call.ID, Name: call.Name, Arguments: string(call.Arguments), Pending: true})
 				}
+				turn.Parts = append(turn.Parts, TurnPart{Kind: TurnPartTools, Round: len(turn.ToolRounds)})
 				turn.ToolRounds = append(turn.ToolRounds, batch)
+			} else if text := message.Text(); text != "" {
+				turn.Parts = append(turn.Parts, TurnPart{Kind: TurnPartText, Text: text})
 			}
 		case pimsg.RoleToolResult:
 			if turn == nil || len(turn.ToolRounds) == 0 {

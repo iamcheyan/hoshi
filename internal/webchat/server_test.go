@@ -774,6 +774,9 @@ func TestWebChatToolCallsAvailableInHoshiAndPiSessions(t *testing.T) {
 	if len(view.Turns) != 1 || len(view.Turns[0].ToolRounds) != 1 || view.Turns[0].ToolRounds[0].Calls[0].Arguments != arguments {
 		t.Fatalf("Hoshi tool details missing: %+v", view.Turns)
 	}
+	if len(view.Turns[0].Segments) != 3 || view.Turns[0].Segments[0].Kind != "text" || view.Turns[0].Segments[0].Text != "Searching files" || view.Turns[0].Segments[1].Kind != "tools" || len(view.Turns[0].Segments[1].Calls) != 1 || view.Turns[0].Segments[2].Kind != "text" || view.Turns[0].Segments[2].Text != "Done." {
+		t.Fatalf("Hoshi tool segments are not interleaved: %+v", view.Turns[0].Segments)
+	}
 	server.PiSessionsEnabled = true
 	server.LoadPiSession = func(id string) (store.Session, error) {
 		if id != "source" {
@@ -784,6 +787,49 @@ func TestWebChatToolCallsAvailableInHoshiAndPiSessions(t *testing.T) {
 	piView := read("pi-source")
 	if piView.Source != "pi" || len(piView.Turns) != 1 || len(piView.Turns[0].ToolRounds) != 1 {
 		t.Fatalf("Pi tool details missing: %+v", piView)
+	}
+	if len(piView.Turns[0].Segments) != 3 || piView.Turns[0].Segments[1].Kind != "tools" {
+		t.Fatalf("Pi tool segments are not interleaved: %+v", piView.Turns[0].Segments)
+	}
+}
+
+func TestWebChatPiToolSegmentsInterleaveTextAndTools(t *testing.T) {
+	manager, err := pisession.InMemory(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range []string{
+		`{"type":"message","id":"u","timestamp":"2026-12-13T10:00:00Z","message":{"role":"user","content":"fix it"}}`,
+		`{"type":"message","id":"a1","parentId":"u","timestamp":"2026-12-13T10:00:01Z","message":{"role":"assistant","content":[{"type":"text","text":"first check"},{"type":"toolCall","id":"call1","name":"read","arguments":{"path":"a.go"}}],"stopReason":"toolUse"}}`,
+		`{"type":"message","id":"r1","parentId":"a1","timestamp":"2026-12-13T10:00:02Z","message":{"role":"toolResult","toolCallId":"call1","content":"package main"}}`,
+		`{"type":"message","id":"a2","parentId":"r1","timestamp":"2026-12-13T10:00:03Z","message":{"role":"assistant","content":[{"type":"text","text":"now edit"},{"type":"toolCall","id":"call2","name":"edit","arguments":{"path":"a.go"}}],"stopReason":"toolUse"}}`,
+		`{"type":"message","id":"r2","parentId":"a2","timestamp":"2026-12-13T10:00:04Z","message":{"role":"toolResult","toolCallId":"call2","content":"edited","details":{"diff":"@@ -1 +1 @@\n-old\n+new"}}}`,
+		`{"type":"message","id":"a3","parentId":"r2","timestamp":"2026-12-13T10:00:05Z","message":{"role":"assistant","content":"all done","stopReason":"stop"}}`,
+	} {
+		if err := manager.AppendPreserving([]byte(entry)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	projected := store.PiSessionView(manager)
+	if len(projected.Turns) != 1 {
+		t.Fatalf("projected turns: %+v", projected.Turns)
+	}
+	view := makeTurnView("pi-source", 0, projected.Turns[0])
+	if len(view.Segments) != 5 {
+		t.Fatalf("expected 5 interleaved segments, got %+v", view.Segments)
+	}
+	for i, want := range []struct{ kind, text string }{
+		{"text", "first check"}, {"tools", ""}, {"text", "now edit"}, {"tools", ""}, {"text", "all done"},
+	} {
+		if view.Segments[i].Kind != want.kind || (want.text != "" && view.Segments[i].Text != want.text) {
+			t.Fatalf("segment %d = %+v, want %+v", i, view.Segments[i], want)
+		}
+	}
+	if len(view.Segments[1].Calls) != 1 || view.Segments[1].Calls[0].Result != "package main" {
+		t.Fatalf("read tool not attached to its text: %+v", view.Segments[1])
+	}
+	if len(view.Segments[3].Calls) != 1 || view.Segments[3].Calls[0].Preview != "@@ -1 +1 @@\n-old\n+new" {
+		t.Fatalf("edit diff not attached to its text: %+v", view.Segments[3])
 	}
 }
 

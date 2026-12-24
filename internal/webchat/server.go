@@ -108,17 +108,25 @@ type attachmentView struct {
 }
 
 type turnView struct {
-	User            string           `json:"user"`
-	Assistant       string           `json:"assistant"`
-	AssistantHTML   string           `json:"assistant_html"`
-	Thinking        string           `json:"thinking,omitempty"`
-	ThinkingHTML    string           `json:"thinking_html,omitempty"`
-	Model           string           `json:"model"`
-	Usage           *chat.Usage      `json:"usage,omitempty"`
-	TokensPerSecond float64          `json:"tokens_per_second,omitempty"`
-	Timestamp       string           `json:"timestamp"`
-	Attachments     []attachmentView `json:"attachments,omitempty"`
-	ToolRounds      []toolRoundView  `json:"tool_rounds,omitempty"`
+	User            string            `json:"user"`
+	Assistant       string            `json:"assistant"`
+	AssistantHTML   string            `json:"assistant_html"`
+	Thinking        string            `json:"thinking,omitempty"`
+	ThinkingHTML    string            `json:"thinking_html,omitempty"`
+	Model           string            `json:"model"`
+	Usage           *chat.Usage       `json:"usage,omitempty"`
+	TokensPerSecond float64           `json:"tokens_per_second,omitempty"`
+	Timestamp       string            `json:"timestamp"`
+	Attachments     []attachmentView  `json:"attachments,omitempty"`
+	ToolRounds      []toolRoundView   `json:"tool_rounds,omitempty"`
+	Segments        []turnSegmentView `json:"segments,omitempty"`
+}
+
+type turnSegmentView struct {
+	Kind  string         `json:"kind"`
+	Text  string         `json:"text,omitempty"`
+	HTML  string         `json:"html,omitempty"`
+	Calls []toolCallView `json:"calls,omitempty"`
 }
 
 type toolRoundView struct {
@@ -177,6 +185,39 @@ func makeTurnView(sessionID string, turnIndex int, turn store.Turn) turnView {
 			}
 			view.ToolRounds = append(view.ToolRounds, toolRound)
 		}
+	}
+	appendTextSegment := func(text, html string) {
+		if strings.TrimSpace(text) == "" {
+			return
+		}
+		view.Segments = append(view.Segments, turnSegmentView{Kind: store.TurnPartText, Text: text, HTML: html})
+	}
+	appendToolSegment := func(calls []toolCallView) {
+		if len(calls) == 0 {
+			return
+		}
+		view.Segments = append(view.Segments, turnSegmentView{Kind: store.TurnPartTools, Calls: calls})
+	}
+	if len(turn.Parts) > 0 {
+		for _, part := range turn.Parts {
+			switch part.Kind {
+			case store.TurnPartText:
+				appendTextSegment(part.Text, renderMarkdown(part.Text))
+			case store.TurnPartTools:
+				if part.Round < 0 || part.Round >= len(view.ToolRounds) {
+					continue
+				}
+				round := view.ToolRounds[part.Round]
+				appendTextSegment(round.Text, renderMarkdown(round.Text))
+				appendToolSegment(round.Calls)
+			}
+		}
+	} else {
+		for _, round := range view.ToolRounds {
+			appendTextSegment(round.Text, renderMarkdown(round.Text))
+			appendToolSegment(round.Calls)
+		}
+		appendTextSegment(turn.Assistant, view.AssistantHTML)
 	}
 	return view
 }

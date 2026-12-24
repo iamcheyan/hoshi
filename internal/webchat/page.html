@@ -30,6 +30,14 @@
   --user-bg: #2f2f2f;
   --danger: #f87171;
   --danger-bg: rgba(248, 113, 113, 0.14);
+  --success: #6ee7a8;
+  --success-bg: rgba(110, 231, 168, 0.13);
+  --diff-add-ink: #86efac;
+  --diff-add-bg: rgba(74, 222, 128, 0.14);
+  --diff-del-ink: #fca5a5;
+  --diff-del-bg: rgba(248, 113, 113, 0.15);
+  --diff-hunk-ink: #93c5fd;
+  --diff-meta-ink: #9aa0a6;
   --scroll-thumb: #4b4b4b;
   --scroll-track: transparent;
   --shadow-composer: 0 4px 24px rgba(0, 0, 0, 0.28);
@@ -62,6 +70,8 @@
   --user-bg: #f0f0f0;
   --danger: #dc2626;
   --danger-bg: rgba(220, 38, 38, 0.1);
+  --success: #15803d;
+  --success-bg: rgba(22, 163, 74, 0.12);
   --scroll-thumb: #c6c6c6;
   --scroll-track: transparent;
   --shadow-composer: 0 4px 24px rgba(0, 0, 0, 0.07);
@@ -2769,94 +2779,188 @@ body.home-mode .turn-minimap {
   transition: opacity 0.14s ease;
 }
 
-.tool-activity {
-  margin-top: 12px;
+/* Tool Calls — interleaved with assistant text */
+.tool-group {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin: 9px 0 14px;
+}
+
+.tool-card {
   border: 1px solid var(--border);
   border-radius: 12px;
   overflow: hidden;
   background: var(--surface);
+  transition: border-color 0.14s ease, background 0.14s ease;
 }
 
-.tool-activity > summary,
-.tool-call > summary {
+.tool-card[open] { border-color: var(--border-strong); }
+.tool-card.is-failed { border-color: color-mix(in srgb, var(--danger) 34%, var(--border)); }
+
+.tool-card-head {
   display: flex;
   align-items: center;
-  gap: 9px;
-  min-height: 42px;
-  padding: 8px 12px;
+  gap: 8px;
+  min-height: 40px;
+  padding: 7px 9px 7px 10px;
   list-style: none;
   cursor: pointer;
-  color: var(--text-secondary);
-  font-size: 12.5px;
   user-select: none;
 }
 
-.tool-activity > summary::-webkit-details-marker,
-.tool-call > summary::-webkit-details-marker { display: none; }
+.tool-card-head::-webkit-details-marker { display: none; }
+.tool-card-head:hover { background: var(--surface-2); }
+.tool-card-head:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
-.tool-activity > summary::after,
-.tool-call > summary::after {
-  content: '';
-  width: 7px;
-  height: 7px;
-  margin-left: auto;
-  border-right: 1.5px solid currentColor;
-  border-bottom: 1.5px solid currentColor;
-  transform: rotate(45deg) translateY(-2px);
-  transition: transform 0.14s ease;
+.tool-card-status {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  background: var(--success-bg);
+  color: var(--success);
 }
 
-.tool-activity[open] > summary::after,
-.tool-call[open] > summary::after { transform: rotate(225deg) translate(-2px, -1px); }
+.tool-card-status .ic { width: 12px; height: 12px; }
+.tool-card.is-failed .tool-card-status { background: var(--danger-bg); color: var(--danger); }
+.tool-card.is-pending .tool-card-status { background: var(--surface-2); color: var(--text-muted); }
+.tool-card.is-pending .tool-card-status::after {
+  content: '';
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1.6px solid currentColor;
+  border-right-color: transparent;
+  animation: tool-spin 0.85s linear infinite;
+}
 
-.tool-activity > summary:hover,
-.tool-call > summary:hover { background: var(--surface-2); color: var(--text); }
+@keyframes tool-spin { to { transform: rotate(360deg); } }
 
-.tool-activity-icon {
+.tool-card-icon {
   display: inline-flex;
-  width: 16px;
-  height: 16px;
+  width: 15px;
+  height: 15px;
   flex: none;
   color: var(--text-muted);
 }
 
-.tool-activity-icon svg { width: 16px; height: 16px; }
+.tool-card-icon .ic { width: 15px; height: 15px; }
 
-.tool-activity-label { font-weight: 550; }
+.tool-card-title {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
 
-.tool-activity-count,
-.tool-round-count { color: var(--text-muted); }
+.tool-card-name {
+  flex: none;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
 
-.tool-activity-status,
-.tool-call-status {
+.tool-card-summary {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tool-card-state {
+  flex: none;
   padding: 2px 7px;
   border-radius: 999px;
-  background: var(--surface-2);
-  color: var(--text-muted);
+  background: var(--success-bg);
+  color: var(--success);
   font-size: 11px;
   line-height: 1.5;
 }
 
-.tool-activity-status.is-failed,
-.tool-call-status.is-failed { background: var(--danger-bg); color: var(--danger); }
+.tool-card.is-failed .tool-card-state { background: var(--danger-bg); color: var(--danger); }
+.tool-card.is-pending .tool-card-state { background: var(--surface-2); color: var(--text-muted); }
 
-.tool-activity-body { border-top: 1px solid var(--border); padding: 4px 10px 10px; }
+.tool-card-chevron {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  margin: 0 2px 0 1px;
+  border-right: 1.5px solid var(--text-muted);
+  border-bottom: 1.5px solid var(--text-muted);
+  transform: rotate(45deg) translateY(-1px);
+  transition: transform 0.15s ease;
+}
 
-.tool-round { padding: 8px 2px; }
-.tool-round + .tool-round { border-top: 1px solid var(--border); }
-.tool-round-heading { display: flex; align-items: center; gap: 7px; padding: 2px 2px 8px; color: var(--text-muted); font-size: 11.5px; }
-.tool-round-note { margin: 0 2px 9px; color: var(--text-secondary); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
-.tool-call { margin-top: 6px; border: 1px solid var(--border); border-radius: 9px; overflow: hidden; background: var(--surface-2); }
-.tool-call > summary { min-height: 38px; padding: 7px 10px; font-family: var(--font-mono); font-size: 12px; }
-.tool-call-name { min-width: 0; overflow-wrap: anywhere; color: var(--text); font-weight: 550; }
-.tool-call-body { display: grid; gap: 9px; padding: 0 9px 9px; }
-.tool-trace-section { min-width: 0; }
-.tool-trace-label { display: block; margin-bottom: 5px; color: var(--text-muted); font-size: 11px; }
-.tool-trace-section .code-block { margin: 0; border-radius: 8px; }
-.tool-trace-section pre { max-height: 260px; overflow: auto; }
+.tool-card[open] .tool-card-chevron { transform: rotate(225deg) translate(-1px, -1px); }
 
-.tool-activity summary:focus-visible,
-.tool-call summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.tool-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 11px 12px;
+  border-top: 1px solid var(--border);
+}
+
+.tool-section { min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+.tool-section-label { color: var(--text-muted); font-size: 11px; font-weight: 500; line-height: 1.4; }
+.tool-code { margin: 0; border-radius: 9px; }
+.tool-code .code-header { padding: 5px 8px 5px 11px; font-size: 11px; }
+.tool-code pre {
+  margin: 0;
+  padding: 10px 12px;
+  max-height: 300px;
+  overflow: auto;
+  background: var(--code-bg);
+  color: var(--code-ink);
+  font: 12.5px/1.58 var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  tab-size: 2;
+}
+.tool-code pre code { font: inherit; color: inherit; background: none; padding: 0; }
+
+.tool-command-box {
+  margin: 0;
+  padding: 9px 12px;
+  max-height: 180px;
+  overflow: auto;
+  border-radius: 9px;
+  background: var(--code-bg);
+  color: var(--code-ink);
+  font: 12.5px/1.55 var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.tool-command-box .tool-prompt { margin-right: 6px; color: var(--text-muted); user-select: none; }
+
+.tool-diff {
+  max-height: 320px;
+  overflow: auto;
+  padding: 7px 0;
+  background: var(--code-bg);
+  color: var(--code-ink);
+  font: 12px/1.6 var(--font-mono);
+  white-space: pre;
+}
+.tool-diff .diff-line { min-height: 1.6em; width: max-content; min-width: 100%; padding: 0 12px; }
+.tool-diff .diff-add { background: var(--diff-add-bg); color: var(--diff-add-ink); }
+.tool-diff .diff-del { background: var(--diff-del-bg); color: var(--diff-del-ink); }
+.tool-diff .diff-hunk { color: var(--diff-hunk-ink); }
+.tool-diff .diff-meta { color: var(--diff-meta-ink); }
+
+.tool-empty { margin: 0; color: var(--text-muted); font-size: 12px; line-height: 1.5; }
+.tool-waiting { margin: 0; color: var(--text-muted); font-size: 12px; line-height: 1.5; }
 
 .msg:hover .turn-footer,
 .msg:focus-within .turn-footer {
@@ -4293,6 +4397,11 @@ body.mobile-sidebar::after {
   .top-thinking-btn { min-width: 0; padding: 0 7px; }
   .top-tool-toggle { padding: 0 7px; }
   .top-tool-toggle-label { display: none; }
+  .tool-group { gap: 6px; margin: 8px 0 12px; }
+  .tool-card-head { min-height: 38px; padding: 6px 8px; gap: 7px; }
+  .tool-card-state { display: none; }
+  .tool-card-body { padding: 8px 8px 10px; gap: 8px; }
+  .tool-card-summary { font-size: 11.5px; }
   .textarea { max-height: 28dvh; font-size: 15px; }
   .hint { display: none; }
   .user { max-width: 90%; }
@@ -4846,6 +4955,11 @@ const words = {
     toolArguments: '参数',
     toolResult: '结果',
     toolPreview: '变更预览',
+    toolCommand: '命令',
+    toolOutput: '输出',
+    toolContent: '写入内容',
+    toolEmpty: '没有输出',
+    toolWaiting: '等待结果…',
     toolPending: '进行中',
     toolFailed: '失败',
     toolSucceeded: '已完成',
@@ -5051,6 +5165,11 @@ const words = {
     toolArguments: 'Arguments',
     toolResult: 'Result',
     toolPreview: 'Change preview',
+    toolCommand: 'Command',
+    toolOutput: 'Output',
+    toolContent: 'Content',
+    toolEmpty: 'No output',
+    toolWaiting: 'Waiting for result…',
     toolPending: 'Running',
     toolFailed: 'Failed',
     toolSucceeded: 'Completed',
@@ -5256,6 +5375,11 @@ const words = {
     toolArguments: '引数',
     toolResult: '結果',
     toolPreview: '変更プレビュー',
+    toolCommand: 'コマンド',
+    toolOutput: '出力',
+    toolContent: '内容',
+    toolEmpty: '出力なし',
+    toolWaiting: '結果を待っています…',
     toolPending: '実行中',
     toolFailed: '失敗',
     toolSucceeded: '完了',
@@ -5691,6 +5815,9 @@ const ICONS = {
   refresh: '<svg class="ic ic-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>',
   volume: '<svg class="ic ic-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg>',
   stopSmall: '<svg class="ic ic-sm" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/></svg>',
+  search: '<svg class="ic ic-sm" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
+  terminal: '<svg class="ic ic-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 8 4 4-4 4M12 16h7"/></svg>',
+  cross: '<svg class="ic ic-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>',
   wrap: '<svg class="ic ic-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M3 12h15a3 3 0 1 1 0 6h-4m0 0 2-2m-2 2 2 2M3 18h7"/></svg>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>',
   moon: '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>',
@@ -7846,99 +7973,297 @@ async function toggleReadAloud(rawText, button) {
   }
 }
 
-function toolStatusBadge(key, count = 0, failed = false) {
-  const status = node('span', 'tool-activity-status' + (failed ? ' is-failed' : ''));
-  const label = node('span', '', tr(key));
-  label.dataset.i = key;
-  status.append(label);
-  if (count > 0) status.append(document.createTextNode(' · ' + count));
-  return status;
+const expandedToolCards = new Set();
+
+function parseToolArguments(raw) {
+  if (!raw) return {};
+  if (typeof raw === 'object') return raw;
+  try {
+    const value = JSON.parse(raw);
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+  } catch { return {}; }
 }
 
-function buildToolActivity(rounds) {
-  const visibleRounds = (rounds || []).filter(round => round?.calls?.length);
-  const calls = visibleRounds.flatMap(round => round.calls);
-  if (!calls.length) return null;
+function toolStringArg(args, ...keys) {
+  for (const key of keys) {
+    const value = args?.[key];
+    if (typeof value === 'string' && value.trim()) return value.trim();
+  }
+  return '';
+}
 
-  const failed = calls.filter(call => call.failed).length;
-  const pending = calls.filter(call => call.pending).length;
-  const activity = node('details', 'tool-activity');
-  const summary = node('summary', 'tool-activity-summary');
-  const icon = node('span', 'tool-activity-icon');
-  icon.innerHTML = ICONS.code;
-  const label = node('span', 'tool-activity-label', tr('toolCalls'));
-  label.dataset.i = 'toolCalls';
-  summary.append(icon, label, node('span', 'tool-activity-count', String(calls.length)));
-  if (failed) {
-    summary.append(toolStatusBadge('toolFailed', failed, true));
-  }
-  if (pending) {
-    summary.append(toolStatusBadge('toolPending', pending));
-  }
-  activity.append(summary);
-  let populated = false;
-  const populate = () => {
-    if (populated) return;
-    populated = true;
-    const body = node('div', 'tool-activity-body');
-    for (const [roundIndex, round] of visibleRounds.entries()) {
-      const roundEl = node('section', 'tool-round');
-      const heading = node('div', 'tool-round-heading');
-      const roundLabel = node('span', '', tr('toolRound'));
-      roundLabel.dataset.i = 'toolRound';
-      heading.append(roundLabel, node('span', '', String(roundIndex + 1)), node('span', 'tool-round-count', String(round.calls.length)));
-      roundEl.append(heading);
-      if (round.text) roundEl.append(node('p', 'tool-round-note', round.text));
-      for (const call of round.calls) {
-        const entry = node('details', 'tool-call');
-        const entrySummary = node('summary', 'tool-call-summary');
-        entrySummary.append(node('span', 'tool-call-name', call.name || 'unknown'));
-        const statusKey = call.pending ? 'toolPending' : call.failed ? 'toolFailed' : 'toolSucceeded';
-        const status = toolStatusBadge(statusKey, 0, call.failed);
-        status.classList.add('tool-call-status');
-        entrySummary.append(status);
-        const content = node('div', 'tool-call-body');
-        const addTrace = (key, value, language) => {
-          const section = node('section', 'tool-trace-section');
-          const traceLabel = node('span', 'tool-trace-label', tr(key));
-          traceLabel.dataset.i = key;
-          const pre = node('pre');
-          const code = node('code', 'language-' + language);
-          code.textContent = value;
-          pre.append(code);
-          section.append(traceLabel, pre);
-          content.append(section);
-        };
-        let argumentsText = call.arguments || '{}';
-        try { argumentsText = JSON.stringify(JSON.parse(argumentsText), null, 2); } catch {}
-        addTrace('toolArguments', argumentsText, 'json');
-        if (!call.pending) addTrace('toolResult', call.result || tr('toolSucceeded'), 'text');
-        if (call.preview) addTrace('toolPreview', call.preview, 'diff');
-        entry.append(entrySummary, content);
-        roundEl.append(entry);
-        addCodeCopyControls(content);
-      }
-      body.append(roundEl);
+function toolLanguageForPath(filePath) {
+  const ext = String(filePath || '').split('.').pop()?.toLowerCase() || '';
+  return {
+    ts: 'typescript', tsx: 'typescript', js: 'javascript', jsx: 'javascript',
+    mjs: 'javascript', cjs: 'javascript', py: 'python', rb: 'ruby', rs: 'rust',
+    go: 'go', java: 'java', kt: 'kotlin', c: 'c', h: 'c', cpp: 'cpp', cc: 'cpp',
+    hpp: 'cpp', cs: 'csharp', php: 'php', sh: 'bash', bash: 'bash', zsh: 'bash',
+    fish: 'bash', sql: 'sql', html: 'html', htm: 'html', css: 'css', scss: 'scss',
+    json: 'json', jsonc: 'json', yaml: 'yaml', yml: 'yaml', toml: 'toml',
+    xml: 'xml', md: 'markdown', markdown: 'markdown', dockerfile: 'dockerfile',
+    lua: 'lua', vim: 'vim', nix: 'nix', diff: 'diff', patch: 'diff'
+  }[ext] || 'text';
+}
+
+function toolCallStatus(call) {
+  return call?.pending ? 'pending' : call?.failed ? 'failed' : 'succeeded';
+}
+
+function toolCallMeta(call) {
+  const args = parseToolArguments(call?.arguments);
+  const rawName = String(call?.name || '').trim();
+  const name = rawName.toLowerCase();
+  let icon = ICONS.code, label = rawName || tr('toolCalls'), summary = '';
+  switch (name) {
+    case 'ls': {
+      icon = ICONS.folder; label = 'ls'; summary = toolStringArg(args, 'path') || '.';
+      break;
     }
-    activity.append(body);
+    case 'read': case 'read_file': {
+      icon = ICONS.file; label = 'read'; summary = toolStringArg(args, 'path', 'file_path');
+      if (summary) {
+        const offset = Number(args?.offset), limit = Number(args?.limit);
+        const hasOffset = args?.offset != null && Number.isFinite(offset);
+        const hasLimit = args?.limit != null && Number.isFinite(limit) && limit > 0;
+        if (hasOffset || hasLimit) {
+          const start = hasOffset && offset > 0 ? offset : 1;
+          summary += ':' + start + (hasLimit ? '-' + (start + limit - 1) : '');
+        }
+      }
+      break;
+    }
+    case 'bash': case 'shell': {
+      icon = ICONS.terminal; label = name; summary = toolStringArg(args, 'command');
+      break;
+    }
+    case 'edit': case 'write': {
+      icon = ICONS.edit; label = name; summary = toolStringArg(args, 'path', 'file_path');
+      break;
+    }
+    case 'grep': {
+      icon = ICONS.search; label = 'grep';
+      const pattern = toolStringArg(args, 'pattern');
+      const path = toolStringArg(args, 'path');
+      const glob = toolStringArg(args, 'glob');
+      summary = pattern ? '"' + pattern + '"' : '';
+      if (path && path !== '.') summary += (summary ? ' · ' : '') + path;
+      if (glob) summary += (summary ? ' · ' : '') + glob;
+      break;
+    }
+    case 'find': {
+      icon = ICONS.search; label = 'find';
+      const pattern = toolStringArg(args, 'pattern');
+      const path = toolStringArg(args, 'path');
+      summary = pattern || path;
+      break;
+    }
+    case 'web_search': {
+      icon = ICONS.search; label = 'web_search'; summary = toolStringArg(args, 'query');
+      break;
+    }
+    default:
+      break;
+  }
+  return { args, icon, label, name, rawName, summary };
+}
+
+function bindToolCopy(button, text) {
+  let timer, pending = false;
+  button.type = 'button';
+  button.innerHTML = '<span>' + escapeHTML(tr('copyCode')) + '</span>';
+  button.onclick = async () => {
+    if (pending) return;
+    pending = true;
+    clearTimeout(timer);
+    let status = 'copiedCode';
+    try { await navigator.clipboard.writeText(text); } catch { status = 'copyFailed'; }
+    pending = false;
+    if (!button.isConnected) return;
+    button.dataset.copyState = status;
+    button.innerHTML = '<span>' + escapeHTML(tr(status)) + '</span>';
+    timer = setTimeout(() => {
+      delete button.dataset.copyState;
+      button.innerHTML = '<span>' + escapeHTML(tr('copyCode')) + '</span>';
+    }, 1500);
   };
-  activity.addEventListener('toggle', () => { if (activity.open) populate(); });
-  activity.expandAll = () => {
-    activity.open = true;
-    populate();
-    activity.querySelectorAll('.tool-call').forEach(call => { call.open = true; });
+}
+
+function buildToolCodeBlock(text, language = 'text') {
+  const block = node('div', 'code-block tool-code');
+  const header = node('div', 'code-header');
+  header.append(node('span', 'code-lang', language || 'text'));
+  const actions = node('div', 'code-actions');
+  const copy = node('button', 'copy-code');
+  bindToolCopy(copy, text);
+  actions.append(copy);
+  header.append(actions);
+  const pre = node('pre');
+  const code = node('code', 'language-' + (language || 'text'));
+  code.textContent = text;
+  pre.append(code);
+  block.append(header, pre);
+  return block;
+}
+
+function buildToolDiffBlock(text) {
+  const block = node('div', 'code-block tool-code');
+  const header = node('div', 'code-header');
+  header.append(node('span', 'code-lang', 'diff'));
+  const actions = node('div', 'code-actions');
+  const copy = node('button', 'copy-code');
+  bindToolCopy(copy, text);
+  actions.append(copy);
+  header.append(actions);
+  const diff = node('div', 'tool-diff');
+  const raw = String(text ?? '').replace(/\r\n/g, '\n');
+  for (const line of raw.split('\n')) {
+    let cls = 'diff-line';
+    if (line.startsWith('+++') || line.startsWith('---') || line.startsWith('diff ') || line.startsWith('index ')) cls += ' diff-meta';
+    else if (line.startsWith('@@')) cls += ' diff-hunk';
+    else if (line.startsWith('+')) cls += ' diff-add';
+    else if (line.startsWith('-')) cls += ' diff-del';
+    diff.append(node('div', cls, line || ' '));
+  }
+  block.append(header, diff);
+  return block;
+}
+
+function buildToolCard(call, cardKey) {
+  const state = toolCallStatus(call);
+  const meta = toolCallMeta(call);
+  const card = node('details', 'tool-card is-' + state);
+  card.dataset.toolKey = cardKey;
+  card.dataset.tool = meta.name || meta.rawName || '';
+  const summary = node('summary', 'tool-card-head');
+  const statusIcon = node('span', 'tool-card-status');
+  if (state === 'succeeded') statusIcon.innerHTML = ICONS.check;
+  else if (state === 'failed') statusIcon.innerHTML = ICONS.cross;
+  const toolIcon = node('span', 'tool-card-icon');
+  toolIcon.innerHTML = meta.icon;
+  const title = node('span', 'tool-card-title');
+  title.append(node('span', 'tool-card-name', meta.label));
+  if (meta.summary) title.append(node('span', 'tool-card-summary', meta.summary));
+  const stateKey = state === 'pending' ? 'toolPending' : state === 'failed' ? 'toolFailed' : 'toolSucceeded';
+  const stateBadge = node('span', 'tool-card-state', tr(stateKey));
+  stateBadge.dataset.i = stateKey;
+  const chevron = node('span', 'tool-card-chevron');
+  chevron.setAttribute('aria-hidden', 'true');
+  summary.append(statusIcon, toolIcon, title, stateBadge, chevron);
+  card.append(summary);
+  const body = node('div', 'tool-card-body');
+  const addSection = (labelKey, content) => {
+    const section = node('section', 'tool-section');
+    const label = node('span', 'tool-section-label', tr(labelKey));
+    label.dataset.i = labelKey;
+    section.append(label, content);
+    body.append(section);
   };
-  activity.collapseAll = () => {
-    activity.querySelectorAll('.tool-call').forEach(call => { call.open = false; });
-    activity.open = false;
+  const addMessage = (className, key) => {
+    const p = node('p', className, tr(key));
+    p.dataset.i = key;
+    body.append(p);
   };
-  return activity;
+  let added = false;
+  const addTextOutput = (labelKey, text, language = 'text') => {
+    if (!text) return;
+    addSection(labelKey, buildToolCodeBlock(text, language));
+    added = true;
+  };
+  const addDiff = (labelKey, diffText) => {
+    if (!diffText) return;
+    addSection(labelKey, buildToolDiffBlock(diffText));
+    added = true;
+  };
+  const args = meta.args;
+  const result = typeof call?.result === 'string' ? call.result : '';
+  const preview = typeof call?.preview === 'string' ? call.preview : '';
+  if (state === 'pending') {
+    addMessage('tool-waiting', 'toolWaiting');
+  } else if (state === 'failed') {
+    addDiff('toolPreview', preview);
+    addTextOutput('toolResult', result, 'text');
+    if (!added) addMessage('tool-empty', 'toolEmpty');
+  } else {
+    switch (meta.name) {
+      case 'bash': case 'shell': {
+        const command = toolStringArg(args, 'command');
+        if (command) {
+          const box = node('pre', 'tool-command-box');
+          box.append(node('span', 'tool-prompt', '$'), document.createTextNode(command));
+          addSection('toolCommand', box);
+        }
+        addTextOutput('toolOutput', result, 'text');
+        if (!result) addMessage('tool-empty', 'toolEmpty');
+        break;
+      }
+      case 'ls': {
+        addTextOutput('toolOutput', result, 'text');
+        if (!added) addMessage('tool-empty', 'toolEmpty');
+        break;
+      }
+      case 'read': case 'read_file': {
+        const path = toolStringArg(args, 'path', 'file_path');
+        addTextOutput('toolOutput', result, toolLanguageForPath(path));
+        if (!added) addMessage('tool-empty', 'toolEmpty');
+        break;
+      }
+      case 'edit': {
+        const looksDiff = Boolean(result) && (result.includes('\n@@') || result.startsWith('@@') || result.startsWith('diff --git') || result.startsWith('--- ') || result.includes('\n--- ') || result.includes('\n+++ '));
+        if (preview) addDiff('toolPreview', preview);
+        else if (looksDiff) addDiff('toolPreview', result);
+        else addTextOutput('toolResult', result, 'text');
+        if (!added) addMessage('tool-empty', 'toolEmpty');
+        break;
+      }
+      case 'write': {
+        const path = toolStringArg(args, 'path', 'file_path');
+        const content = typeof args?.content === 'string' ? args.content : '';
+        if (content) addTextOutput('toolContent', content, toolLanguageForPath(path));
+        if (result) addTextOutput('toolResult', result, 'text');
+        if (!added) addMessage('tool-empty', 'toolEmpty');
+        break;
+      }
+      case 'grep': case 'find': case 'web_search': {
+        addTextOutput('toolResult', result, 'text');
+        if (!added) addMessage('tool-empty', 'toolEmpty');
+        break;
+      }
+      default: {
+        const rawArgs = String(call?.arguments || '').trim();
+        let argsText = '';
+        if (rawArgs) {
+          try { argsText = JSON.stringify(JSON.parse(rawArgs), null, 2); } catch { argsText = rawArgs; }
+        }
+        if (argsText && argsText !== '{}') addTextOutput('toolArguments', argsText, 'json');
+        if (preview) addDiff('toolPreview', preview);
+        addTextOutput('toolResult', result, 'text');
+        if (!added) addMessage('tool-empty', 'toolEmpty');
+        break;
+      }
+    }
+  }
+  card.append(body);
+  card.open = $('expandToolCalls').checked || expandedToolCards.has(cardKey);
+  card.addEventListener('toggle', () => {
+    if (card.open) expandedToolCards.add(cardKey);
+    else expandedToolCards.delete(cardKey);
+  });
+  return card;
+}
+
+function buildToolGroup(calls, keyPrefix) {
+  const group = node('div', 'tool-group');
+  calls.forEach((call, index) => {
+    group.append(buildToolCard(call, keyPrefix + ':' + index));
+  });
+  return group;
 }
 
 function setToolActivityExpansion(expanded) {
-  for (const activity of messageList.querySelectorAll('.tool-activity')) {
-    if (expanded) activity.expandAll();
-    else activity.collapseAll();
+  for (const card of messageList.querySelectorAll('.tool-card')) {
+    card.open = expanded;
+    if (!expanded) expandedToolCards.delete(card.dataset.toolKey);
   }
 }
 
@@ -8319,6 +8644,10 @@ function createThinkingCard({ html = '', raw = '', streaming = false, elapsedMs 
 }
 
 function drawTranscript(session, follow = true) {
+  for (const card of messageList.querySelectorAll('.tool-card')) {
+    if (card.open) expandedToolCards.add(card.dataset.toolKey);
+    else expandedToolCards.delete(card.dataset.toolKey);
+  }
   messageList.replaceChildren();
   if (!session.turns?.length) {
     if (session.source === 'pi') {
@@ -8340,14 +8669,23 @@ function drawTranscript(session, follow = true) {
       const card = createThinkingCard({ html: turn.thinking_html, raw: turn.thinking, streaming: false, elapsedMs: savedMs, open: false });
       wrap.append(card.el);
     }
-    const assistant = node('div', 'assistant');
-    assistant.innerHTML = turn.assistant_html || escapeHTML(turn.assistant).replace(/\n/g, '<br>');
-    enhanceAssistantContent(assistant);
-    wrap.append(assistant);
-    const toolActivity = buildToolActivity(turn.tool_rounds);
-    if (toolActivity) {
-      wrap.append(toolActivity);
-      if ($('expandToolCalls').checked) toolActivity.expandAll();
+    const appendText = (text, html) => {
+      const prose = node('div', 'assistant');
+      prose.innerHTML = html || escapeHTML(text || '').replace(/\n/g, '<br>');
+      enhanceAssistantContent(prose);
+      wrap.append(prose);
+    };
+    if (Array.isArray(turn.segments)) {
+      turn.segments.forEach((segment, segmentIndex) => {
+        if (segment.kind === 'text') appendText(segment.text, segment.html);
+        else if (segment.kind === 'tools' && Array.isArray(segment.calls) && segment.calls.length) {
+          wrap.append(buildToolGroup(segment.calls, session.id + ':' + idx + ':' + segmentIndex));
+        }
+      });
+    } else {
+      appendText(turn.assistant, turn.assistant_html);
+      const calls = (turn.tool_rounds || []).flatMap(round => round.calls || []);
+      if (calls.length) wrap.append(buildToolGroup(calls, session.id + ':' + idx + ':legacy'));
     }
     wrap.append(buildTurnFooter(turn, session.model, idx, editable));
     messageList.append(wrap);

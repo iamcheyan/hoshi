@@ -55,9 +55,23 @@ type Turn struct {
 	Usage                                    *chat.Usage
 	Attachments                              []Attachment
 	ToolRounds                               []ToolRound
+	Parts                                    []TurnPart `json:"-"`
 	Timestamp                                string
 	Elapsed                                  time.Duration
 }
+
+// TurnPart preserves transcript order for projections that interleave
+// assistant text with tool rounds. It is runtime-only and not persisted.
+type TurnPart struct {
+	Kind  string
+	Text  string
+	Round int
+}
+
+const (
+	TurnPartText  = "text"
+	TurnPartTools = "tools"
+)
 
 // ToolRound preserves the model's tool requests and the corresponding local
 // results for auditing and later session inspection.

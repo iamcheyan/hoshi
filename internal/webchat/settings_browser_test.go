@@ -11,24 +11,46 @@ import (
 )
 
 func TestWebToolCallsBrowser(t *testing.T) {
-	script := strings.Join([]string{
-		"(async()=>{",
-		"const assert=(ok,label)=>{if(!ok)throw Error(label)};",
-		"await browserWait(()=>conversations.some(s=>s.id==='local'),'conversation loaded');",
-		"const toggleRect=$('expandToolCalls').getBoundingClientRect();assert(toggleRect.left>=0&&toggleRect.right<=innerWidth,'top checkbox fits viewport');",
-		"await openSession('local');",
-		"const activity=messageList.querySelector('.tool-activity'),toggle=$('expandToolCalls');",
-		"assert(activity&&!activity.open&&!activity.querySelector('.tool-activity-body'),'tool details start folded');",
-		"toggle.checked=true;toggle.dispatchEvent(new Event('change'));",
-		"await browserWait(()=>activity.open&&activity.querySelector('.tool-call')?.open&&activity.querySelector('.tool-call .copy-code'),'top checkbox expands calls and their details');",
-		"const call=activity.querySelector('.tool-call');",
-		"assert(call.textContent.includes('read_file')&&call.textContent.includes('file contents')&&call.textContent.includes('secret.txt'),'tool name, arguments, and result are visible');",
-		"toggle.checked=false;toggle.dispatchEvent(new Event('change'));",
-		"assert(!activity.open&&!call.open,'unchecking folds all tool details');",
-		"activity.querySelector('summary').click();call.querySelector('summary').click();",
-		"assert(!toggle.checked&&activity.open&&call.open,'user can manually open calls while checkbox is off');",
-		"})()",
-	}, "\n")
+	script := `(async()=>{
+ const assert=(ok,label)=>{if(!ok)throw Error(label)};
+ await browserWait(()=>conversations.some(s=>s.id==='local'),'conversation loaded');
+ const toggleRect=$('expandToolCalls').getBoundingClientRect();
+ assert(toggleRect.left>=0&&toggleRect.right<=innerWidth,'top checkbox fits viewport');
+ await openSession('local');
+ const article=messageList.querySelector('article.msg');
+ const kindOf=el=>el.classList.contains('assistant')?'text':el.classList.contains('tool-group')?'tools':'';
+ const order=[...article.children].map(kindOf).filter(Boolean).join(',');
+ assert(order==='text,tools,text,tools,text','assistant text and tools must interleave: '+order);
+ const cards=[...article.querySelectorAll('.tool-card')];
+ assert(cards.length===5&&cards.every(c=>!c.open),'tool cards start folded');
+ const toggle=$('expandToolCalls');
+ toggle.checked=true;toggle.dispatchEvent(new Event('change'));
+ await browserWait(()=>cards.every(c=>c.open),'top checkbox expands all tool cards');
+ const card=name=>article.querySelector('.tool-card[data-tool="'+name+'"]');
+ const ls=card('ls'),read=card('read'),edit=card('edit'),bash=card('bash'),grep=card('grep');
+ assert(ls.textContent.includes('app.go')&&ls.textContent.includes('util.go'),'ls shows directory entries');
+ assert(read.textContent.includes('package main'),'read shows file contents');
+ assert(edit.querySelector('.diff-add')&&edit.querySelector('.diff-del')&&edit.textContent.includes('+func main')&&edit.textContent.includes('-func main'),'edit shows diff lines');
+ assert(bash.querySelector('.tool-command-box')?.textContent.includes('go test ./...')&&bash.textContent.includes('ok github.com/x/y'),'bash shows command and output');
+ assert(grep.textContent.includes('src/app.go:2:func main()'),'grep shows result lines');
+ assert(cards.every(c=>{const r=c.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth+0.5}),'tool cards fit viewport');
+ toggle.checked=false;toggle.dispatchEvent(new Event('change'));
+ assert(cards.every(c=>!c.open),'unchecking folds all tool cards');
+ edit.querySelector('summary').click();
+ await browserWait(()=>edit.open,'user can manually open one tool card');
+ assert(cards.filter(c=>c.open).length===1,'manual expansion affects only the chosen card');
+ drawTranscript(activeSession,false);
+ await browserWait(()=>messageList.querySelector('.tool-card[data-tool="edit"]')?.open,'manual expansion survives redraw');
+ const redrawn=messageList.querySelector('article.msg');
+ assert(!toggle.checked&&[...redrawn.querySelectorAll('.tool-card')].filter(c=>c.open).length===1,'redraw keeps the same single card open');
+})()`
+	asJSON := func(v any) string {
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
 	handler := webChatBrowserPage(script, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -37,8 +59,21 @@ func TestWebToolCallsBrowser(t *testing.T) {
 		case "/api/sessions":
 			_ = json.NewEncoder(w).Encode([]map[string]string{{"id": "local", "name": "Tool session"}})
 		case "/api/sessions/local":
-			arguments, _ := json.Marshal(map[string]string{"path": "secret.txt"})
-			turn := map[string]any{"user": "inspect this", "assistant": "Done.", "assistant_html": "<p>Done.</p>", "tool_rounds": []any{map[string]any{"text": "Searching files", "calls": []any{map[string]any{"name": "read_file", "arguments": string(arguments), "result": "file contents"}}}}}
+			segments := []any{
+				map[string]any{"kind": "text", "text": "先看看目录", "html": "<p>先看看目录</p>"},
+				map[string]any{"kind": "tools", "calls": []any{
+					map[string]any{"id": "ls-1", "name": "ls", "arguments": asJSON(map[string]string{"path": "src"}), "result": "app.go\nutil.go"},
+				}},
+				map[string]any{"kind": "text", "text": "再看文件", "html": "<p>再看文件</p>"},
+				map[string]any{"kind": "tools", "calls": []any{
+					map[string]any{"id": "read-1", "name": "read", "arguments": asJSON(map[string]string{"path": "src/app.go"}), "result": "package main\nfunc main() {}"},
+					map[string]any{"id": "edit-1", "name": "edit", "arguments": asJSON(map[string]string{"path": "src/app.go"}), "preview": "@@ -1 +1 @@\n-func main() {}\n+func main() { println() }", "result": "Edited src/app.go"},
+					map[string]any{"id": "bash-1", "name": "bash", "arguments": asJSON(map[string]string{"command": "go test ./..."}), "result": "ok github.com/x/y 0.01s"},
+					map[string]any{"id": "grep-1", "name": "grep", "arguments": asJSON(map[string]string{"pattern": "main", "path": "src"}), "result": "src/app.go:2:func main()"},
+				}},
+				map[string]any{"kind": "text", "text": "完成了", "html": "<p>完成了</p>"},
+			}
+			turn := map[string]any{"user": "inspect this", "assistant": "完成了", "assistant_html": "<p>完成了</p>", "model": "test-model", "segments": segments}
 			_ = json.NewEncoder(w).Encode(map[string]any{"id": "local", "name": "Tool session", "model": "test-model", "turns": []any{turn}})
 		case "/api/folders":
 			_ = json.NewEncoder(w).Encode([]string{})
