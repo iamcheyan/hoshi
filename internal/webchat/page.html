@@ -858,6 +858,7 @@ body.home-mode .session-project-pill {
   white-space: nowrap;
   flex: 1;
   min-width: 0;
+  user-select: text;
 }
 
 .item-time {
@@ -5359,6 +5360,7 @@ const tr = k => words[lang]?.[k] || words.en[k] || k;
 const pendingStreamHTML = new WeakMap();
 const streamSelectionLocks = new WeakSet();
 const pendingStreamReplies = new Set();
+const pendingSelectionActions = new WeakMap();
 
 function selectionTouches(element) {
   const selection = window.getSelection();
@@ -5377,10 +5379,22 @@ function flushStreamSelection(element) {
     delete element.dataset.enhanceAfterSelection;
     enhanceAssistantContent(element);
   }
+  if (element.dataset.finishAfterSelection === 'true') {
+    delete element.dataset.finishAfterSelection;
+    const card = element.closest('.thinking-card');
+    card?.classList.remove('is-open');
+    card?.querySelector('.thinking-toggle')?.setAttribute('aria-expanded', 'false');
+    element.hidden = true;
+  }
   pendingStreamReplies.delete(element);
+  const action = pendingSelectionActions.get(element);
+  if (action) {
+    pendingSelectionActions.delete(element);
+    action();
+  }
 }
 
-function updateStreamingReply(element, html) {
+function updateStreamingHTML(element, html) {
   if (streamSelectionLocks.has(element) || selectionTouches(element)) {
     pendingStreamHTML.set(element, html);
     pendingStreamReplies.add(element);
@@ -5389,12 +5403,22 @@ function updateStreamingReply(element, html) {
   element.innerHTML = html;
 }
 
+function deferUntilSelectionClear(element, action) {
+  if (!streamSelectionLocks.has(element) && !selectionTouches(element)) return false;
+  pendingSelectionActions.set(element, action);
+  pendingStreamReplies.add(element);
+  return true;
+}
+
 document.addEventListener('selectstart', event => {
   const target = event.target;
   for (const task of generationTasks.values()) {
-    if (target && (task.reply === target || task.reply.contains(target))) {
-      streamSelectionLocks.add(task.reply);
-      pendingStreamReplies.add(task.reply);
+    if (target && (task.article === target || task.article?.contains(target))) {
+      pendingStreamReplies.add(task.article);
+      for (const element of [task.reply, task.thinkingBody].filter(Boolean)) {
+        streamSelectionLocks.add(element);
+        pendingStreamReplies.add(element);
+      }
       break;
     }
   }
@@ -6831,6 +6855,7 @@ function sessionRow(s, opts = {}) {
 
   e.onclick = ev => {
     if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button !== 0) return;
+    if (selectionTouches(ev.currentTarget)) { ev.preventDefault(); return; }
     ev.preventDefault();
     openSession(s.id);
   };
@@ -7993,14 +8018,21 @@ function createThinkingCard({ html = '', raw = '', streaming = false, elapsedMs 
   return {
     el: card,
     update(nextHtml, nextRaw, ms) {
-      body.innerHTML = nextHtml || escapeHTML(nextRaw).replace(/\n/g, '<br>');
+      updateStreamingHTML(body, nextHtml || escapeHTML(nextRaw).replace(/\n/g, '<br>'));
       label.textContent = formatThoughtLabel(true, ms);
       if (card.classList.contains('is-open')) body.scrollTop = body.scrollHeight;
     },
     finish(ms) {
       card.classList.remove('is-streaming');
       label.textContent = formatThoughtLabel(false, ms);
-      if (!userToggled) setOpen(false);
+      if (!userToggled) {
+        if (streamSelectionLocks.has(body) || selectionTouches(body)) {
+          body.dataset.finishAfterSelection = 'true';
+          pendingStreamReplies.add(body);
+        } else {
+          setOpen(false);
+        }
+      }
     }
   };
 }
@@ -8059,14 +8091,18 @@ async function refreshTranscript() {
     const session = await api('/api/sessions/' + encodeURIComponent(id), { cache: 'no-store' });
     if (request !== navigationRequest || document.hidden || session.id !== id) return;
     if (JSON.stringify(session) === JSON.stringify(activeSession)) return;
-    const follow = nearBottom();
-    const scroll = messages.scrollTop;
-    const modelChanged = activeSession.model !== session.model;
-    activeSession = session;
-    $('title').textContent = session.name || tr('newChat');
-    if (modelChanged) paintModels();
-    drawTranscript(session, follow);
-    if (!follow) messages.scrollTo({ top: scroll, behavior: 'instant' });
+    const apply = () => {
+      if (current !== id || navigationPending || activeSession?.source !== 'pi') return;
+      const follow = nearBottom();
+      const scroll = messages.scrollTop;
+      const modelChanged = activeSession.model !== session.model;
+      activeSession = session;
+      $('title').textContent = session.name || tr('newChat');
+      if (modelChanged) paintModels();
+      drawTranscript(session, follow);
+      if (!follow) messages.scrollTo({ top: scroll, behavior: 'instant' });
+    };
+    if (!deferUntilSelectionClear(messageList, apply)) apply();
   } catch (e) {
     // Keep last readable transcript during external write
   } finally {
@@ -8750,7 +8786,12 @@ async function submitTurn({ text = '', files = [], fromTurn = null, keepTurnImag
   if (generationTasks.has(current)) return;
   const sessionId = current;
   const stillViewing = () => current === sessionId;
-  const redrawAfterSend = () => stillViewing() ? openSession(sessionId, beginNavigation(), true) : Promise.resolve(false);
+  const redrawAfterSend = () => {
+    if (!stillViewing()) return Promise.resolve(false);
+    const redraw = () => { if (stillViewing()) void openSession(sessionId, beginNavigation(), true); };
+    if (deferUntilSelectionClear(article, redraw)) return Promise.resolve(false);
+    return openSession(sessionId, beginNavigation(), true);
+  };
 
   stopReadAloud();
   setHomeMode(false);
@@ -8803,7 +8844,7 @@ async function submitTurn({ text = '', files = [], fromTurn = null, keepTurnImag
   $('error').textContent = '';
 
   const controller = new AbortController();
-  generationTasks.set(sessionId, { controller, reply, typing, draft, files });
+  generationTasks.set(sessionId, { controller, article, reply, typing, draft, files });
   paintList();
   syncBusyState();
   let completed = false;
@@ -8842,6 +8883,7 @@ async function submitTurn({ text = '', files = [], fromTurn = null, keepTurnImag
           thinkingElapsedMs = payload.elapsed_ms || Math.round(performance.now() - thinkingStartMs);
           if (!thinkingCard) {
             thinkingCard = createThinkingCard({ html: payload.html, raw: thinkingRaw, streaming: true, elapsedMs: thinkingElapsedMs, open: true });
+            generationTasks.get(sessionId).thinkingBody = thinkingCard.el.querySelector('.thinking-body');
             reply.before(thinkingCard.el);
           } else {
             thinkingCard.update(payload.html, thinkingRaw, thinkingElapsedMs);
@@ -8856,7 +8898,7 @@ async function submitTurn({ text = '', files = [], fromTurn = null, keepTurnImag
             if (thinkingElapsedMs > 0) turnThinkingDurations.set(sessionId + ':' + expectedTurnIndex, thinkingElapsedMs);
           }
           answer += payload.text;
-          updateStreamingReply(reply, payload.html || escapeHTML(answer).replace(/\n/g, '<br>'));
+          updateStreamingHTML(reply, payload.html || escapeHTML(answer).replace(/\n/g, '<br>'));
           if (follow) scrollToBottom();
         } else if (event === 'retry') {
           const follow = stillViewing() && nearBottom();
@@ -8865,8 +8907,14 @@ async function submitTurn({ text = '', files = [], fromTurn = null, keepTurnImag
           thinkingStartMs = 0;
           thinkingElapsedMs = 0;
           thinkingFinished = false;
-          if (thinkingCard) { thinkingCard.el.remove(); thinkingCard = null; }
-          reply.replaceChildren(typing);
+          const retryCard = thinkingCard;
+          if (retryCard) {
+            const removeRetryCard = () => retryCard.el.remove();
+            if (!deferUntilSelectionClear(article, removeRetryCard)) removeRetryCard();
+            thinkingCard = null;
+            generationTasks.get(sessionId).thinkingBody = null;
+          }
+          updateStreamingHTML(reply, typing.outerHTML);
           if (follow) scrollToBottom();
         } else if (event === 'error') {
           throw Error(payload.error);
@@ -8928,7 +8976,8 @@ async function submitTurn({ text = '', files = [], fromTurn = null, keepTurnImag
           actions.append(startBtn);
         }
         errCard.append(actions);
-        reply.replaceChildren(errCard);
+        const showErrorCard = () => reply.replaceChildren(errCard);
+        if (!deferUntilSelectionClear(article, showErrorCard)) showErrorCard();
       }
     } else {
       await redrawAfterSend();
