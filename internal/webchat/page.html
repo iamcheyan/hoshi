@@ -877,6 +877,19 @@ body.home-mode .session-project-pill {
   box-shadow: 0 0 0 3px color-mix(in srgb, #35c979 16%, transparent);
 }
 
+.item-notice-dot.is-working {
+  background: #f2b84b;
+  box-shadow: 0 0 0 3px color-mix(in srgb, #f2b84b 17%, transparent);
+  animation: taskNoticePulse 1.15s ease-in-out infinite;
+}
+
+.item-task-label { flex: none; color: #d49b2e; font-size: 11px; font-weight: 550; }
+@keyframes taskNoticePulse {
+  0%, 100% { opacity: 0.45; transform: scale(0.82); }
+  50% { opacity: 1; transform: scale(1.08); }
+}
+@media (prefers-reduced-motion: reduce) { .item-notice-dot.is-working { animation: none; opacity: 1; } }
+
 .pi-badge {
   font-size: 9.5px;
   font-weight: 600;
@@ -3194,7 +3207,13 @@ body.home-mode .hint {
 .send[data-busy="true"] {
   background: var(--accent);
   color: var(--accent-ink);
+  animation: sendWorkingPulse 1.25s ease-in-out infinite;
 }
+@keyframes sendWorkingPulse {
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 0%, transparent); }
+  50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 22%, transparent); }
+}
+@media (prefers-reduced-motion: reduce) { .send[data-busy="true"] { animation: none; } }
 
 /* Expanded Fullscreen Composer */
 .composer-wrap.expanded {
@@ -4742,6 +4761,7 @@ const words = {
     removeFile: '移除附件',
     stopGeneration: '停止生成',
     replyReady: '回答已完成，点击查看',
+    generatingShort: '生成中…',
     stopVoice: '结束语音模式',
     finishRecording: '发送语音',
     themeSetting: '外观主题',
@@ -4936,6 +4956,7 @@ const words = {
     removeFile: 'Remove attachment',
     stopGeneration: 'Stop generation',
     replyReady: 'Reply ready, click to view',
+    generatingShort: 'Generating…',
     stopVoice: 'End voice mode',
     finishRecording: 'Finish recording',
     themeSetting: 'Color theme',
@@ -5130,6 +5151,7 @@ const words = {
     removeFile: '添付ファイルを削除',
     stopGeneration: '生成を停止',
     replyReady: '回答が完了しました。クリックして表示',
+    generatingShort: '生成中…',
     stopVoice: '音声モードを終了',
     finishRecording: '録音を終了',
     themeSetting: 'カラーテーマ',
@@ -6725,10 +6747,13 @@ function sessionRow(s, opts = {}) {
     };
   }
   e.append(textSpan);
-  if (unreadSessions.has(s.id)) {
+  const isGenerating = generationTasks.has(s.id);
+  if (isGenerating) e.append(node('span', 'item-task-label', tr('generatingShort')));
+  if (isGenerating || unreadSessions.has(s.id)) {
     const dot = node('span', 'item-notice-dot');
-    dot.title = tr('replyReady');
-    dot.setAttribute('aria-label', tr('replyReady'));
+    if (isGenerating) dot.classList.add('is-working');
+    dot.title = tr(isGenerating ? 'generatingShort' : 'replyReady');
+    dot.setAttribute('aria-label', tr(isGenerating ? 'generatingShort' : 'replyReady'));
     e.append(dot);
   }
   if (opts.showTime && s.updated) {
@@ -8722,6 +8747,7 @@ async function submitTurn({ text = '', files = [], fromTurn = null, keepTurnImag
 
   const controller = new AbortController();
   generationTasks.set(sessionId, { controller, reply, typing, draft, files });
+  paintList();
   syncBusyState();
   let completed = false;
 
@@ -8859,8 +8885,8 @@ async function submitTurn({ text = '', files = [], fromTurn = null, keepTurnImag
     generationTasks.delete(sessionId);
     if (completed && current !== sessionId) {
       unreadSessions.add(sessionId);
-      paintList();
     }
+    paintList();
     syncBusyState();
     if (current === sessionId && !navigationPending) $('message').focus();
   }
