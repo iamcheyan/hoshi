@@ -1536,6 +1536,30 @@ header.top {
   flex: none;
 }
 
+.top-tool-toggle {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text-secondary);
+  background: var(--surface);
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+}
+
+.top-tool-toggle:hover { background: var(--surface-2); color: var(--text); }
+.top-tool-toggle:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.top-tool-toggle input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.top-tool-toggle-check { width: 15px; height: 15px; flex: none; display: grid; place-items: center; border: 1px solid var(--border-strong); border-radius: 4px; background: var(--bg); color: var(--accent-ink); }
+.top-tool-toggle input:checked + .top-tool-toggle-check { background: var(--accent); border-color: var(--accent); }
+.top-tool-toggle input:checked + .top-tool-toggle-check::after { content: '✓'; font-size: 11px; line-height: 1; font-weight: 700; }
+
 @media (max-width: 1360px) {
   .model-meta-pill { display: none; }
 }
@@ -4267,6 +4291,8 @@ body.mobile-sidebar::after {
   .composer { border-radius: 20px; }
   .composer-workspace { margin-top: 5px; padding: 0 6px; }
   .top-thinking-btn { min-width: 0; padding: 0 7px; }
+  .top-tool-toggle { padding: 0 7px; }
+  .top-tool-toggle-label { display: none; }
   .textarea { max-height: 28dvh; font-size: 15px; }
   .hint { display: none; }
   .user { max-width: 90%; }
@@ -4425,6 +4451,11 @@ html, body { font-size: 15px; }
         <span class="model-meta-pill" id="modelMetaBadge" hidden></span>
       </div>
       <div class="model-select-wrap"><select class="select-button model-select top-thinking-btn" id="topThinkingSelect" aria-label="Thinking"><option value="auto"></option><option value="on"></option><option value="off"></option><option value="flash"></option></select></div>
+      <label class="top-tool-toggle" title="">
+        <input id="expandToolCalls" type="checkbox">
+        <span class="top-tool-toggle-check" aria-hidden="true"></span>
+        <span class="top-tool-toggle-label" data-i="expandToolCalls"></span>
+      </label>
       <button type="button" class="top-pill-meta" id="personaBtn" title="Role preset">
         <svg class="ic ic-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9z"/></svg>
         <span id="personaBtnLabel"></span>
@@ -4527,13 +4558,6 @@ html, body { font-size: 15px; }
                 <span class="setting-sub" data-i="hideUntitledSub"></span>
               </div>
               <input id="settingsHideUntitled" type="checkbox">
-            </label>
-            <label class="setting-row">
-              <div class="setting-info">
-                <span class="setting-label" data-i="showToolCalls"></span>
-                <span class="setting-sub" data-i="showToolCallsSub"></span>
-              </div>
-              <input id="settingsShowToolCalls" type="checkbox">
             </label>
           </div>
           <div class="settings-panel" data-settings-panel="model" hidden>
@@ -4816,8 +4840,7 @@ const words = {
     settingsAboutHeading: '关于 Hoshi',
     settingsAboutDesc: '跨平台本地 AI 对话与离线实时语音助手，所有会话保存在本机。',
     hideUntitledSub: '在侧栏历史列表中隐藏尚未命名的空白或临时对话',
-    showToolCalls: '显示工具调用',
-    showToolCallsSub: '在 Hoshi 与 Pi 会话的回复下折叠查看工具、参数和结果',
+    expandToolCalls: '展开工具调用',
     toolCalls: '工具调用',
     toolRound: '轮次',
     toolArguments: '参数',
@@ -5022,8 +5045,7 @@ const words = {
     settingsAboutHeading: 'About Hoshi',
     settingsAboutDesc: 'Local-first AI chat and offline real-time voice workspace. All sessions stay on your machine.',
     hideUntitledSub: 'Hide unnamed or temporary chats from the sidebar history list',
-    showToolCalls: 'Show tool calls',
-    showToolCallsSub: 'Expand a reply to inspect tools, arguments, and results in Hoshi and Pi sessions',
+    expandToolCalls: 'Expand tool calls',
     toolCalls: 'Tool calls',
     toolRound: 'Round',
     toolArguments: 'Arguments',
@@ -5228,8 +5250,7 @@ const words = {
     settingsAboutHeading: 'Hoshi について',
     settingsAboutDesc: 'ローカル完結型の AI チャット＆オフライン音声ワークスペース。履歴はすべて本機に保存されます。',
     hideUntitledSub: 'サイドバーの履歴から無題のチャットを非表示にします',
-    showToolCalls: 'ツール呼び出しを表示',
-    showToolCallsSub: 'Hoshi と Pi の会話で、返信の下にツール・引数・結果を折りたたんで表示します',
+    expandToolCalls: 'ツール呼び出しを展開',
     toolCalls: 'ツール呼び出し',
     toolRound: 'ラウンド',
     toolArguments: '引数',
@@ -6227,27 +6248,6 @@ async function saveThinkingMode(mode) {
   }
 }
 
-async function saveToolCallVisibility(input) {
-  const previous = input.dataset.previous === 'true';
-  const enabled = input.checked;
-  input.disabled = true;
-  try {
-    const updated = await api('/api/settings', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ show_tool_calls: enabled })
-    });
-    input.checked = Boolean(updated.show_tool_calls);
-    input.dataset.previous = String(input.checked);
-    await refreshToolTranscript();
-  } catch (e) {
-    input.checked = previous;
-    showError(e.message);
-  } finally {
-    input.disabled = false;
-  }
-}
-
 $('settingsTheme').onchange = () => {
   const theme = $('settingsTheme').value;
   writePreference('hoshi-web-theme', theme);
@@ -6391,6 +6391,8 @@ function applyLanguage() {
   for (const option of $('settingsTheme').options) option.textContent = tr(option.value);
   for (const option of $('settingsThinking').options) option.textContent = thinkingText(option.value);
   for (const option of $('topThinkingSelect').options) option.textContent = tr('thinkingSetting') + ' · ' + thinkingText(option.value);
+  $('expandToolCalls').setAttribute('aria-label', tr('expandToolCalls'));
+  $('expandToolCalls').parentElement.title = tr('expandToolCalls');
   for (const select of Object.values(selectControls)) select.sync();
   $('webServiceInfo').textContent = webServiceAddress || tr('off');
   $('restartWebService').textContent = tr('restartWebService');
@@ -7875,8 +7877,8 @@ function buildToolActivity(rounds) {
   }
   activity.append(summary);
   let populated = false;
-  activity.addEventListener('toggle', () => {
-    if (!activity.open || populated) return;
+  const populate = () => {
+    if (populated) return;
     populated = true;
     const body = node('div', 'tool-activity-body');
     for (const [roundIndex, round] of visibleRounds.entries()) {
@@ -7919,8 +7921,25 @@ function buildToolActivity(rounds) {
       body.append(roundEl);
     }
     activity.append(body);
-  });
+  };
+  activity.addEventListener('toggle', () => { if (activity.open) populate(); });
+  activity.expandAll = () => {
+    activity.open = true;
+    populate();
+    activity.querySelectorAll('.tool-call').forEach(call => { call.open = true; });
+  };
+  activity.collapseAll = () => {
+    activity.querySelectorAll('.tool-call').forEach(call => { call.open = false; });
+    activity.open = false;
+  };
   return activity;
+}
+
+function setToolActivityExpansion(expanded) {
+  for (const activity of messageList.querySelectorAll('.tool-activity')) {
+    if (expanded) activity.expandAll();
+    else activity.collapseAll();
+  }
 }
 
 function buildTurnFooter(turn, sessionModel, turnIndex = -1, allowRegen = false) {
@@ -8326,33 +8345,15 @@ function drawTranscript(session, follow = true) {
     enhanceAssistantContent(assistant);
     wrap.append(assistant);
     const toolActivity = buildToolActivity(turn.tool_rounds);
-    if (toolActivity) wrap.append(toolActivity);
+    if (toolActivity) {
+      wrap.append(toolActivity);
+      if ($('expandToolCalls').checked) toolActivity.expandAll();
+    }
     wrap.append(buildTurnFooter(turn, session.model, idx, editable));
     messageList.append(wrap);
   });
   paintTurnMinimap();
   if (follow) scrollToBottom();
-}
-
-async function refreshToolTranscript() {
-  const id = current, request = navigationRequest;
-  if (!id || generationTasks.has(id)) return;
-  try {
-    const session = await api('/api/sessions/' + encodeURIComponent(id), { cache: 'no-store' });
-    if (request !== navigationRequest || current !== id || navigationPending) return;
-    const apply = () => {
-      if (request !== navigationRequest || current !== id || navigationPending) return;
-      const follow = nearBottom();
-      const scroll = messages.scrollTop;
-      activeSession = session;
-      drawTranscript(session, follow);
-      if (!follow) messages.scrollTo({ top: scroll, behavior: 'instant' });
-      paintContextBadge(session);
-    };
-    if (!deferUntilSelectionClear(messageList, apply)) apply();
-  } catch (e) {
-    showError(e.message);
-  }
 }
 
 function beginNavigation() {
@@ -8738,7 +8739,7 @@ $('modelSelect').onchange = e => {
 };
 $('settingsThinking').onchange = () => void saveThinkingMode($('settingsThinking').value);
 $('topThinkingSelect').onchange = () => void saveThinkingMode($('topThinkingSelect').value);
-$('settingsShowToolCalls').onchange = () => void saveToolCallVisibility($('settingsShowToolCalls'));
+$('expandToolCalls').onchange = () => setToolActivityExpansion($('expandToolCalls').checked);
 document.querySelectorAll('[data-settings-tab]').forEach(tab => {
   tab.onclick = () => {
     const selected = tab.dataset.settingsTab;
@@ -9318,8 +9319,6 @@ async function start() {
     $('settingsLanguage').value = settings.language || 'zh';
     $('settingsThinking').value = settings.thinking || 'auto';
     $('settingsThinking').dataset.previous = $('settingsThinking').value;
-    $('settingsShowToolCalls').checked = Boolean(settings.show_tool_calls);
-    $('settingsShowToolCalls').dataset.previous = String($('settingsShowToolCalls').checked);
     window.webFlashMode = Boolean(settings.flash_mode);
     if (window.webFlashMode) $('settingsThinking').value = 'flash';
     $('piSessions').checked = Boolean(settings.pi_sessions);

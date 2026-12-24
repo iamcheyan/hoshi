@@ -741,8 +741,7 @@ func TestWebChatFlashModeIsHoshiOnlyAndPersisted(t *testing.T) {
 	}
 }
 
-func TestWebChatToolCallVisibilitySettingAndSessions(t *testing.T) {
-	var persisted bool
+func TestWebChatToolCallsAvailableInHoshiAndPiSessions(t *testing.T) {
 	history := store.Store{Root: t.TempDir(), Enabled: true}
 	session := history.New("Tool trace", "test-model")
 	if err := history.State(&session); err != nil {
@@ -756,7 +755,7 @@ func TestWebChatToolCallVisibilitySettingAndSessions(t *testing.T) {
 	if err := history.SaveTurn(&session, turn, nil); err != nil {
 		t.Fatal(err)
 	}
-	server := &Server{History: history, UpdateShowToolCalls: func(enabled bool) error { persisted = enabled; return nil }}
+	server := &Server{History: history}
 	handler := server.Handler()
 	read := func(id string) sessionView {
 		t.Helper()
@@ -771,19 +770,9 @@ func TestWebChatToolCallVisibilitySettingAndSessions(t *testing.T) {
 		}
 		return view
 	}
-	if view := read(session.ID); len(view.Turns) != 1 || len(view.Turns[0].ToolRounds) != 0 {
-		t.Fatalf("disabled tool details leaked into Hoshi session: %+v", view.Turns)
-	}
-	patch := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodPatch, "http://localhost/api/settings", strings.NewReader(fmt.Sprintf("{%q:%t}", "show_tool_calls", true)))
-	request.Header.Set("Content-Type", "application/json")
-	handler.ServeHTTP(patch, request)
-	if patch.Code != http.StatusOK || !persisted || !server.ShowToolCalls {
-		t.Fatalf("tool display setting failed: status=%d persisted=%t active=%t body=%s", patch.Code, persisted, server.ShowToolCalls, patch.Body.String())
-	}
 	view := read(session.ID)
 	if len(view.Turns) != 1 || len(view.Turns[0].ToolRounds) != 1 || view.Turns[0].ToolRounds[0].Calls[0].Arguments != arguments {
-		t.Fatalf("Hoshi tool details missing when enabled: %+v", view.Turns)
+		t.Fatalf("Hoshi tool details missing: %+v", view.Turns)
 	}
 	server.PiSessionsEnabled = true
 	server.LoadPiSession = func(id string) (store.Session, error) {
@@ -794,7 +783,7 @@ func TestWebChatToolCallVisibilitySettingAndSessions(t *testing.T) {
 	}
 	piView := read("pi-source")
 	if piView.Source != "pi" || len(piView.Turns) != 1 || len(piView.Turns[0].ToolRounds) != 1 {
-		t.Fatalf("Pi tool details missing when enabled: %+v", piView)
+		t.Fatalf("Pi tool details missing: %+v", piView)
 	}
 }
 
