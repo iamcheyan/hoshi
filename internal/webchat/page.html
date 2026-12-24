@@ -402,59 +402,186 @@ body.collapsed aside#sidebar {
   color: var(--text);
 }
 
-/* Recent Projects & Recent Chats */
-.recent-projects-block {
-  padding: 8px 10px 8px;
+/* Workspace scope — one compact row + body-mounted popover */
+.workspace-scope-bar {
+  padding: 6px 10px 4px;
   border-top: 1px solid var(--border);
 }
 
-.recent-projects-label {
-  display: block;
-  margin-bottom: 6px;
-  padding-left: 2px;
-  color: var(--text-muted);
-  font-size: 11px;
-  font-weight: 500;
-  letter-spacing: 0.02em;
-}
-
-.recent-projects {
+.workspace-scope-trigger {
+  box-sizing: border-box;
+  width: 100%;
   display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 5px 8px 5px 7px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  text-align: left;
+  transition: background 0.14s ease, border-color 0.14s ease;
 }
 
-.recent-project-chip {
-  flex: 0 1 auto;
-  max-width: 100%;
-  padding: 3px 8px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  background: var(--surface);
+.workspace-scope-trigger:hover {
+  background: var(--surface-2);
+  border-color: var(--border-strong);
+}
+
+.workspace-scope-trigger[aria-expanded="true"] {
+  border-color: var(--border-focus);
+  background: var(--surface-2);
+}
+
+.workspace-scope-leading {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
   color: var(--text-secondary);
-  font: 11.5px/1.35 var(--font-mono);
+}
+
+.workspace-scope-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.workspace-scope-label {
+  font-size: 12.5px;
+  font-weight: 550;
+  line-height: 1.25;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
 }
 
-.recent-project-chip:hover {
-  background: var(--surface-2);
-  border-color: var(--border-strong);
+.workspace-scope-meta {
+  font-size: 11px;
+  line-height: 1.25;
+  color: var(--text-muted);
+}
+
+.workspace-scope-chevron {
+  flex: none;
+  color: var(--text-muted);
+  transition: transform 0.16s ease;
+}
+
+.workspace-scope-trigger[aria-expanded="true"] .workspace-scope-chevron {
+  transform: rotate(180deg);
+}
+
+.workspace-scope-pop {
+  position: fixed;
+  z-index: 55;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: min(300px, calc(100vw - 16px));
+  max-height: min(360px, calc(100vh - 24px));
+  padding: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  box-shadow: var(--shadow-pop);
+  animation: popIn 0.12s ease-out;
+}
+
+.workspace-scope-search {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
   color: var(--text);
+  font: 12.5px/1.35 var(--font-sans);
+  outline: none;
 }
 
-.recent-project-chip.is-active {
-  background: var(--surface-2);
-  border-color: var(--link);
+.workspace-scope-search:focus {
+  border-color: var(--border-focus);
+}
+
+.workspace-scope-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.workspace-scope-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 8px;
+  border-radius: 8px;
   color: var(--text);
-  font-weight: 500;
+  text-align: left;
+  transition: background 0.12s ease;
 }
 
-.recent-project-chip .chip-x {
-  margin-left: 4px;
-  opacity: 0.7;
+.workspace-scope-item:hover {
+  background: var(--surface-hover);
+}
+
+.workspace-scope-item.is-active {
+  background: var(--surface-2);
+}
+
+.workspace-scope-item-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  color: var(--text-secondary);
+}
+
+.workspace-scope-item-body {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.workspace-scope-item-name {
+  display: block;
+  font-size: 13px;
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workspace-scope-item-path {
+  display: block;
+  margin-top: 1px;
+  font: 10.5px/1.35 var(--font-mono);
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workspace-scope-item-count {
+  flex: none;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+
+.workspace-scope-empty {
+  padding: 12px 8px;
+  font-size: 12px;
+  color: var(--text-muted);
+  text-align: center;
 }
 
 .session-project-pill {
@@ -4438,8 +4565,8 @@ html, body { font-size: 15px; }
 .item { font-size: 13.5px; }
 .search { font-size: 13px; }
 .section-label { font-size: 11.5px; }
-.recent-projects-label { font-size: 11px; }
-.recent-project-chip { font-size: 11.5px; }
+.workspace-scope-label { font-size: 12.5px; }
+.workspace-scope-meta { font-size: 11px; }
 .assistant { font-size: 16px; line-height: 1.68; }
 .user { font-size: 15.5px; line-height: 1.58; }
 .file-pill { font-size: 13px; }
@@ -4510,9 +4637,15 @@ html, body { font-size: 15px; }
       </div>
     </div>
 
-    <div class="recent-projects-block" id="recentProjectsBlock" hidden>
-      <span class="recent-projects-label" data-i="recentProjects"></span>
-      <div class="recent-projects" id="recentProjects"></div>
+    <div class="workspace-scope-bar" id="workspaceScopeBar" hidden>
+      <button type="button" class="workspace-scope-trigger" id="workspaceScopeTrigger" aria-haspopup="dialog" aria-expanded="false">
+        <span class="workspace-scope-leading" id="workspaceScopeIcon" aria-hidden="true"></span>
+        <span class="workspace-scope-text">
+          <span class="workspace-scope-label" id="workspaceScopeLabel"></span>
+          <span class="workspace-scope-meta" id="workspaceScopeMeta"></span>
+        </span>
+        <svg class="ic ic-sm workspace-scope-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+      </button>
     </div>
 
     <div class="recent-header">
@@ -4918,6 +5051,10 @@ const words = {
     search: '搜索会话…',
     recent: '最近使用',
     recentProjects: '最近项目',
+    projectScopeAll: '全部会话',
+    projectScopeTitle: '按工作区筛选',
+    projectScopeSearch: '搜索工作区…',
+    projectSessionCount: '{n} 个会话',
     emptyActivity: '还没有活动记录。开始使用 Hoshi 后，你可以在这里随时返回最近的聊天和会话。',
     hideUntitled: '隐藏未命名会话',
     local: '本地会话',
@@ -5128,6 +5265,10 @@ const words = {
     search: 'Search chats…',
     recent: 'Recent',
     recentProjects: 'Recent projects',
+    projectScopeAll: 'All chats',
+    projectScopeTitle: 'Filter by workspace',
+    projectScopeSearch: 'Search workspaces…',
+    projectSessionCount: '{n} chats',
     emptyActivity: "No activity yet. Once you start using Hoshi, you'll be able to return to your recent chats and sessions here.",
     hideUntitled: 'Hide untitled chats',
     local: 'Local chat',
@@ -5338,6 +5479,10 @@ const words = {
     search: 'チャットを検索…',
     recent: '最近使用した項目',
     recentProjects: '最近のプロジェクト',
+    projectScopeAll: 'すべてのチャット',
+    projectScopeTitle: 'ワークスペースで絞り込み',
+    projectScopeSearch: 'ワークスペースを検索…',
+    projectSessionCount: '{n} 件のチャット',
     emptyActivity: 'アクティビティはまだありません。Hoshi の使用を開始すると、ここで最近のチャットとセッションに戻ることができます。',
     hideUntitled: '名前のない会話を隠す',
     local: 'ローカルチャット',
@@ -5625,7 +5770,7 @@ let emptyBucketExpanded = false, starterPageIndex = 0, webServiceAddress = '', v
 const turnThinkingDurations = new Map();
 let navigationRequest = 0, navigationPending = false, activeSession = null, transcriptTimer, transcriptRequest;
 const generationTasks = new Map(), unreadSessions = new Set();
-let activeFloatingMenu = null;
+let activeFloatingMenu = null, activeWorkspaceScopePop = null;
 const collapsedGroups = new Set();
 
 const $ = id => document.getElementById(id);
@@ -5755,6 +5900,16 @@ function closeFloatingMenu() {
     activeFloatingMenu.remove();
     activeFloatingMenu = null;
   }
+  closeWorkspaceScopePop();
+}
+
+function closeWorkspaceScopePop() {
+  if (activeWorkspaceScopePop) {
+    activeWorkspaceScopePop.remove();
+    activeWorkspaceScopePop = null;
+  }
+  const trigger = $('workspaceScopeTrigger');
+  if (trigger) trigger.setAttribute('aria-expanded', 'false');
 }
 
 function openFloatingMenu(anchor, items, point = null) {
@@ -6615,8 +6770,7 @@ function paintWorkspacePath(workspace) {
       pill.title = raw + ' · ' + tr('projectFilterHint');
       pill.hidden = false;
       pill.onclick = () => {
-        filterProject = filterProject === raw ? '' : raw;
-        paintList();
+        applyProjectFilter(filterProject === raw ? '' : raw);
         if (document.body.classList.contains('collapsed')) document.body.classList.remove('collapsed');
       };
     }
@@ -6838,34 +6992,152 @@ async function deleteFolder(folder, button) {
   finally { button.disabled = false; }
 }
 
-function paintRecentProjects() {
-  const box = $('recentProjects'), block = $('recentProjectsBlock');
-  if (!box) return;
-  const projects = [];
-  const seen = new Set();
+function workspaceSessionStats() {
+  const counts = new Map();
+  const latest = new Map();
   for (const session of conversations) {
     const workspace = (session.workspace || '').trim();
-    if (!workspace || workspace === '~' || seen.has(workspace)) continue;
-    seen.add(workspace);
-    projects.push({ workspace, name: workspaceBaseName(workspace) });
-    if (projects.length >= 6) break;
+    if (!workspace || workspace === '~') continue;
+    counts.set(workspace, (counts.get(workspace) || 0) + 1);
+    const t = session.updated || '';
+    const prev = latest.get(workspace) || '';
+    if (t && (!prev || t > prev)) latest.set(workspace, t);
   }
-  if (filterProject && !seen.has(filterProject)) filterProject = '';
-  box.replaceChildren(...projects.map(project => {
-    const isActive = filterProject === project.workspace;
-    const button = node('button', 'recent-project-chip' + (isActive ? ' is-active' : ''));
-    button.type = 'button';
-    button.append(node('span', '', project.name));
-    if (isActive) button.append(node('span', 'chip-x', '×'));
-    button.title = project.workspace + ' · ' + tr('projectFilterHint');
-    button.onclick = () => {
-      filterProject = filterProject === project.workspace ? '' : project.workspace;
-      paintList();
-    };
-    return button;
-  }));
-  if (block) block.hidden = projects.length === 0;
-  box.hidden = projects.length === 0;
+  return [...counts.entries()]
+    .map(([workspace, count]) => ({
+      workspace,
+      count,
+      name: workspaceBaseName(workspace),
+      updated: latest.get(workspace) || '',
+    }))
+    .sort((a, b) => {
+      if (a.updated !== b.updated) return a.updated < b.updated ? 1 : -1;
+      if (b.count !== a.count) return b.count - a.count;
+      return a.name.localeCompare(b.name);
+    });
+}
+
+function workspaceSessionTotal() {
+  let total = 0;
+  for (const session of conversations) {
+    const workspace = (session.workspace || '').trim();
+    if (workspace && workspace !== '~') total++;
+  }
+  return total;
+}
+
+function projectSessionCountLabel(count) {
+  return tr('projectSessionCount').replace('{n}', String(count));
+}
+
+function applyProjectFilter(workspace) {
+  filterProject = (workspace || '').trim();
+  closeWorkspaceScopePop();
+  paintList();
+}
+
+function positionWorkspaceScopePop(anchor, pop) {
+  const rect = anchor.getBoundingClientRect();
+  const mw = pop.offsetWidth;
+  const mh = pop.offsetHeight;
+  let left = Math.max(8, Math.min(rect.left, innerWidth - mw - 8));
+  const openUp = (innerHeight - rect.bottom - 8) < mh && rect.top > mh;
+  const top = openUp
+    ? Math.max(8, rect.top - mh - 4)
+    : Math.min(innerHeight - mh - 8, rect.bottom + 4);
+  pop.style.left = left + 'px';
+  pop.style.top = top + 'px';
+}
+
+function workspaceScopeItemRow(workspace, name, pathHint, count, active) {
+  const button = node('button', 'workspace-scope-item' + (active ? ' is-active' : ''));
+  button.type = 'button';
+  const iconWrap = node('span', 'workspace-scope-item-icon');
+  iconWrap.innerHTML = ICONS.folder;
+  const body = node('span', 'workspace-scope-item-body');
+  body.append(node('span', 'workspace-scope-item-name', name));
+  if (pathHint && pathHint !== name) {
+    body.append(node('span', 'workspace-scope-item-path', pathHint));
+  }
+  button.append(iconWrap, body, node('span', 'workspace-scope-item-count', String(count)));
+  button.title = pathHint ? pathHint + ' · ' + tr('projectFilterHint') : name;
+  button.onclick = (ev) => {
+    ev.stopPropagation();
+    applyProjectFilter(workspace);
+  };
+  return button;
+}
+
+function toggleWorkspaceScopePop() {
+  if (activeWorkspaceScopePop) {
+    closeWorkspaceScopePop();
+    return;
+  }
+  const trigger = $('workspaceScopeTrigger');
+  if (!trigger) return;
+  closeFloatingMenu();
+  const stats = workspaceSessionStats();
+  const pop = node('div', 'workspace-scope-pop');
+  pop.setAttribute('role', 'dialog');
+  pop.setAttribute('aria-label', tr('projectScopeTitle'));
+  const search = node('input', 'workspace-scope-search');
+  search.type = 'search';
+  search.placeholder = tr('projectScopeSearch');
+  search.setAttribute('autocomplete', 'off');
+  const list = node('div', 'workspace-scope-list');
+  pop.append(search, list);
+  document.body.append(pop);
+
+  const renderList = (query) => {
+    const q = query.trim().toLowerCase();
+    list.replaceChildren();
+    list.append(workspaceScopeItemRow('', tr('projectScopeAll'), '', workspaceSessionTotal(), !filterProject));
+    let shown = 0;
+    for (const row of stats) {
+      if (q && !row.workspace.toLowerCase().includes(q) && !row.name.toLowerCase().includes(q)) continue;
+      list.append(workspaceScopeItemRow(row.workspace, row.name, row.workspace, row.count, filterProject === row.workspace));
+      shown++;
+    }
+    if (q && !shown) list.append(node('div', 'workspace-scope-empty', tr('empty')));
+  };
+
+  search.oninput = () => renderList(search.value);
+  search.onkeydown = (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      closeWorkspaceScopePop();
+      trigger.focus();
+    }
+  };
+  renderList('');
+  positionWorkspaceScopePop(trigger, pop);
+  activeWorkspaceScopePop = pop;
+  trigger.setAttribute('aria-expanded', 'true');
+  requestAnimationFrame(() => search.focus());
+}
+
+function paintWorkspaceScope() {
+  const bar = $('workspaceScopeBar');
+  const trigger = $('workspaceScopeTrigger');
+  const labelEl = $('workspaceScopeLabel');
+  const metaEl = $('workspaceScopeMeta');
+  const iconEl = $('workspaceScopeIcon');
+  if (!bar || !trigger) return;
+  const stats = workspaceSessionStats();
+  if (filterProject && !stats.some(row => row.workspace === filterProject)) filterProject = '';
+  if (stats.length < 2) {
+    bar.hidden = true;
+    return;
+  }
+  bar.hidden = false;
+  if (iconEl) iconEl.innerHTML = ICONS.folder;
+  const active = filterProject ? stats.find(row => row.workspace === filterProject) : null;
+  const label = active ? active.name : tr('projectScopeAll');
+  const count = active ? active.count : workspaceSessionTotal();
+  if (labelEl) labelEl.textContent = label;
+  if (metaEl) metaEl.textContent = projectSessionCountLabel(count);
+  nameControl(trigger, tr('projectScopeTitle') + ': ' + label);
 }
 
 function isEmptySession(s) {
@@ -6926,7 +7198,7 @@ function paintSourceTabs(hasPi) {
 
 function paintList() {
   const list = $('list'), q = $('search').value.trim().toLocaleLowerCase();
-  paintRecentProjects();
+  paintWorkspaceScope();
   list.replaceChildren();
   const pinnedTotal = conversations.filter(s => s.pinned).length;
   const badge = $('pinnedCount');
@@ -8994,6 +9266,13 @@ $('railSearch').onclick = () => {
   toggleSearchDrawer(true);
 };
 $('sidebarRefresh').onclick = () => refresh('1');
+const workspaceScopeTrigger = $('workspaceScopeTrigger');
+if (workspaceScopeTrigger) {
+  workspaceScopeTrigger.addEventListener('click', (e) => {
+    e.stopPropagation();
+    toggleWorkspaceScopePop();
+  });
+}
 $('railRefresh').onclick = () => refresh('1');
 $('sidebarQuickNew').onclick = () => enterHomeDraft();
 $('sidebarQuickSearch').onclick = () => toggleSearchDrawer(true);
@@ -9100,6 +9379,9 @@ $('settingsLanguage').onchange = () => {
 };
 
 document.addEventListener('click', e => {
+  if (activeWorkspaceScopePop && !activeWorkspaceScopePop.contains(e.target) && !e.target.closest('#workspaceScopeTrigger')) {
+    closeWorkspaceScopePop();
+  }
   if (activeFloatingMenu && !activeFloatingMenu.contains(e.target)) closeFloatingMenu();
   if (!$('settingsPop').contains(e.target) && !e.target.closest('#railSettings,#sidebarSettings,#topMore,.notice-link')) {
     $('settingsPop').hidden = true;
@@ -9143,6 +9425,7 @@ document.addEventListener('keydown', e => {
     if (activeLightbox) { e.preventDefault(); closeImageLightbox(); return; }
     if (!$('personaModal').hidden) { e.preventDefault(); $('personaModal').hidden = true; return; }
     if (!$('shortcutsModal').hidden) { e.preventDefault(); $('shortcutsModal').hidden = true; return; }
+    if (activeWorkspaceScopePop) { e.preventDefault(); closeWorkspaceScopePop(); return; }
     if (activeFloatingMenu) { e.preventDefault(); closeFloatingMenu(); return; }
     if (!$('voiceSetupModal').hidden) { e.preventDefault(); closeVoiceSetup(); return; }
     if (!$('settingsPop').hidden) { e.preventDefault(); $('settingsClose').click(); return; }
