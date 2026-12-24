@@ -630,8 +630,7 @@ func parseConfig(raw map[string]any, o Options) (Settings, error) {
 		s.Fullscreen = *o.Fullscreen
 	}
 	themeName := r.text(prefer(o.Theme, fallback(ui, "theme", "")), "ui.theme", false)
-	palette, _ := theme.Lookup(themeName)
-	s.Theme = palette.Name
+	s.Theme, _ = theme.Canonical(themeName)
 	s.WebEnabled = r.boolean(fallback(web, "enabled", false), "web.enabled")
 	s.WebAutostart = r.boolean(fallback(web, "autostart", false), "web.autostart")
 	s.WebAddr = r.text(fallback(web, "address", "127.0.0.1:8765"), "web.address", true)

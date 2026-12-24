@@ -433,6 +433,7 @@ func (e *Editor) browseTranscriptUntil(fd int, pause <-chan BusyPause, stop <-ch
 	var gutterSource *string
 	var gutterSourceWidth int
 	var previous []string
+	var previousGeneration uint64
 	var scrollbarActive, scrollbarDragging bool
 	var scrollbarGrab int
 	var cornerHits []cornerHit
@@ -715,7 +716,9 @@ redraw:
 				return err
 			}
 		}
-		if composerFocused != previousComposerFocused {
+		// A composer tick can clear the screen without changing transcript rows.
+		generation := e.FrameInvalidation
+		if generation != previousGeneration || composerFocused != previousComposerFocused {
 			previous = nil
 			previousComposerFocused = composerFocused
 		}
@@ -740,7 +743,6 @@ redraw:
 				}
 			}
 		}
-		previous, previousTop = lines, topRows
 		searchRow := height
 		if readOnlyComposer {
 			searchRow = topRows + max(1, bodyRows-composerHeight)
@@ -791,6 +793,7 @@ redraw:
 		if err = writeSynchronizedFrame(e.out, frame.String()); err != nil {
 			return err
 		}
+		previous, previousTop, previousGeneration = lines, topRows, generation
 		// Refresh a resized viewport before interpreting mouse coordinates.
 		// Waiting directly for a key can otherwise leave the old-sized frame
 		// on screen until the first click, making that click target stale rows.
@@ -821,6 +824,10 @@ redraw:
 				}
 				if ready {
 					break
+				}
+				if stop == nil && !e.LiveTranscript && e.OnThemeTick != nil && e.OnThemeTick() {
+					previous = nil
+					continue redraw
 				}
 				if (stop != nil || e.LiveTranscript) && time.Since(lastTranscriptRefresh) >= 120*time.Millisecond {
 					lastTranscriptRefresh = time.Now()

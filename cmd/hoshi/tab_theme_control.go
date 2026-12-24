@@ -20,13 +20,30 @@ type tabThemeSnapshot struct {
 	RelativeNumber bool   `json:"relative_number"`
 }
 
+func (c *tabController) pollThemeFiles() {
+	c.themeMu.Lock()
+	defer c.themeMu.Unlock()
+	if c.themeFiles.Poll(time.Now()) {
+		c.themeName = theme.Current().Name
+		c.themeVersion++
+	}
+}
+
 func (c *tabController) setTabTheme(name string) bool {
-	palette, ok := theme.Lookup(name)
+	c.themeMu.Lock()
+	defer c.themeMu.Unlock()
+	_, ok := theme.Canonical(name)
+	if !ok {
+		c.themeFiles.Refresh()
+		_, ok = theme.Canonical(name)
+	}
 	if !ok {
 		return false
 	}
-	c.themeMu.Lock()
-	defer c.themeMu.Unlock()
+	palette, err := theme.Resolve(name)
+	if err != nil {
+		return false
+	}
 	if c.sourceApp != nil {
 		if err := c.sourceApp.prefs.UpdateRuntimePreferences(func(p *store.RuntimePreferences) error {
 			p.Theme = palette.Name
@@ -99,7 +116,7 @@ func startTabThemeReceiver(ctx context.Context) *tabThemeReceiver {
 				if resp, err := client.Do(req); err == nil {
 					var snap tabThemeSnapshot
 					if resp.StatusCode == http.StatusOK && json.NewDecoder(http.MaxBytesReader(nil, resp.Body, 1024)).Decode(&snap) == nil && snap.Version > 0 {
-						if _, ok := theme.Lookup(snap.Name); ok {
+						if _, ok := theme.Canonical(snap.Name); ok {
 							r.latest.Store(&snap)
 						}
 					}
@@ -127,7 +144,6 @@ func (r *tabThemeReceiver) apply(a *app) bool {
 		return false
 	}
 	r.applied = snap.Version
-	a.cfg.Theme = snap.Name
 	changed := false
 	if a.cfg.RelativeNumber != snap.RelativeNumber {
 		a.cfg.RelativeNumber = snap.RelativeNumber
@@ -136,9 +152,17 @@ func (r *tabThemeReceiver) apply(a *app) bool {
 		}
 		changed = true
 	}
-	if theme.Current().Name != snap.Name {
-		theme.Set(snap.Name)
-		changed = true
+	if theme.Current().Name == snap.Name {
+		a.cfg.Theme = snap.Name
+	} else if _, ok := theme.Canonical(snap.Name); ok {
+		palette, err := theme.Resolve(snap.Name)
+		if err != nil {
+			a.problem(err)
+		} else {
+			a.cfg.Theme = snap.Name
+			theme.SetTheme(palette)
+			changed = true
+		}
 	}
 	if changed {
 		a.repaintFrame()
