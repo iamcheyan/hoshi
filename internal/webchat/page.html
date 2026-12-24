@@ -5358,6 +5358,7 @@ const $ = id => document.getElementById(id);
 const messageList = $('messageList'), messages = $('messages');
 const tr = k => words[lang]?.[k] || words.en[k] || k;
 const pendingStreamHTML = new WeakMap();
+const pendingStreamEnhancements = new WeakSet();
 const streamSelectionLocks = new WeakSet();
 const pendingStreamReplies = new Set();
 const pendingSelectionActions = new WeakMap();
@@ -5374,6 +5375,10 @@ function flushStreamSelection(element) {
   if (html !== undefined) {
     pendingStreamHTML.delete(element);
     element.innerHTML = html;
+  }
+  if (pendingStreamEnhancements.has(element)) {
+    pendingStreamEnhancements.delete(element);
+    enhanceAssistantContent(element);
   }
   if (element.dataset.enhanceAfterSelection === 'true') {
     delete element.dataset.enhanceAfterSelection;
@@ -5394,13 +5399,21 @@ function flushStreamSelection(element) {
   }
 }
 
-function updateStreamingHTML(element, html) {
+function updateStreamingHTML(element, html, enhance = false) {
   if (streamSelectionLocks.has(element) || selectionTouches(element)) {
     pendingStreamHTML.set(element, html);
+    if (enhance) pendingStreamEnhancements.add(element);
     pendingStreamReplies.add(element);
     return;
   }
   element.innerHTML = html;
+  if (enhance) enhanceAssistantContent(element);
+}
+
+function updateStreamingAssistant(element, html, text) {
+  const hasCodeFence = /(?:^|\n)\s*(?:`{3,}|~{3,})/.test(text);
+  const hasCompleteMath = /\$\$[\s\S]+?\$\$|\$[^$\n]+?\$/.test(text);
+  updateStreamingHTML(element, html, hasCodeFence || hasCompleteMath);
 }
 
 function deferUntilSelectionClear(element, action) {
@@ -8898,7 +8911,7 @@ async function submitTurn({ text = '', files = [], fromTurn = null, keepTurnImag
             if (thinkingElapsedMs > 0) turnThinkingDurations.set(sessionId + ':' + expectedTurnIndex, thinkingElapsedMs);
           }
           answer += payload.text;
-          updateStreamingHTML(reply, payload.html || escapeHTML(answer).replace(/\n/g, '<br>'));
+          updateStreamingAssistant(reply, payload.html || escapeHTML(answer).replace(/\n/g, '<br>'), answer);
           if (follow) scrollToBottom();
         } else if (event === 'retry') {
           const follow = stillViewing() && nearBottom();

@@ -42,6 +42,21 @@ func TestStreamingSelectionBrowser(t *testing.T) {
  releaseStreamSelectionLocks();
  selection.removeAllRanges();document.dispatchEvent(new Event('selectionchange'));
  assert(task.thinkingBody.textContent==='Reasoning text selected here and extended'&&task.thinkingBody.hidden,'thinking content flushes and closes after selection');
+ const codeArticle=node('article','msg'),codeReply=node('div','assistant');
+ codeReply.innerHTML='<pre><code class="language-go">fmt.Println("old")</code></pre>';
+ codeArticle.append(codeReply);messageList.append(codeArticle);
+ generationTasks.set('code-selection-fixture',{article:codeArticle,reply:codeReply});
+ const codeText=codeReply.querySelector('code').firstChild,codeRange=document.createRange();
+ codeRange.setStart(codeText,0);codeRange.setEnd(codeText,11);selection.addRange(codeRange);
+ codeReply.querySelector('pre').dispatchEvent(new Event('selectstart',{bubbles:true}));
+ updateStreamingAssistant(codeReply,'<pre><code class="language-go">fmt.Println("new")</code></pre>','~~~go\nfmt.Println("new")');
+ assert(selection.toString()==='fmt.Println'&&!codeReply.querySelector('.code-block'),'code copy frame waits until current selection ends');
+ releaseStreamSelectionLocks();selection.removeAllRanges();document.dispatchEvent(new Event('selectionchange'));
+ assert(codeReply.querySelector('.code-block .copy-code')&&codeReply.textContent.includes('new'),'streaming code gets the final copy frame');
+ generationTasks.delete('code-selection-fixture');codeArticle.remove();
+ const mathReply=node('div','assistant');
+ updateStreamingAssistant(mathReply,'<p>Math stays <span>$x^2$</span></p>','Math stays $x^2$');
+ assert(mathReply.querySelector('.math-inline'),'complete inline math gets its final rendering during the stream');
  generationTasks.delete('selection-fixture');article.remove();
  })()`
 	handler := webChatBrowserPage(script, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
