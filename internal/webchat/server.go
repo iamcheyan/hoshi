@@ -1148,6 +1148,9 @@ func (s *Server) conversationRequest(session store.Session, text string, images 
 	flashMode := s.FlashMode && (session.Pi == nil || store.IsHoshiPiSession(session.Pi))
 	s.settingsMu.RUnlock()
 	systemPrompt := s.System
+	if flashMode {
+		thinking = chat.ThinkingOff
+	}
 	if customPrompt := strings.TrimSpace(s.loadOrganization().Prompts[session.ID]); customPrompt != "" {
 		if strings.TrimSpace(systemPrompt) != "" {
 			systemPrompt = systemPrompt + "\n\n" + customPrompt
