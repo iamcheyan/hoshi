@@ -2745,6 +2745,95 @@ body.home-mode .turn-minimap {
   transition: opacity 0.14s ease;
 }
 
+.tool-activity {
+  margin-top: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--surface);
+}
+
+.tool-activity > summary,
+.tool-call > summary {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 42px;
+  padding: 8px 12px;
+  list-style: none;
+  cursor: pointer;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  user-select: none;
+}
+
+.tool-activity > summary::-webkit-details-marker,
+.tool-call > summary::-webkit-details-marker { display: none; }
+
+.tool-activity > summary::after,
+.tool-call > summary::after {
+  content: '';
+  width: 7px;
+  height: 7px;
+  margin-left: auto;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(45deg) translateY(-2px);
+  transition: transform 0.14s ease;
+}
+
+.tool-activity[open] > summary::after,
+.tool-call[open] > summary::after { transform: rotate(225deg) translate(-2px, -1px); }
+
+.tool-activity > summary:hover,
+.tool-call > summary:hover { background: var(--surface-2); color: var(--text); }
+
+.tool-activity-icon {
+  display: inline-flex;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  color: var(--text-muted);
+}
+
+.tool-activity-icon svg { width: 16px; height: 16px; }
+
+.tool-activity-label { font-weight: 550; }
+
+.tool-activity-count,
+.tool-round-count { color: var(--text-muted); }
+
+.tool-activity-status,
+.tool-call-status {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.tool-activity-status.is-failed,
+.tool-call-status.is-failed { background: var(--danger-bg); color: var(--danger); }
+
+.tool-activity-body { border-top: 1px solid var(--border); padding: 4px 10px 10px; }
+
+.tool-round { padding: 8px 2px; }
+.tool-round + .tool-round { border-top: 1px solid var(--border); }
+.tool-round-heading { display: flex; align-items: center; gap: 7px; padding: 2px 2px 8px; color: var(--text-muted); font-size: 11.5px; }
+.tool-round-note { margin: 0 2px 9px; color: var(--text-secondary); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.tool-call { margin-top: 6px; border: 1px solid var(--border); border-radius: 9px; overflow: hidden; background: var(--surface-2); }
+.tool-call > summary { min-height: 38px; padding: 7px 10px; font-family: var(--font-mono); font-size: 12px; }
+.tool-call-name { min-width: 0; overflow-wrap: anywhere; color: var(--text); font-weight: 550; }
+.tool-call-body { display: grid; gap: 9px; padding: 0 9px 9px; }
+.tool-trace-section { min-width: 0; }
+.tool-trace-label { display: block; margin-bottom: 5px; color: var(--text-muted); font-size: 11px; }
+.tool-trace-section .code-block { margin: 0; border-radius: 8px; }
+.tool-trace-section pre { max-height: 260px; overflow: auto; }
+
+.tool-activity summary:focus-visible,
+.tool-call summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
 .msg:hover .turn-footer,
 .msg:focus-within .turn-footer {
   opacity: 1;
@@ -4439,6 +4528,13 @@ html, body { font-size: 15px; }
               </div>
               <input id="settingsHideUntitled" type="checkbox">
             </label>
+            <label class="setting-row">
+              <div class="setting-info">
+                <span class="setting-label" data-i="showToolCalls"></span>
+                <span class="setting-sub" data-i="showToolCallsSub"></span>
+              </div>
+              <input id="settingsShowToolCalls" type="checkbox">
+            </label>
           </div>
           <div class="settings-panel" data-settings-panel="model" hidden>
             <h3 class="settings-section-title" data-i="settingsModelHeading"></h3>
@@ -4720,6 +4816,16 @@ const words = {
     settingsAboutHeading: '关于 Hoshi',
     settingsAboutDesc: '跨平台本地 AI 对话与离线实时语音助手，所有会话保存在本机。',
     hideUntitledSub: '在侧栏历史列表中隐藏尚未命名的空白或临时对话',
+    showToolCalls: '显示工具调用',
+    showToolCallsSub: '在 Hoshi 与 Pi 会话的回复下折叠查看工具、参数和结果',
+    toolCalls: '工具调用',
+    toolRound: '轮次',
+    toolArguments: '参数',
+    toolResult: '结果',
+    toolPreview: '变更预览',
+    toolPending: '进行中',
+    toolFailed: '失败',
+    toolSucceeded: '已完成',
     thinkingSettingSub: '控制推理模型是否输出深度思考过程（语音对话始终关闭以降低延迟）',
     piSessionsSub: '在侧栏中只读浏览 Pi Agent 的历史会话记录',
     voiceEngineRowLabel: '语音引擎与模式管理',
@@ -4916,6 +5022,16 @@ const words = {
     settingsAboutHeading: 'About Hoshi',
     settingsAboutDesc: 'Local-first AI chat and offline real-time voice workspace. All sessions stay on your machine.',
     hideUntitledSub: 'Hide unnamed or temporary chats from the sidebar history list',
+    showToolCalls: 'Show tool calls',
+    showToolCallsSub: 'Expand a reply to inspect tools, arguments, and results in Hoshi and Pi sessions',
+    toolCalls: 'Tool calls',
+    toolRound: 'Round',
+    toolArguments: 'Arguments',
+    toolResult: 'Result',
+    toolPreview: 'Change preview',
+    toolPending: 'Running',
+    toolFailed: 'Failed',
+    toolSucceeded: 'Completed',
     thinkingSettingSub: 'Control extended reasoning output (always off in voice mode for lower latency)',
     piSessionsSub: 'Browse Pi Agent transcripts read-only in the sidebar',
     voiceEngineRowLabel: 'Speech engines & modes',
@@ -5112,6 +5228,16 @@ const words = {
     settingsAboutHeading: 'Hoshi について',
     settingsAboutDesc: 'ローカル完結型の AI チャット＆オフライン音声ワークスペース。履歴はすべて本機に保存されます。',
     hideUntitledSub: 'サイドバーの履歴から無題のチャットを非表示にします',
+    showToolCalls: 'ツール呼び出しを表示',
+    showToolCallsSub: 'Hoshi と Pi の会話で、返信の下にツール・引数・結果を折りたたんで表示します',
+    toolCalls: 'ツール呼び出し',
+    toolRound: 'ラウンド',
+    toolArguments: '引数',
+    toolResult: '結果',
+    toolPreview: '変更プレビュー',
+    toolPending: '実行中',
+    toolFailed: '失敗',
+    toolSucceeded: '完了',
     thinkingSettingSub: '推論モデルの思考出力を切り替えます（音声モードでは低遅延のため自動オフ）',
     piSessionsSub: 'サイドバーで Pi Agent の履歴を読み取り専用で閲覧します',
     voiceEngineRowLabel: '音声エンジンとモード管理',
@@ -6098,6 +6224,27 @@ async function saveThinkingMode(mode) {
     showError(e.message);
   } finally {
     select.disabled = false;
+  }
+}
+
+async function saveToolCallVisibility(input) {
+  const previous = input.dataset.previous === 'true';
+  const enabled = input.checked;
+  input.disabled = true;
+  try {
+    const updated = await api('/api/settings', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ show_tool_calls: enabled })
+    });
+    input.checked = Boolean(updated.show_tool_calls);
+    input.dataset.previous = String(input.checked);
+    await refreshToolTranscript();
+  } catch (e) {
+    input.checked = previous;
+    showError(e.message);
+  } finally {
+    input.disabled = false;
   }
 }
 
@@ -7697,6 +7844,85 @@ async function toggleReadAloud(rawText, button) {
   }
 }
 
+function toolStatusBadge(key, count = 0, failed = false) {
+  const status = node('span', 'tool-activity-status' + (failed ? ' is-failed' : ''));
+  const label = node('span', '', tr(key));
+  label.dataset.i = key;
+  status.append(label);
+  if (count > 0) status.append(document.createTextNode(' · ' + count));
+  return status;
+}
+
+function buildToolActivity(rounds) {
+  const visibleRounds = (rounds || []).filter(round => round?.calls?.length);
+  const calls = visibleRounds.flatMap(round => round.calls);
+  if (!calls.length) return null;
+
+  const failed = calls.filter(call => call.failed).length;
+  const pending = calls.filter(call => call.pending).length;
+  const activity = node('details', 'tool-activity');
+  const summary = node('summary', 'tool-activity-summary');
+  const icon = node('span', 'tool-activity-icon');
+  icon.innerHTML = ICONS.code;
+  const label = node('span', 'tool-activity-label', tr('toolCalls'));
+  label.dataset.i = 'toolCalls';
+  summary.append(icon, label, node('span', 'tool-activity-count', String(calls.length)));
+  if (failed) {
+    summary.append(toolStatusBadge('toolFailed', failed, true));
+  }
+  if (pending) {
+    summary.append(toolStatusBadge('toolPending', pending));
+  }
+  activity.append(summary);
+  let populated = false;
+  activity.addEventListener('toggle', () => {
+    if (!activity.open || populated) return;
+    populated = true;
+    const body = node('div', 'tool-activity-body');
+    for (const [roundIndex, round] of visibleRounds.entries()) {
+      const roundEl = node('section', 'tool-round');
+      const heading = node('div', 'tool-round-heading');
+      const roundLabel = node('span', '', tr('toolRound'));
+      roundLabel.dataset.i = 'toolRound';
+      heading.append(roundLabel, node('span', '', String(roundIndex + 1)), node('span', 'tool-round-count', String(round.calls.length)));
+      roundEl.append(heading);
+      if (round.text) roundEl.append(node('p', 'tool-round-note', round.text));
+      for (const call of round.calls) {
+        const entry = node('details', 'tool-call');
+        const entrySummary = node('summary', 'tool-call-summary');
+        entrySummary.append(node('span', 'tool-call-name', call.name || 'unknown'));
+        const statusKey = call.pending ? 'toolPending' : call.failed ? 'toolFailed' : 'toolSucceeded';
+        const status = toolStatusBadge(statusKey, 0, call.failed);
+        status.classList.add('tool-call-status');
+        entrySummary.append(status);
+        const content = node('div', 'tool-call-body');
+        const addTrace = (key, value, language) => {
+          const section = node('section', 'tool-trace-section');
+          const traceLabel = node('span', 'tool-trace-label', tr(key));
+          traceLabel.dataset.i = key;
+          const pre = node('pre');
+          const code = node('code', 'language-' + language);
+          code.textContent = value;
+          pre.append(code);
+          section.append(traceLabel, pre);
+          content.append(section);
+        };
+        let argumentsText = call.arguments || '{}';
+        try { argumentsText = JSON.stringify(JSON.parse(argumentsText), null, 2); } catch {}
+        addTrace('toolArguments', argumentsText, 'json');
+        if (!call.pending) addTrace('toolResult', call.result || tr('toolSucceeded'), 'text');
+        if (call.preview) addTrace('toolPreview', call.preview, 'diff');
+        entry.append(entrySummary, content);
+        roundEl.append(entry);
+        addCodeCopyControls(content);
+      }
+      body.append(roundEl);
+    }
+    activity.append(body);
+  });
+  return activity;
+}
+
 function buildTurnFooter(turn, sessionModel, turnIndex = -1, allowRegen = false) {
   const footer = node('div', 'turn-footer');
   const copyBtn = node('button', 'turn-action-btn');
@@ -8098,11 +8324,35 @@ function drawTranscript(session, follow = true) {
     const assistant = node('div', 'assistant');
     assistant.innerHTML = turn.assistant_html || escapeHTML(turn.assistant).replace(/\n/g, '<br>');
     enhanceAssistantContent(assistant);
-    wrap.append(assistant, buildTurnFooter(turn, session.model, idx, editable));
+    wrap.append(assistant);
+    const toolActivity = buildToolActivity(turn.tool_rounds);
+    if (toolActivity) wrap.append(toolActivity);
+    wrap.append(buildTurnFooter(turn, session.model, idx, editable));
     messageList.append(wrap);
   });
   paintTurnMinimap();
   if (follow) scrollToBottom();
+}
+
+async function refreshToolTranscript() {
+  const id = current, request = navigationRequest;
+  if (!id || generationTasks.has(id)) return;
+  try {
+    const session = await api('/api/sessions/' + encodeURIComponent(id), { cache: 'no-store' });
+    if (request !== navigationRequest || current !== id || navigationPending) return;
+    const apply = () => {
+      if (request !== navigationRequest || current !== id || navigationPending) return;
+      const follow = nearBottom();
+      const scroll = messages.scrollTop;
+      activeSession = session;
+      drawTranscript(session, follow);
+      if (!follow) messages.scrollTo({ top: scroll, behavior: 'instant' });
+      paintContextBadge(session);
+    };
+    if (!deferUntilSelectionClear(messageList, apply)) apply();
+  } catch (e) {
+    showError(e.message);
+  }
 }
 
 function beginNavigation() {
@@ -8488,6 +8738,7 @@ $('modelSelect').onchange = e => {
 };
 $('settingsThinking').onchange = () => void saveThinkingMode($('settingsThinking').value);
 $('topThinkingSelect').onchange = () => void saveThinkingMode($('topThinkingSelect').value);
+$('settingsShowToolCalls').onchange = () => void saveToolCallVisibility($('settingsShowToolCalls'));
 document.querySelectorAll('[data-settings-tab]').forEach(tab => {
   tab.onclick = () => {
     const selected = tab.dataset.settingsTab;
@@ -9067,6 +9318,8 @@ async function start() {
     $('settingsLanguage').value = settings.language || 'zh';
     $('settingsThinking').value = settings.thinking || 'auto';
     $('settingsThinking').dataset.previous = $('settingsThinking').value;
+    $('settingsShowToolCalls').checked = Boolean(settings.show_tool_calls);
+    $('settingsShowToolCalls').dataset.previous = String($('settingsShowToolCalls').checked);
     window.webFlashMode = Boolean(settings.flash_mode);
     if (window.webFlashMode) $('settingsThinking').value = 'flash';
     $('piSessions').checked = Boolean(settings.pi_sessions);

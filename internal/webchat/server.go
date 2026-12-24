@@ -46,6 +46,7 @@ type Server struct {
 	Language                     string
 	Thinking                     chat.Thinking
 	FlashMode                    bool
+	ShowToolCalls                bool
 	PiRunSettings                store.PiRunSettings
 	MaxOutput, MaxEdge, MaxBytes int
 	locks                        sync.Map
@@ -56,6 +57,7 @@ type Server struct {
 	UpdatePiSessions             func(bool) error
 	UpdateThinking               func(chat.Thinking) error
 	UpdateFlashMode              func(bool) error
+	UpdateShowToolCalls          func(bool) error
 	UpdateWebService             func(bool) error
 	RestartWebService            func() error
 	UpdateWebAutostart           func(bool) error
@@ -118,9 +120,25 @@ type turnView struct {
 	TokensPerSecond float64          `json:"tokens_per_second,omitempty"`
 	Timestamp       string           `json:"timestamp"`
 	Attachments     []attachmentView `json:"attachments,omitempty"`
+	ToolRounds      []toolRoundView  `json:"tool_rounds,omitempty"`
 }
 
-func makeTurnView(sessionID string, turnIndex int, turn store.Turn) turnView {
+type toolRoundView struct {
+	Text  string         `json:"text,omitempty"`
+	Calls []toolCallView `json:"calls"`
+}
+
+type toolCallView struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"`
+	Result    string `json:"result"`
+	Preview   string `json:"preview,omitempty"`
+	Pending   bool   `json:"pending"`
+	Failed    bool   `json:"failed"`
+}
+
+func makeTurnView(sessionID string, turnIndex int, turn store.Turn, showToolCalls bool) turnView {
 	view := turnView{
 		User:          turn.User,
 		Assistant:     turn.Assistant,
@@ -151,6 +169,16 @@ func makeTurnView(sessionID string, turnIndex int, turn store.Turn) turnView {
 	}
 	if turn.Usage != nil && turn.Elapsed > 0 && turn.Usage.OutputTokens > 0 {
 		view.TokensPerSecond = float64(turn.Usage.OutputTokens) / turn.Elapsed.Seconds()
+	}
+	if showToolCalls && len(turn.ToolRounds) > 0 {
+		view.ToolRounds = make([]toolRoundView, 0, len(turn.ToolRounds))
+		for _, round := range turn.ToolRounds {
+			toolRound := toolRoundView{Text: round.Text, Calls: make([]toolCallView, 0, len(round.Calls))}
+			for _, call := range round.Calls {
+				toolRound.Calls = append(toolRound.Calls, toolCallView{ID: call.ID, Name: call.Name, Arguments: call.Arguments, Result: call.Result, Preview: call.Preview, Pending: call.Pending, Failed: call.Failed})
+			}
+			view.ToolRounds = append(view.ToolRounds, toolRound)
+		}
 	}
 	return view
 }
@@ -669,6 +697,9 @@ func (s *Server) piEnabled() bool {
 
 func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	s.settingsMu.RLock()
+	showToolCalls := s.ShowToolCalls
+	s.settingsMu.RUnlock()
 	id := r.PathValue("id")
 	if strings.HasPrefix(id, "pi-") && !s.piEnabled() {
 		http.NotFound(w, r)
@@ -682,7 +713,7 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 		}
 		view := sessionView{ID: session.ID, Name: session.Name, Model: session.Model, Workspace: session.Cwd, Source: "pi"}
 		for idx, turn := range session.Turns {
-			view.Turns = append(view.Turns, makeTurnView(id, idx, turn))
+			view.Turns = append(view.Turns, makeTurnView(id, idx, turn, showToolCalls))
 		}
 		writeJSON(w, view)
 		return
@@ -706,7 +737,7 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 	}
 	for idx, turn := range session.Turns {
 		if turn.Status == "complete" || turn.Status == "interrupted" {
-			view.Turns = append(view.Turns, makeTurnView(session.ID, idx, turn))
+			view.Turns = append(view.Turns, makeTurnView(session.ID, idx, turn, showToolCalls))
 		}
 	}
 	writeJSON(w, view)
@@ -1266,19 +1297,21 @@ func (s *Server) settings(w http.ResponseWriter, _ *http.Request) {
 	s.settingsMu.RLock()
 	thinking := s.Thinking
 	flashMode := s.FlashMode
+	showToolCalls := s.ShowToolCalls
 	s.settingsMu.RUnlock()
-	writeJSON(w, map[string]any{"language": s.Language, "model": s.Model, "provider": s.Provider, "thinking": thinking, "flash_mode": flashMode, "web_enabled": s.WebEnabled, "web_address": s.WebAddress, "web_autostart": s.WebAutostart, "pi_sessions": s.piEnabled(), "voice_available": s.voiceModeAvailable()})
+	writeJSON(w, map[string]any{"language": s.Language, "model": s.Model, "provider": s.Provider, "thinking": thinking, "flash_mode": flashMode, "show_tool_calls": showToolCalls, "web_enabled": s.WebEnabled, "web_address": s.WebAddress, "web_autostart": s.WebAutostart, "pi_sessions": s.piEnabled(), "voice_available": s.voiceModeAvailable()})
 }
 
 func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		PiSessions   *bool          `json:"pi_sessions"`
-		WebEnabled   *bool          `json:"web_enabled"`
-		WebAutostart *bool          `json:"web_autostart"`
-		Thinking     *chat.Thinking `json:"thinking"`
-		FlashMode    *bool          `json:"flash_mode"`
+		PiSessions    *bool          `json:"pi_sessions"`
+		WebEnabled    *bool          `json:"web_enabled"`
+		WebAutostart  *bool          `json:"web_autostart"`
+		Thinking      *chat.Thinking `json:"thinking"`
+		FlashMode     *bool          `json:"flash_mode"`
+		ShowToolCalls *bool          `json:"show_tool_calls"`
 	}
-	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req) != nil || req.PiSessions == nil && req.WebEnabled == nil && req.WebAutostart == nil && req.Thinking == nil && req.FlashMode == nil {
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req) != nil || req.PiSessions == nil && req.WebEnabled == nil && req.WebAutostart == nil && req.Thinking == nil && req.FlashMode == nil && req.ShowToolCalls == nil {
 		writeError(w, 400, "Invalid settings update")
 		return
 	}
@@ -1348,6 +1381,18 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 		s.FlashMode = *req.FlashMode
 		s.settingsMu.Unlock()
 		result["flash_mode"] = *req.FlashMode
+	}
+	if req.ShowToolCalls != nil {
+		if s.UpdateShowToolCalls != nil {
+			if err := s.UpdateShowToolCalls(*req.ShowToolCalls); err != nil {
+				writeError(w, 500, "Could not save tool display setting")
+				return
+			}
+		}
+		s.settingsMu.Lock()
+		s.ShowToolCalls = *req.ShowToolCalls
+		s.settingsMu.Unlock()
+		result["show_tool_calls"] = *req.ShowToolCalls
 	}
 	writeJSON(w, result)
 }

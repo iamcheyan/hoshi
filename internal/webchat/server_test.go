@@ -741,6 +741,63 @@ func TestWebChatFlashModeIsHoshiOnlyAndPersisted(t *testing.T) {
 	}
 }
 
+func TestWebChatToolCallVisibilitySettingAndSessions(t *testing.T) {
+	var persisted bool
+	history := store.Store{Root: t.TempDir(), Enabled: true}
+	session := history.New("Tool trace", "test-model")
+	if err := history.State(&session); err != nil {
+		t.Fatal(err)
+	}
+	arguments := fmt.Sprintf("{%q:%q}", "path", "secret.txt")
+	turn := store.Turn{
+		User: "inspect this", Assistant: "Done.", Status: "complete",
+		ToolRounds: []store.ToolRound{{Text: "Searching files", Calls: []store.ToolCallTrace{{ID: "call-1", Name: "read_file", Arguments: arguments, Result: "file contents"}}}},
+	}
+	if err := history.SaveTurn(&session, turn, nil); err != nil {
+		t.Fatal(err)
+	}
+	server := &Server{History: history, UpdateShowToolCalls: func(enabled bool) error { persisted = enabled; return nil }}
+	handler := server.Handler()
+	read := func(id string) sessionView {
+		t.Helper()
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "http://localhost/api/sessions/"+id, nil))
+		if response.Code != http.StatusOK {
+			t.Fatalf("load session %s: status=%d body=%s", id, response.Code, response.Body.String())
+		}
+		var view sessionView
+		if err := json.Unmarshal(response.Body.Bytes(), &view); err != nil {
+			t.Fatal(err)
+		}
+		return view
+	}
+	if view := read(session.ID); len(view.Turns) != 1 || len(view.Turns[0].ToolRounds) != 0 {
+		t.Fatalf("disabled tool details leaked into Hoshi session: %+v", view.Turns)
+	}
+	patch := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPatch, "http://localhost/api/settings", strings.NewReader(fmt.Sprintf("{%q:%t}", "show_tool_calls", true)))
+	request.Header.Set("Content-Type", "application/json")
+	handler.ServeHTTP(patch, request)
+	if patch.Code != http.StatusOK || !persisted || !server.ShowToolCalls {
+		t.Fatalf("tool display setting failed: status=%d persisted=%t active=%t body=%s", patch.Code, persisted, server.ShowToolCalls, patch.Body.String())
+	}
+	view := read(session.ID)
+	if len(view.Turns) != 1 || len(view.Turns[0].ToolRounds) != 1 || view.Turns[0].ToolRounds[0].Calls[0].Arguments != arguments {
+		t.Fatalf("Hoshi tool details missing when enabled: %+v", view.Turns)
+	}
+	server.PiSessionsEnabled = true
+	server.LoadPiSession = func(id string) (store.Session, error) {
+		if id != "source" {
+			return store.Session{}, os.ErrNotExist
+		}
+		return store.Session{ID: "pi-source", Name: "Pi trace", Model: "test-model", Turns: []store.Turn{turn}}, nil
+	}
+	piView := read("pi-source")
+	if piView.Source != "pi" || len(piView.Turns) != 1 || len(piView.Turns[0].ToolRounds) != 1 {
+		t.Fatalf("Pi tool details missing when enabled: %+v", piView)
+	}
+}
+
 func TestWebChatModelCatalogFavoritesAndDynamicRouting(t *testing.T) {
 	history := store.Store{Root: t.TempDir(), Enabled: true}
 	var usedBackend, usedModel, favKey, startedKey string

@@ -1,12 +1,64 @@
 package webchat
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
 	"sync/atomic"
 	"testing"
 )
+
+func TestWebToolCallsBrowser(t *testing.T) {
+	var enabled atomic.Bool
+	script := strings.Join([]string{
+		"(async()=>{",
+		"const assert=(ok,label)=>{if(!ok)throw Error(label)};",
+		"await browserWait(()=>conversations.some(s=>s.id==='local'),'conversation loaded');",
+		"await openSession('local');",
+		"assert(!messageList.querySelector('.tool-activity'),'tool details are hidden by default');",
+		"$('settingsPop').hidden=false;",
+		"const input=$('settingsShowToolCalls');input.checked=true;input.dispatchEvent(new Event('change'));",
+		"await browserWait(()=>messageList.querySelector('.tool-activity'),'enabling tool details refreshes transcript');",
+		"const activity=messageList.querySelector('.tool-activity');activity.querySelector('summary').click();",
+		"await browserWait(()=>activity.querySelector('.tool-activity-body'),'tool rounds open on demand');",
+		"const call=activity.querySelector('.tool-call');call.querySelector('summary').click();",
+		"await browserWait(()=>call.querySelector('.copy-code'),'call arguments and results are copyable');",
+		"assert(call.textContent.includes('read_file')&&call.textContent.includes('file contents'),'tool name and result are visible');",
+		"input.checked=false;input.dispatchEvent(new Event('change'));",
+		"await browserWait(()=>!messageList.querySelector('.tool-activity'),'disabling tool details removes them from transcript');",
+		"})()",
+	}, "\n")
+	handler := webChatBrowserPage(script, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/settings":
+			if r.Method == http.MethodPatch {
+				var update map[string]bool
+				if err := json.NewDecoder(r.Body).Decode(&update); err != nil {
+					http.Error(w, err.Error(), http.StatusBadRequest)
+					return
+				}
+				enabled.Store(update["show_tool_calls"])
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"language": "en", "thinking": "auto", "show_tool_calls": enabled.Load()})
+		case "/api/sessions":
+			_ = json.NewEncoder(w).Encode([]map[string]string{{"id": "local", "name": "Tool session"}})
+		case "/api/sessions/local":
+			arguments, _ := json.Marshal(map[string]string{"path": "secret.txt"})
+			turn := map[string]any{"user": "inspect this", "assistant": "Done.", "assistant_html": "<p>Done.</p>"}
+			if enabled.Load() {
+				turn["tool_rounds"] = []any{map[string]any{"text": "Searching files", "calls": []any{map[string]any{"name": "read_file", "arguments": string(arguments), "result": "file contents"}}}}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": "local", "name": "Tool session", "model": "test-model", "turns": []any{turn}})
+		case "/api/folders":
+			_ = json.NewEncoder(w).Encode([]string{})
+		default:
+			_ = json.NewEncoder(w).Encode(map[string]any{})
+		}
+	}))
+	runBrowserPage(t, "/page", 1280, 800, handler)
+}
 
 func TestWebSettingsLanguagesAndThemesBrowser(t *testing.T) {
 	var modelChanged atomic.Bool

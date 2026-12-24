@@ -20,12 +20,14 @@ func TestRuntimePreferencesMissingPartialAndPermissions(t *testing.T) {
 	flag := true
 	toolsOff := false
 	ecoOn := true
+	showToolCalls := true
 	if err := st.UpdateRuntimePreferences(func(p *RuntimePreferences) error {
 		p.Provider = "openai"
 		p.SaveImages = &flag
 		p.Tools = &toolsOff
 		p.Style = "brief"
 		p.Eco = &ecoOn
+		p.WebShowToolCalls = &showToolCalls
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -37,7 +39,7 @@ func TestRuntimePreferencesMissingPartialAndPermissions(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err = st.RuntimePreferences()
-	if err != nil || got.Provider != "openai" || got.MaxInput != 4096 || got.SaveImages == nil || !*got.SaveImages || got.Tools == nil || *got.Tools || got.Style != "brief" || got.Eco == nil || !*got.Eco {
+	if err != nil || got.Provider != "openai" || got.MaxInput != 4096 || got.SaveImages == nil || !*got.SaveImages || got.Tools == nil || *got.Tools || got.Style != "brief" || got.Eco == nil || !*got.Eco || got.WebShowToolCalls == nil || !*got.WebShowToolCalls {
 		t.Fatalf("merged preferences = %#v, %v", got, err)
 	}
 	testutil.RequirePrivate(t, filepath.Join(st.Root, preferencesName), false)
