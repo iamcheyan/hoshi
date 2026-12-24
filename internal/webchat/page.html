@@ -8515,17 +8515,39 @@ function sessionTitleLabel(sessionOrId) {
   return tr('unnamed');
 }
 
+function sessionHasWindowTitleContent(sessionOrId = current) {
+  if (!sessionOrId || document.body.classList.contains('home-mode')) return false;
+  const id = typeof sessionOrId === 'string' ? sessionOrId : sessionOrId?.id;
+  const session = typeof sessionOrId === 'object' && sessionOrId
+    ? sessionOrId
+    : (activeSession?.id === id ? activeSession : conversations.find(c => c.id === id));
+  if (!session) return false;
+  if (Array.isArray(session.turns) && session.turns.length > 0) return true;
+  const name = (session.name || '').trim();
+  if (name && !isUntitled(name)) return true;
+  return Boolean(session.turns?.length);
+}
+
+function formatWindowTitle(label, opts = {}) {
+  const branded = 'Hoshi · ' + label;
+  if (opts.replyReady) {
+    const plain = sessionHasWindowTitleContent() ? label : branded;
+    return '● ' + tr('titleReplyReady') + ' · ' + plain;
+  }
+  if (sessionHasWindowTitleContent()) return label;
+  return branded;
+}
+
 function syncWindowTitle(opts = {}) {
   if (opts.replyReady && document.hidden) {
-    const hint = sessionTitleLabel(current);
-    document.title = '● ' + tr('titleReplyReady') + ' · ' + hint + ' · Hoshi';
+    document.title = formatWindowTitle(sessionTitleLabel(current), { replyReady: true });
     return;
   }
   if (document.body.classList.contains('home-mode') || !current) {
     document.title = 'Hoshi · ' + tr('newChat');
     return;
   }
-  document.title = 'Hoshi · ' + sessionTitleLabel(current);
+  document.title = formatWindowTitle(sessionTitleLabel(current));
 }
 
 function resetWindowTitle() {
@@ -8862,6 +8884,18 @@ function closeFloatingMenu() {
   }
 }
 
+/** Close overlay popovers/menus so only one transient surface is open at a time. */
+function dismissTransientLayers() {
+  closeChatOptsPop();
+  closeHarnessMenu();
+  closeCtxPop();
+  closeWorkspacePicker();
+  closeSettingsPop();
+  closeAtMenu();
+  closeSlashMenu();
+  closeFloatingMenu();
+}
+
 function closeWorkspaceScopePop() {
   if (activeWorkspaceScopePop) {
     activeWorkspaceScopePop.remove();
@@ -8874,8 +8908,7 @@ function closeWorkspaceScopePop() {
 }
 
 function openFloatingMenu(anchor, items, point = null) {
-  closeFloatingMenu();
-  closeSettingsPop();
+  dismissTransientLayers();
   const menu = node('div', 'floating-menu');
   menu.setAttribute('role', 'menu');
   if (items.length > 10) menu.classList.add('scroll-menu');
@@ -9513,10 +9546,7 @@ function openChatOptsPop() {
   const pop = $('chatOptsPop'), btn = $('chatOptsBtn');
   if (!pop || !btn) return;
   if (!pop.hidden) { closeChatOptsPop(); return; }
-  closeWorkspacePicker();
-  closeHarnessMenu();
-  closeFloatingMenu();
-  closeCtxPop();
+  dismissTransientLayers();
   pop.hidden = false;
   btn.setAttribute('aria-expanded', 'true');
   const rect = btn.getBoundingClientRect();
@@ -10240,8 +10270,7 @@ function recentWorkspaces() {
 function openWorkspacePicker() {
   if (current && activeSession && activeSession.source !== 'pi') return;
   if (wsPopEl) { closeWorkspacePicker(); return; }
-  closeHarnessMenu();
-  closeAtMenu();
+  dismissTransientLayers();
   const anchor = $('wsPickerBtn');
   if (!anchor) return;
   const pop = node('div', 'ws-pop');
@@ -10459,10 +10488,7 @@ function appendHarnessMenuOption(pop, { id, icon, title, desc, active, role, onP
 
 function openHarnessMenu() {
   if (harnessPopEl) { closeHarnessMenu(); return; }
-  closeFloatingMenu();
-  closeSettingsPop();
-  closeWorkspacePicker();
-  closeAtMenu();
+  dismissTransientLayers();
   const anchor = $('harnessModeBtn');
   if (!anchor) return;
   const pop = node('div', 'harness-pop');
@@ -10898,9 +10924,7 @@ function openCtxPop() {
   const pop = $('ctxPop'), btn = $('contextBadge');
   if (!pop || !btn || !latestContextStats) return;
   if (!pop.hidden) { closeCtxPop(); return; }
-  closeChatOptsPop();
-  closeWorkspacePicker();
-  closeHarnessMenu();
+  dismissTransientLayers();
   const s = latestContextStats;
   $('ctxPopPct').textContent = s.pct + '%';
   const fill = $('ctxBarFill');
@@ -11475,8 +11499,7 @@ function toggleWorkspaceScopePop(anchorEl) {
   }
   const trigger = anchorEl || workspaceScopeAnchor();
   if (!trigger || trigger.hidden) return;
-  closeFloatingMenu();
-  closeSettingsPop();
+  dismissTransientLayers();
   const stats = workspaceSessionStats();
   const pop = node('div', 'workspace-scope-pop');
   pop.setAttribute('role', 'dialog');
@@ -14385,13 +14408,12 @@ $('topMore').onclick = ev => {
 
 /* Settings Popover */
 function toggleSettings(anchor) {
-  closeFloatingMenu();
-  closeWorkspaceScopePop();
   const pop = $('settingsPop');
   if (!pop.hidden && settingsToggleAnchor === anchor) {
     closeSettingsPop(true);
     return;
   }
+  dismissTransientLayers();
   if (!pop.hidden) closeSettingsPop();
   pop.hidden = false;
   document.body.classList.add('settings-open');
