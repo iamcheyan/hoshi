@@ -124,7 +124,7 @@ func TestWebSettingsLanguagesAndThemesBrowser(t *testing.T) {
  choose('modelSelect',1);
  await browserWait(()=>$('modelSelectButton').textContent.trim()==='two','model action is persisted by API');
  await addFiles([new File(['text'],'file.txt')]);
- $('toggle').click();$('sidebarMore').click();
+ $('topMore').click();
  document.querySelector('.floating-menu [role=menuitem]:last-child').click();
  const pop=$('settingsPop'), workspace=document.querySelector('.workspace');
  const popRect=pop.getBoundingClientRect();
@@ -142,7 +142,7 @@ func TestWebSettingsLanguagesAndThemesBrowser(t *testing.T) {
  ]){
    choose('settingsLanguage',index);
    assert(document.documentElement.lang===language&&!pop.hidden,'settings language '+language);
-   assert(name('sidebarRefresh')===refresh&&$('railRefresh').title===refresh&&name('sidebarMore')===moreOptions&&name('railMore')===moreOptions&&name('toggle')===toggle&&name('voiceClose')===voiceClose,'localized control names '+language);
+   assert(name('sidebarRefresh')===refresh&&$('railRefresh').title===refresh&&name('topMore')===moreOptions&&name('railMore')===moreOptions&&name('toggle')===toggle&&name('voiceClose')===voiceClose,'localized control names '+language);
    assert(name('search')===$('search').placeholder&&$('files').querySelector('button').getAttribute('aria-label')===remove+': file.txt','existing attachment and search labels '+language);
    choose('settingsTheme',0);
    assert(theme()==='light'&&getComputedStyle(document.documentElement).colorScheme==='light'&&$('settingsThemeButton').textContent===light,'light theme '+language);

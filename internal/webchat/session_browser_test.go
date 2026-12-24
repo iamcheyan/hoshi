@@ -139,15 +139,14 @@ func TestSidebarRedesignBrowser(t *testing.T) {
  const dot=$('indexStatus');
  assert(!dot.hidden&&dot.dataset.status==='scanning'&&dot.textContent==='','scanning indicator uses dot with no text');
  assert(dot.closest('.recent-header')!==null&&dot.getBoundingClientRect().height<=10,'dot lives inline inside recent-header');
- // 2. No redundant "其他会话" wrapper when no folders exist; Pi source tabs work
- assert(!$('sourceTabs').hidden,'source tabs shown when Pi sessions exist');
+ // 2. No redundant "其他会话" wrapper when no folders exist; star filter toggle works
  assert(!$('list').textContent.includes('其他会话')&&!$('list').textContent.includes('Unfiled'),'no redundant unfiled header');
- document.querySelector('#sourceTabs [data-source="hoshi"]').click();
- assert($('list').textContent.includes('Main Chat')&&!$('list').textContent.includes('Pi Chat'),'Hoshi tab filters out Pi');
- document.querySelector('#sourceTabs [data-source="pi"]').click();
- assert(!$('list').textContent.includes('Main Chat')&&$('list').textContent.includes('Pi Chat'),'Pi tab shows only Pi');
- assert(!document.querySelector('#list .pi-badge'),'Pi tab omits redundant Pi pill');
- document.querySelector('#sourceTabs [data-source="all"]').click();
+ const starBtn=$('starFilterBtn');
+ assert(starBtn&&starBtn.closest('.recent-header')!==null&&starBtn.getAttribute('aria-pressed')==='false','star filter lives in recent-header');
+ starBtn.click();
+ assert(starBtn.getAttribute('aria-pressed')==='true'&&!$('list').textContent.includes('Main Chat'),'star filter filters unpinned sessions');
+ starBtn.click();
+ assert(starBtn.getAttribute('aria-pressed')==='false'&&$('list').textContent.includes('Main Chat'),'star filter restores sessions');
  // 3. Empty/untitled sessions collapsed in dedicated bucket at bottom & cleanable
  const emptyToggle=document.querySelector('.empty-bucket-header .group-toggle');
  assert(emptyToggle&&emptyToggle.getAttribute('aria-expanded')==='false','empty sessions collapsed by default');
@@ -163,8 +162,8 @@ func TestSidebarRedesignBrowser(t *testing.T) {
  document.querySelector('.bucket-clean-btn').click();
  document.querySelector('.dialog-actions button[type=submit]').click();
  await browserWait(()=>!document.querySelector('.empty-bucket-header'),'empty bucket cleaned');
- // 6. Settings icon is in top .side-head and bottom .side-footer is gone
- assert($('sidebarMore').closest('.side-head')!==null,'overflow menu button lives in sidebar header');
+ // 6. Sidebar header actions live in top .side-head and bottom .side-footer is gone
+ assert($('sidebarRefresh').closest('.side-head')!==null&&$('sidebarToggle').closest('.side-head')!==null,'sidebar controls live in sidebar header');
  assert(!document.querySelector('.side-footer')&&!$('sideThemeToggle'),'sidebar footer and light button removed');
  // 7. Sent image thumbnail + lightbox and typed file card + preview drawer
  await openSession('h1');

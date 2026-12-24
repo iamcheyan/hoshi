@@ -158,6 +158,10 @@
 *, *::before, *::after { box-sizing: border-box; }
 [hidden] { display: none !important; }
 
+.ui-vis-suppressed {
+  display: none !important;
+}
+
 html, body {
   margin: 0;
   padding: 0;
@@ -1267,6 +1271,7 @@ body.home-mode .session-project-pill {
   background: var(--surface);
   border: 1px solid var(--border);
   flex: none;
+  box-sizing: border-box;
 }
 
 .source-tabs[hidden] {
@@ -1274,13 +1279,23 @@ body.home-mode .session-project-pill {
 }
 
 .source-tab {
-  padding: 2px 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  height: 22px;
+  min-height: 22px;
+  padding: 0 7px;
+  border: 0;
   border-radius: 6px;
   font-size: 11px;
   font-weight: 450;
-  line-height: 1.4;
+  line-height: 1;
   color: var(--text-muted);
   white-space: nowrap;
+  background: transparent;
+  appearance: none;
+  -webkit-appearance: none;
   transition: background 0.14s ease, color 0.14s ease;
 }
 
@@ -1292,6 +1307,37 @@ body.home-mode .session-project-pill {
   background: var(--surface-2);
   color: var(--text);
   font-weight: 550;
+}
+
+.source-tab.source-star-tab {
+  width: 22px;
+  min-width: 22px;
+  padding: 0;
+  flex: none;
+}
+
+.source-tab.source-star-tab svg {
+  width: 12px;
+  height: 12px;
+  display: block;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+}
+
+.source-tab.source-star-tab.is-active {
+  color: #f5b942;
+  background: color-mix(in srgb, #f5b942 18%, transparent);
+  font-weight: 550;
+}
+
+.source-tab.source-star-tab.is-active svg {
+  fill: #f5b942;
+  stroke: #f5b942;
+}
+
+.source-tab[hidden] {
+  display: none;
 }
 
 .list {
@@ -2477,7 +2523,7 @@ body:not(.home-mode) .messages {
   width: 100%;
   overflow-y: auto;
   padding: 22px 24px 0;
-  scroll-padding-bottom: max(132px, calc(108px + env(safe-area-inset-bottom)));
+  scroll-padding-bottom: max(132px, calc(var(--composer-stack-h, 112px) + 20px + env(safe-area-inset-bottom)));
   scrollbar-color: var(--scroll-thumb) var(--scroll-track);
   scrollbar-gutter: stable;
 }
@@ -4104,7 +4150,7 @@ body.home-mode .turn-minimap {
   top: 0;
   right: 0;
   bottom: 0;
-  width: min(640px, 94vw);
+  width: min(740px, 94vw);
   z-index: 72;
   background: var(--bg);
   border-left: 1px solid var(--border-strong);
@@ -4430,19 +4476,117 @@ body.home-mode .turn-minimap {
 .tool-command-box .tool-prompt { margin-right: 6px; color: var(--text-muted); user-select: none; }
 
 .tool-diff {
-  max-height: 320px;
+  max-height: 340px;
   overflow: auto;
-  padding: 7px 0;
+  padding: 0;
   background: var(--code-bg);
   color: var(--code-ink);
-  font: 12px/1.6 var(--font-mono);
-  white-space: pre;
+  font: 12px/1.62 var(--font-mono);
 }
-.tool-diff .diff-line { min-height: 1.6em; width: max-content; min-width: 100%; padding: 0 12px; }
-.tool-diff .diff-add { background: var(--diff-add-bg); color: var(--diff-add-ink); }
-.tool-diff .diff-del { background: var(--diff-del-bg); color: var(--diff-del-ink); }
-.tool-diff .diff-hunk { color: var(--diff-hunk-ink); }
-.tool-diff .diff-meta { color: var(--diff-meta-ink); }
+
+.tool-diff-rows {
+  display: inline-block;
+  width: max-content;
+  min-width: 100%;
+  padding: 4px 0;
+}
+
+.tool-diff.is-wrapped {
+  overflow-x: hidden;
+}
+
+.tool-diff.is-wrapped .tool-diff-rows {
+  display: block;
+  width: 100%;
+  min-width: 0;
+}
+
+.tool-diff .diff-line {
+  display: grid;
+  grid-template-columns: 36px 36px 18px minmax(max-content, 1fr);
+  align-items: stretch;
+  width: 100%;
+  min-height: 1.62em;
+}
+
+.tool-diff.is-wrapped .diff-line {
+  grid-template-columns: 36px 36px 18px minmax(0, 1fr);
+}
+
+.tool-diff .diff-ln {
+  padding: 0 6px 0 4px;
+  text-align: right;
+  color: var(--text-muted);
+  opacity: 0.6;
+  user-select: none;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.tool-diff .diff-sign {
+  text-align: center;
+  user-select: none;
+  font-weight: 600;
+  opacity: 0.85;
+}
+
+.tool-diff .diff-code {
+  padding: 0 12px 0 4px;
+  white-space: pre;
+  min-width: 0;
+}
+
+.tool-diff.is-wrapped .diff-code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.tool-diff .diff-add {
+  background: var(--diff-add-bg);
+  color: var(--diff-add-ink);
+  box-shadow: inset 2px 0 0 #22c55e;
+}
+
+.tool-diff .diff-add .diff-ln {
+  background: rgba(34, 197, 94, 0.12);
+  color: var(--diff-add-ink);
+  opacity: 0.78;
+}
+
+.tool-diff .diff-del {
+  background: var(--diff-del-bg);
+  color: var(--diff-del-ink);
+  box-shadow: inset 2px 0 0 #ef4444;
+}
+
+.tool-diff .diff-del .diff-ln {
+  background: rgba(239, 68, 68, 0.12);
+  color: var(--diff-del-ink);
+  opacity: 0.78;
+}
+
+.tool-diff .diff-hunk {
+  background: rgba(59, 130, 246, 0.12);
+  color: var(--diff-hunk-ink);
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  margin: 2px 0;
+}
+
+.tool-diff .diff-hunk .diff-ln {
+  background: rgba(59, 130, 246, 0.08);
+}
+
+.tool-diff .diff-meta {
+  color: var(--diff-meta-ink);
+  opacity: 0.8;
+}
+
+.diff-file-card .tool-diff {
+  max-height: 480px;
+  border-top: 1px solid var(--border);
+}
 
 .tool-empty { margin: 0; color: var(--text-muted); font-size: 12px; line-height: 1.5; }
 .tool-waiting { margin: 0; color: var(--text-muted); font-size: 12px; line-height: 1.5; }
@@ -4559,7 +4703,7 @@ body:not(.home-mode) .composer-wrap {
   pointer-events: none;
 }
 
-body:not(.home-mode) .composer-wrap > * {
+body:not(.home-mode) .composer-wrap > :not(.scroll-bottom) {
   position: relative;
   z-index: 1;
   pointer-events: auto;
@@ -4568,24 +4712,52 @@ body:not(.home-mode) .composer-wrap > * {
 .scroll-bottom {
   position: absolute;
   left: 50%;
-  bottom: calc(100% - 6px);
+  bottom: calc(100% + 10px);
   transform: translateX(-50%);
   width: 34px;
   height: 34px;
+  padding: 0;
+  margin: 0;
   border-radius: 50%;
   border: 1px solid var(--border-strong);
   background: var(--surface);
   color: var(--text);
-  display: grid;
-  place-items: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 0;
+  box-sizing: border-box;
+  appearance: none;
+  -webkit-appearance: none;
   box-shadow: var(--shadow-composer);
-  z-index: 3;
-  transition: background 0.14s ease, transform 0.14s ease;
+  z-index: 7;
+  transition: background 0.14s ease, opacity 0.14s ease;
   pointer-events: auto;
+}
+
+.composer-wrap:has(#queueStrip:not([hidden]), #atMenu:not([hidden]), #slashMenu:not([hidden])) .scroll-bottom {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.scroll-bottom[hidden] {
+  display: none !important;
+}
+
+.scroll-bottom svg.ic {
+  width: 16px;
+  height: 16px;
+  display: block;
+  flex: none;
 }
 
 .scroll-bottom:hover {
   background: var(--surface-2);
+}
+
+.scroll-bottom:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
 }
 
 .composer-wrap.expanded .scroll-bottom,
@@ -5086,6 +5258,17 @@ body.pi-readonly .composer-bar,
   line-height: 1.4;
 }
 
+.harness-pop-divider {
+  height: 1px;
+  margin: 5px 8px;
+  background: var(--border-strong);
+  border: none;
+}
+
+.harness-opt.is-single-turn.is-active .harness-opt-icon {
+  color: var(--link);
+}
+
 /* @ File Mention Autocomplete */
 .at-menu {
   max-width: 760px;
@@ -5261,6 +5444,7 @@ body.pi-readonly .composer-bar,
 
 /* Copilot Composer Card — compact 1-row pill in chat, smoothly expands to 2-row on Home / multi-line / fullscreen */
 .composer {
+  position: relative;
   display: grid;
   grid-template-columns: 36px minmax(0, 1fr) auto;
   grid-template-areas:
@@ -5768,6 +5952,26 @@ body.settings-open::before {
   font-weight: 600;
   color: var(--text);
   letter-spacing: -0.01em;
+}
+
+.settings-section-lead {
+  margin: -4px 0 14px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+.ui-vis-group-title {
+  margin: 10px 0 2px;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.ui-vis-group-title:first-child {
+  margin-top: 0;
 }
 
 .setting-row {
@@ -6635,9 +6839,6 @@ html, body { font-size: 15px; }
         <button type="button" class="icon-btn" id="workspaceScopeTrigger" title="Filter by workspace" aria-haspopup="dialog" aria-expanded="false" hidden>
           <svg class="ic ic-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
         </button>
-        <button type="button" class="icon-btn" id="sidebarMore" title="More" aria-haspopup="menu">
-          <svg class="ic ic-sm" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.5" fill="currentColor" stroke="none"/></svg>
-        </button>
         <button type="button" class="icon-btn" id="sidebarToggle" title="Collapse sidebar">
           <svg class="ic ic-sm" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16"/></svg>
         </button>
@@ -6661,10 +6862,13 @@ html, body { font-size: 15px; }
         <span class="section-label" data-i="recent"></span>
         <span id="indexStatus" class="index-dot" role="status" aria-live="polite" hidden></span>
       </div>
-      <div class="source-tabs" id="sourceTabs" role="tablist" hidden>
+      <div class="source-tabs" id="sourceTabs" role="group" aria-label="">
+        <button type="button" class="source-tab source-star-tab" id="starFilterTab" aria-pressed="false" title="">
+          <svg class="ic ic-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17.3 6.2 20.5l1.1-6.4L2.6 9.6l6.5-.9L12 2.8l2.9 5.9 6.5.9-4.7 4.5 1.1 6.4z"/></svg>
+        </button>
         <button type="button" class="source-tab is-active" data-source="all" role="tab" aria-selected="true" data-i="sourceAll"></button>
-        <button type="button" class="source-tab" data-source="hoshi" role="tab" aria-selected="false" data-i="sourceHoshi"></button>
-        <button type="button" class="source-tab" data-source="pi" role="tab" aria-selected="false" data-i="sourcePi"></button>
+        <button type="button" class="source-tab" data-source="hoshi" role="tab" aria-selected="false" data-i="sourceHoshi" hidden></button>
+        <button type="button" class="source-tab" data-source="pi" role="tab" aria-selected="false" data-i="sourcePi" hidden></button>
       </div>
     </div>
     <div class="list" id="list"></div>
@@ -6816,9 +7020,6 @@ html, body { font-size: 15px; }
       <nav class="turn-minimap scroll" id="turnMinimap" aria-label="Conversation turns" hidden></nav>
 
       <div class="composer-wrap" id="composerWrap">
-        <button class="scroll-bottom" id="scrollBottom" type="button" aria-controls="messages" hidden>
-          <svg class="ic ic-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg>
-        </button>
         <div class="error" id="error" role="alert"></div>
         <div class="at-menu scroll" id="atMenu" role="listbox" hidden></div>
         <div class="at-menu scroll" id="slashMenu" role="listbox" hidden></div>
@@ -6838,6 +7039,9 @@ html, body { font-size: 15px; }
           </div>
         </div>
         <form class="composer" id="composer">
+          <button class="scroll-bottom" id="scrollBottom" type="button" aria-controls="messages" hidden>
+            <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg>
+          </button>
           <div class="files scroll" id="files"></div>
           <button type="button" class="composer-icon-btn attach" id="attach">
             <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
@@ -6884,6 +7088,7 @@ html, body { font-size: 15px; }
           <span id="diffDrawerTitle" data-i="changesTitle"></span>
         </div>
         <div class="diff-drawer-actions">
+          <button type="button" class="diff-op-btn is-active" id="diffWrapBtn"></button>
           <button type="button" class="icon-btn" id="diffRefreshBtn" title="Refresh">
             <svg class="ic ic-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
           </button>
@@ -6905,6 +7110,7 @@ html, body { font-size: 15px; }
       <div class="settings-layout">
         <nav class="settings-tabs" aria-label="Settings sections">
           <button type="button" class="settings-tab is-active" data-settings-tab="general" data-i="settingsGeneral"></button>
+          <button type="button" class="settings-tab" data-settings-tab="interface" data-i="settingsInterfaceTab"></button>
           <button type="button" class="settings-tab" data-settings-tab="model" data-i="settingsModelTab"></button>
           <button type="button" class="settings-tab" data-settings-tab="voice" data-i="offlineVoiceSetting"></button>
           <button type="button" class="settings-tab" data-settings-tab="web" data-i="webService"></button>
@@ -6928,6 +7134,11 @@ html, body { font-size: 15px; }
               </div>
               <input id="settingsHideUntitled" type="checkbox">
             </label>
+          </div>
+          <div class="settings-panel" data-settings-panel="interface" hidden>
+            <h3 class="settings-section-title" data-i="settingsInterfaceHeading"></h3>
+            <p class="settings-section-lead" data-i="settingsInterfaceSub"></p>
+            <div id="uiVisibilitySettings"></div>
           </div>
           <div class="settings-panel" data-settings-panel="model" hidden>
             <h3 class="settings-section-title" data-i="settingsModelHeading"></h3>
@@ -7226,6 +7437,42 @@ const words = {
     settingsAboutHeading: '关于 Hoshi',
     settingsAboutDesc: '跨平台本地 AI 对话与离线实时语音助手，所有会话保存在本机。',
     hideUntitledSub: '在侧栏历史列表中隐藏尚未命名的空白或临时对话',
+    settingsInterfaceTab: '界面',
+    settingsInterfaceHeading: '界面元素',
+    settingsInterfaceSub: '单独开关顶栏、对话区与输入区的控件。顶栏「更多」始终保留，以便进入设置。',
+    uiVisGroupTop: '顶栏',
+    uiVisGroupStage: '对话区',
+    uiVisGroupComposer: '输入区',
+    uiVisTopSidebar: '侧栏折叠按钮',
+    uiVisTopSidebarSub: '左上角展开/收起侧栏',
+    uiVisTopModel: '模型选择器',
+    uiVisTopModelSub: '顶栏模型名称与下拉',
+    uiVisTopHarness: '工具模式',
+    uiVisTopHarnessSub: '只读 / 完整 / 纯聊与单回合',
+    uiVisTopContext: '上下文占用',
+    uiVisTopContextSub: '环形百分比与详情',
+    uiVisTopChatOpts: '聊天选项',
+    uiVisTopChatOptsSub: '思考模式、角色与工具展开',
+    uiVisTopNewChat: '新建对话',
+    uiVisTopNewChatSub: '顶栏快速新建',
+    uiVisTopMore: '更多菜单',
+    uiVisTopMoreSub: '快捷键与设置入口',
+    uiVisTurnMinimap: '回合迷你地图',
+    uiVisTurnMinimapSub: '右侧快速跳转',
+    uiVisScrollBottom: '回到底部',
+    uiVisScrollBottomSub: '长对话时浮动按钮',
+    uiVisNoticeBanner: '首页提示条',
+    uiVisNoticeBannerSub: '本地服务与安全说明',
+    uiVisComposerBar: '工作区选择条',
+    uiVisComposerBarSub: '首页草稿时的工作目录',
+    uiVisComposerSessionMeta: '工作区与分支',
+    uiVisComposerSessionMetaSub: '输入框下方路径与 Git',
+    uiVisComposerExpand: '展开输入框',
+    uiVisComposerExpandSub: '全屏多行编辑',
+    uiVisComposerAttach: '添加附件',
+    uiVisComposerAttachSub: '输入框左侧 + 按钮',
+    uiVisComposerVoice: '语音模式',
+    uiVisComposerVoiceSub: '麦克风入口',
     expandToolCalls: '展开工具调用',
     toolCalls: '工具调用',
     toolRound: '轮次',
@@ -7260,6 +7507,10 @@ const words = {
     singleTurnShort: '单回合',
     singleTurnSetting: '单回合模式',
     singleTurnSettingSub: '每次提问不带历史上下文，适合本地小模型，响应更快',
+    conversationMulti: '连续对话',
+    conversationMultiDesc: '保留聊天记录，多轮上下文连续对话',
+    singleTurnEnabledToast: '已开启单回合模式',
+    singleTurnDisabledToast: '已关闭单回合模式',
     piSessions: '显示 Pi Agent 会话（只读）',
     webService: '网页服务',
     restartWebService: '重启 WebChat 服务',
@@ -7534,6 +7785,42 @@ const words = {
     settingsAboutHeading: 'About Hoshi',
     settingsAboutDesc: 'Local-first AI chat and offline real-time voice workspace. All sessions stay on your machine.',
     hideUntitledSub: 'Hide unnamed or temporary chats from the sidebar history list',
+    settingsInterfaceTab: 'Interface',
+    settingsInterfaceHeading: 'On-screen controls',
+    settingsInterfaceSub: 'Toggle header, transcript, and composer items. The header ⋯ menu always stays visible for Settings access.',
+    uiVisGroupTop: 'Top bar',
+    uiVisGroupStage: 'Conversation',
+    uiVisGroupComposer: 'Composer',
+    uiVisTopSidebar: 'Sidebar toggle',
+    uiVisTopSidebarSub: 'Collapse or expand the sidebar',
+    uiVisTopModel: 'Model selector',
+    uiVisTopModelSub: 'Model name and picker in the header',
+    uiVisTopHarness: 'Tool mode',
+    uiVisTopHarnessSub: 'Read-only / Full / Chat and single-turn',
+    uiVisTopContext: 'Context usage',
+    uiVisTopContextSub: 'Ring badge and details',
+    uiVisTopChatOpts: 'Chat options',
+    uiVisTopChatOptsSub: 'Thinking, persona, tool expansion',
+    uiVisTopNewChat: 'New chat',
+    uiVisTopNewChatSub: 'Quick new chat in the header',
+    uiVisTopMore: 'More menu',
+    uiVisTopMoreSub: 'Shortcuts and settings',
+    uiVisTurnMinimap: 'Turn minimap',
+    uiVisTurnMinimapSub: 'Right-side jump strip',
+    uiVisScrollBottom: 'Scroll to bottom',
+    uiVisScrollBottomSub: 'Floating button on long threads',
+    uiVisNoticeBanner: 'Home banner',
+    uiVisNoticeBannerSub: 'Local-only notice on the home screen',
+    uiVisComposerBar: 'Workspace bar',
+    uiVisComposerBarSub: 'Directory picker on home draft',
+    uiVisComposerSessionMeta: 'Workspace & branch',
+    uiVisComposerSessionMetaSub: 'Path and Git under the composer',
+    uiVisComposerExpand: 'Expand composer',
+    uiVisComposerExpandSub: 'Fullscreen multiline editor',
+    uiVisComposerAttach: 'Attachments',
+    uiVisComposerAttachSub: '+ button on the left',
+    uiVisComposerVoice: 'Voice mode',
+    uiVisComposerVoiceSub: 'Microphone entry',
     expandToolCalls: 'Expand tool calls',
     toolCalls: 'Tool calls',
     toolRound: 'Round',
@@ -7568,6 +7855,10 @@ const words = {
     singleTurnShort: 'Single-turn',
     singleTurnSetting: 'Single-turn mode',
     singleTurnSettingSub: 'Send each message without chat history — faster for small local models',
+    conversationMulti: 'Continuous chat',
+    conversationMultiDesc: 'Keep chat history for multi-turn context',
+    singleTurnEnabledToast: 'Single-turn mode on',
+    singleTurnDisabledToast: 'Single-turn mode off',
     piSessions: 'Show Pi Agent sessions (read-only)',
     webService: 'Web service',
     restartWebService: 'Restart WebChat service',
@@ -7842,6 +8133,42 @@ const words = {
     settingsAboutHeading: 'Hoshi について',
     settingsAboutDesc: 'ローカル完結型の AI チャット＆オフライン音声ワークスペース。履歴はすべて本機に保存されます。',
     hideUntitledSub: 'サイドバーの履歴から無題のチャットを非表示にします',
+    settingsInterfaceTab: '表示',
+    settingsInterfaceHeading: '画面要素',
+    settingsInterfaceSub: 'ヘッダー・会話・入力エリアの各コントロールを個別に表示/非表示。設定へ入るためヘッダーの ⋯ は常に表示されます。',
+    uiVisGroupTop: 'ヘッダー',
+    uiVisGroupStage: '会話エリア',
+    uiVisGroupComposer: '入力エリア',
+    uiVisTopSidebar: 'サイドバー切替',
+    uiVisTopSidebarSub: '左上の展開/折りたたみ',
+    uiVisTopModel: 'モデル選択',
+    uiVisTopModelSub: 'ヘッダーのモデル名とプルダウン',
+    uiVisTopHarness: 'ツールモード',
+    uiVisTopHarnessSub: '読み取り専用 / フル / チャットと単発',
+    uiVisTopContext: 'コンテキスト使用率',
+    uiVisTopContextSub: 'リング表示と詳細',
+    uiVisTopChatOpts: 'チャットオプション',
+    uiVisTopChatOptsSub: '思考・ペルソナ・ツール展開',
+    uiVisTopNewChat: '新規チャット',
+    uiVisTopNewChatSub: 'ヘッダーから新規作成',
+    uiVisTopMore: 'その他メニュー',
+    uiVisTopMoreSub: 'ショートカットと設定',
+    uiVisTurnMinimap: 'ターンミニマップ',
+    uiVisTurnMinimapSub: '右側のジャンプストリップ',
+    uiVisScrollBottom: '一番下へ',
+    uiVisScrollBottomSub: '長い会話用の浮動ボタン',
+    uiVisNoticeBanner: 'ホームバナー',
+    uiVisNoticeBannerSub: 'ローカル専用の案内',
+    uiVisComposerBar: 'ワークスペースバー',
+    uiVisComposerBarSub: 'ホーム下書き時の作業ディレクトリ',
+    uiVisComposerSessionMeta: 'ワークスペースとブランチ',
+    uiVisComposerSessionMetaSub: '入力欄下のパスと Git',
+    uiVisComposerExpand: '入力欄を展開',
+    uiVisComposerExpandSub: '全画面の複数行編集',
+    uiVisComposerAttach: '添付',
+    uiVisComposerAttachSub: '左側の + ボタン',
+    uiVisComposerVoice: '音声モード',
+    uiVisComposerVoiceSub: 'マイク入口',
     expandToolCalls: 'ツール呼び出しを展開',
     toolCalls: 'ツール呼び出し',
     toolRound: 'ラウンド',
@@ -7876,6 +8203,10 @@ const words = {
     singleTurnShort: '単発',
     singleTurnSetting: '単発モード',
     singleTurnSettingSub: '履歴を送らず1問1答。ローカルの小型モデル向けで応答が速くなります',
+    conversationMulti: '連続チャット',
+    conversationMultiDesc: '履歴を保持して複数ターンの会話',
+    singleTurnEnabledToast: '単発モードをオンにしました',
+    singleTurnDisabledToast: '単発モードをオフにしました',
     piSessions: 'Pi Agent セッションを表示（読み取り専用）',
     webService: 'Web サービス',
     restartWebService: 'WebChat サービスを再起動',
@@ -8411,6 +8742,98 @@ function writePreference(key, value) {
   try { localStorage.setItem(key, value); } catch {}
 }
 
+const UI_VISIBILITY_GROUPS = [
+  { titleKey: 'uiVisGroupTop', items: [
+    { key: 'topSidebar', labelKey: 'uiVisTopSidebar', subKey: 'uiVisTopSidebarSub', el: () => $('toggle') },
+    { key: 'topModel', labelKey: 'uiVisTopModel', subKey: 'uiVisTopModelSub', el: () => document.querySelector('.model-select-wrap') },
+    { key: 'topHarness', labelKey: 'uiVisTopHarness', subKey: 'uiVisTopHarnessSub', el: () => $('harnessModeBtn') },
+    { key: 'topContext', labelKey: 'uiVisTopContext', subKey: 'uiVisTopContextSub', el: () => $('contextBadge') },
+    { key: 'topChatOpts', labelKey: 'uiVisTopChatOpts', subKey: 'uiVisTopChatOptsSub', el: () => $('chatOptsBtn') },
+    { key: 'topNewChat', labelKey: 'uiVisTopNewChat', subKey: 'uiVisTopNewChatSub', el: () => $('topNewChat') }
+  ]},
+  { titleKey: 'uiVisGroupStage', items: [
+    { key: 'turnMinimap', labelKey: 'uiVisTurnMinimap', subKey: 'uiVisTurnMinimapSub', el: () => $('turnMinimap') },
+    { key: 'scrollBottom', labelKey: 'uiVisScrollBottom', subKey: 'uiVisScrollBottomSub', el: () => $('scrollBottom') },
+    { key: 'noticeBanner', labelKey: 'uiVisNoticeBanner', subKey: 'uiVisNoticeBannerSub', el: () => $('noticeBanner') }
+  ]},
+  { titleKey: 'uiVisGroupComposer', items: [
+    { key: 'composerBar', labelKey: 'uiVisComposerBar', subKey: 'uiVisComposerBarSub', el: () => $('composerBar') },
+    { key: 'composerSessionMeta', labelKey: 'uiVisComposerSessionMeta', subKey: 'uiVisComposerSessionMetaSub', el: () => $('workspacePath') },
+    { key: 'composerExpand', labelKey: 'uiVisComposerExpand', subKey: 'uiVisComposerExpandSub', el: () => $('composerExpand') },
+    { key: 'composerAttach', labelKey: 'uiVisComposerAttach', subKey: 'uiVisComposerAttachSub', el: () => $('attach') },
+    { key: 'composerVoice', labelKey: 'uiVisComposerVoice', subKey: 'uiVisComposerVoiceSub', el: () => $('voice') }
+  ]}
+];
+
+const UI_VISIBILITY_DEFAULTS = Object.fromEntries(
+  UI_VISIBILITY_GROUPS.flatMap(g => g.items.map(it => [it.key, true]))
+);
+
+let uiVisibility = { ...UI_VISIBILITY_DEFAULTS };
+
+function loadUiVisibility() {
+  uiVisibility = { ...UI_VISIBILITY_DEFAULTS };
+  try {
+    const raw = readPreference('hoshi-web-ui-visibility');
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    for (const key of Object.keys(UI_VISIBILITY_DEFAULTS)) {
+      if (typeof parsed[key] === 'boolean') uiVisibility[key] = parsed[key];
+    }
+  } catch {}
+}
+
+function uiVisAllowed(key) {
+  return uiVisibility[key] !== false;
+}
+
+function saveUiVisibility() {
+  writePreference('hoshi-web-ui-visibility', JSON.stringify(uiVisibility));
+}
+
+function applyUiVisibility() {
+  const topMore = $('topMore');
+  if (topMore) topMore.classList.remove('ui-vis-suppressed');
+  for (const group of UI_VISIBILITY_GROUPS) {
+    for (const item of group.items) {
+      const el = item.el?.();
+      if (!el) continue;
+      el.classList.toggle('ui-vis-suppressed', !uiVisAllowed(item.key));
+    }
+  }
+  paintBanner();
+  paintComposerBar();
+  if (activeSession) paintContextBadge(activeSession);
+  paintTurnMinimap();
+  updateScrollBottom();
+  if (current) paintWorkspacePath(activeSession?.workspace);
+}
+
+function paintUiVisibilitySettings() {
+  const host = $('uiVisibilitySettings');
+  if (!host) return;
+  host.replaceChildren();
+  for (const group of UI_VISIBILITY_GROUPS) {
+    host.append(node('div', 'ui-vis-group-title', tr(group.titleKey)));
+    for (const item of group.items) {
+      const row = node('label', 'setting-row');
+      const info = node('div', 'setting-info');
+      info.append(node('span', 'setting-label', tr(item.labelKey)), node('span', 'setting-sub', tr(item.subKey)));
+      const input = node('input');
+      input.type = 'checkbox';
+      input.checked = uiVisAllowed(item.key);
+      input.dataset.uiVisKey = item.key;
+      input.onchange = () => {
+        uiVisibility[item.key] = input.checked;
+        saveUiVisibility();
+        applyUiVisibility();
+      };
+      row.append(info, input);
+      host.append(row);
+    }
+  }
+}
+
 function clearMenuAnchorExpanded(anchor) {
   if (anchor?.setAttribute) anchor.setAttribute('aria-expanded', 'false');
 }
@@ -8463,38 +8886,6 @@ function openFloatingMenu(anchor, items, point = null) {
     }
     if (item.section) {
       menu.append(node('div', 'floating-menu-section', item.section));
-      continue;
-    }
-    if (item.folderCreate) {
-      const row = node('div', 'floating-menu-folder-new');
-      const input = node('input', 'floating-menu-folder-input');
-      input.type = 'text';
-      input.placeholder = tr('newFolder');
-      input.setAttribute('aria-label', tr('newFolder'));
-      const addBtn = node('button', 'floating-menu-folder-add');
-      addBtn.type = 'button';
-      addBtn.textContent = tr('folderShort');
-      const submit = async () => {
-        const name = input.value.trim();
-        if (!name) { input.focus(); return; }
-        addBtn.disabled = true;
-        try {
-          await item.onCreate(name);
-          closeFloatingMenu();
-        } catch (err) {
-          showError(err.message);
-        } finally {
-          addBtn.disabled = false;
-        }
-      };
-      input.onkeydown = e => {
-        if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); void submit(); }
-        else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeFloatingMenu(); }
-      };
-      addBtn.onclick = e => { e.stopPropagation(); void submit(); };
-      row.append(input, addBtn);
-      menu.append(row);
-      requestAnimationFrame(() => input.focus());
       continue;
     }
     const b = node('button', (item.danger ? 'menu-danger ' : '') + (item.active ? 'is-active' : ''));
@@ -8575,6 +8966,8 @@ const ICONS = {
   eye: '<svg class="ic ic-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="2.5"/></svg>',
   bolt: '<svg class="ic ic-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8z"/></svg>',
   chatBubble: '<svg class="ic ic-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
+  singleTurn: '<svg class="ic ic-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a2 2 0 0 0-2-2h-9.5a2 2 0 0 0-2 2V20l-4-3H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 1.5z"/><path d="M8 10h6M8 13.5h3.5"/></svg>',
+  conversationMulti: '<svg class="ic ic-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M8 10h8M8 14h5"/></svg>',
   shield: '<svg class="ic ic-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>',
   home: '<svg class="ic ic-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 10.5 9-7.5 9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg>',
   chevronRight: '<svg class="ic ic-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>'
@@ -9156,7 +9549,9 @@ function syncThinkingTopButtonLabel() {
 function syncSingleTurnControls() {
   const visible = activeSession?.source !== 'pi';
   const on = Boolean(window.webFlashMode);
-  for (const id of ['singleTurnToggleWrap', 'singleTurnSettingRow']) {
+  const topWrap = $('singleTurnToggleWrap');
+  if (topWrap) topWrap.hidden = true;
+  for (const id of ['singleTurnSettingRow']) {
     const el = $(id);
     if (el) el.hidden = !visible;
   }
@@ -9165,14 +9560,6 @@ function syncSingleTurnControls() {
     if (!el) continue;
     el.checked = on;
     el.disabled = !visible;
-  }
-  const topWrap = $('singleTurnToggleWrap');
-  if (topWrap) {
-    topWrap.title = tr('singleTurnSettingSub');
-    const input = $('singleTurnMode');
-    if (input) {
-      input.setAttribute('aria-label', tr('singleTurnSetting'));
-    }
   }
   syncChatOptsIndicator();
 }
@@ -9208,6 +9595,7 @@ async function saveSingleTurnMode(enabled) {
     showError(e.message);
   } finally {
     syncSingleTurnControls();
+    paintComposerBar();
   }
 }
 
@@ -9248,7 +9636,6 @@ const controlNames = {
   new: 'newChat',
   navSearch: 'searchNav',
   sidebarToggle: 'collapseSidebar',
-  sidebarMore: 'moreOptions',
   workspaceScopeTrigger: 'projectScopeTitle',
   railWorkspaceScope: 'projectScopeTitle',
   search: 'search',
@@ -9425,6 +9812,10 @@ function syncComposerReadonly() {
 
 function paintBanner() {
   const banner = $('noticeBanner'), text = $('noticeText'), action = $('noticeAction'), closeBtn = $('noticeClose');
+  if (!uiVisAllowed('noticeBanner')) {
+    banner.hidden = true;
+    return;
+  }
   if (activeSession?.source === 'pi') {
     banner.hidden = true;
     return;
@@ -9521,6 +9912,8 @@ function applyLanguage() {
   if (conversations.length) paintList();
   resetWindowTitle();
   if (current) $('title').textContent = activeSession?.name || tr('newChat');
+  paintUiVisibilitySettings();
+  applyUiVisibility();
 }
 
 applyTheme(readPreference('hoshi-web-theme'));
@@ -9623,12 +10016,13 @@ function paintWorkspacePath(workspace) {
       const branchPill = $('wsBranchPill');
       if (branchPill) branchPill.hidden = true;
     } else {
-      meta.hidden = false;
+      meta.hidden = !uiVisAllowed('composerSessionMeta');
       pathText.textContent = raw;
       if (pathWrap) pathWrap.title = raw;
       paintWorkspaceBranch(raw, $('wsBranchPill'), $('wsBranchName'), $('wsDirtyDot'));
     }
   }
+  if (meta && !uiVisAllowed('composerSessionMeta')) meta.hidden = true;
 }
 
 /* Workspace Picker, Git Branch Badge, Harness Mode & @ File Mentions */
@@ -9696,7 +10090,9 @@ function paintComposerBar() {
     harnessBtn.classList.toggle('is-readonly', mode === 'readonly');
     harnessBtn.classList.toggle('is-full', mode === 'full');
     harnessBtn.classList.toggle('is-chat', mode === 'chat');
-    harnessBtn.title = harnessLabel(mode) + ' (⇧Tab)';
+    const turnHint = window.webFlashMode ? (' · ' + tr('singleTurnShort')) : '';
+    harnessBtn.title = harnessLabel(mode) + turnHint + ' (⇧Tab)';
+    harnessBtn.classList.toggle('is-single-turn', Boolean(window.webFlashMode));
     const modeIcon = $('harnessModeIcon');
     const modeLabel = $('harnessModeLabel');
     if (modeIcon) {
@@ -9714,7 +10110,8 @@ function paintComposerBar() {
     return;
   }
 
-  bar.hidden = false;
+  bar.hidden = !uiVisAllowed('composerBar');
+  if (bar.hidden) return;
   const ws = currentWorkspace();
   const labelEl = $('wsPickerLabel');
   const wsBtn = $('wsPickerBtn');
@@ -10036,8 +10433,34 @@ function closeHarnessMenu() {
   if (btn) btn.setAttribute('aria-expanded', 'false');
 }
 
+function appendHarnessMenuOption(pop, { id, icon, title, desc, active, role, onPick }) {
+  const btn = node('button', 'harness-opt is-' + id + (active ? ' is-active' : ''));
+  btn.type = 'button';
+  btn.setAttribute('role', role);
+  btn.setAttribute('aria-checked', String(active));
+  const ic = node('span', 'harness-opt-icon');
+  ic.innerHTML = icon;
+  const body = node('span', 'harness-opt-body');
+  const titleEl = node('span', 'harness-opt-title', title);
+  if (active) {
+    const chk = node('span', 'ws-item-check');
+    chk.innerHTML = ICONS.check;
+    titleEl.append(chk);
+  }
+  body.append(titleEl, node('span', 'harness-opt-desc', desc));
+  btn.append(ic, body);
+  btn.onclick = () => {
+    closeHarnessMenu();
+    onPick();
+    $('message').focus();
+  };
+  pop.append(btn);
+}
+
 function openHarnessMenu() {
   if (harnessPopEl) { closeHarnessMenu(); return; }
+  closeFloatingMenu();
+  closeSettingsPop();
   closeWorkspacePicker();
   closeAtMenu();
   const anchor = $('harnessModeBtn');
@@ -10052,28 +10475,45 @@ function openHarnessMenu() {
     { id: 'chat', icon: ICONS.chatBubble, title: tr('harnessChat'), desc: tr('harnessChatDesc') }
   ];
   for (const opt of opts) {
-    const btn = node('button', 'harness-opt is-' + opt.id + (cur === opt.id ? ' is-active' : ''));
-    btn.type = 'button';
-    btn.setAttribute('role', 'menuitemradio');
-    btn.setAttribute('aria-checked', String(cur === opt.id));
-    btn.dataset.harnessOption = opt.id;
-    const ic = node('span', 'harness-opt-icon');
-    ic.innerHTML = opt.icon;
-    const body = node('span', 'harness-opt-body');
-    const title = node('span', 'harness-opt-title', opt.title);
-    if (cur === opt.id) {
-      const chk = node('span', 'ws-item-check');
-      chk.innerHTML = ICONS.check;
-      title.append(chk);
-    }
-    body.append(title, node('span', 'harness-opt-desc', opt.desc));
-    btn.append(ic, body);
-    btn.onclick = () => {
-      closeHarnessMenu();
-      void setHarness(opt.id, true);
-      $('message').focus();
-    };
-    pop.append(btn);
+    appendHarnessMenuOption(pop, {
+      id: opt.id,
+      icon: opt.icon,
+      title: opt.title,
+      desc: opt.desc,
+      active: cur === opt.id,
+      role: 'menuitemradio',
+      onPick: () => { void setHarness(opt.id, true); }
+    });
+  }
+  if (activeSession?.source !== 'pi') {
+    pop.append(node('hr', 'harness-pop-divider'));
+    const singleOn = Boolean(window.webFlashMode);
+    appendHarnessMenuOption(pop, {
+      id: 'conversation-multi',
+      icon: ICONS.conversationMulti,
+      title: tr('conversationMulti'),
+      desc: tr('conversationMultiDesc'),
+      active: !singleOn,
+      role: 'menuitemradio',
+      onPick: () => {
+        if (!singleOn) return;
+        void saveSingleTurnMode(false).then(() => showToast(tr('singleTurnDisabledToast')));
+        paintComposerBar();
+      }
+    });
+    appendHarnessMenuOption(pop, {
+      id: 'single-turn',
+      icon: ICONS.singleTurn,
+      title: tr('singleTurnSetting'),
+      desc: tr('singleTurnSettingSub'),
+      active: singleOn,
+      role: 'menuitemradio',
+      onPick: () => {
+        if (singleOn) return;
+        void saveSingleTurnMode(true).then(() => showToast(tr('singleTurnEnabledToast')));
+        paintComposerBar();
+      }
+    });
   }
   document.body.append(pop);
   harnessPopEl = pop;
@@ -10554,11 +10994,27 @@ function closeDiffDrawer() {
   if (drawer) drawer.hidden = true;
 }
 
+let diffDrawerWrap = true;
+function syncDiffWrapBtn() {
+  const b = $('diffWrapBtn');
+  if (!b) return;
+  b.textContent = tr(diffDrawerWrap ? 'codeUnwrap' : 'codeWrap');
+  b.classList.toggle('is-active', diffDrawerWrap);
+}
+$('diffWrapBtn').onclick = () => {
+  diffDrawerWrap = !diffDrawerWrap;
+  syncDiffWrapBtn();
+  for (const d of $('diffDrawerBody').querySelectorAll('.tool-diff')) {
+    d.classList.toggle('is-wrapped', diffDrawerWrap);
+  }
+};
+
 async function openDiffDrawer() {
   const drawer = $('diffDrawer'), body = $('diffDrawerBody'), titleEl = $('diffDrawerTitle');
   if (!drawer || !body) return;
   closeChatOptsPop();
   closeCtxPop();
+  syncDiffWrapBtn();
   drawer.hidden = false;
   body.replaceChildren(node('div', 'empty-list', '…'));
   const dir = currentWorkspace();
@@ -10582,6 +11038,20 @@ async function openDiffDrawer() {
       if (f.deleted > 0) statWrap.append(node('span', 'tool-stat-del', '-' + f.deleted));
       head.append(statWrap);
       const ops = node('span', 'diff-file-ops');
+      if (f.diff) {
+        const copyBtn = node('button', 'diff-op-btn', tr('copyCode'));
+        copyBtn.type = 'button';
+        copyBtn.onclick = async ev => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          try {
+            await navigator.clipboard.writeText(f.diff);
+            copyBtn.textContent = tr('copiedCode');
+            setTimeout(() => { if (copyBtn.isConnected) copyBtn.textContent = tr('copyCode'); }, 1400);
+          } catch {}
+        };
+        ops.append(copyBtn);
+      }
       const mentionBtn = node('button', 'diff-op-btn', tr('changesMention'));
       mentionBtn.type = 'button';
       mentionBtn.onclick = ev => {
@@ -10621,7 +11091,7 @@ async function openDiffDrawer() {
       head.append(ops);
       card.append(head);
       if (f.diff) {
-        card.append(buildToolDiffBlock(f.diff));
+        card.append(buildToolDiffBlock(f.diff, { bare: true, stripMeta: true, wrap: diffDrawerWrap }));
       }
       return card;
     }));
@@ -10876,8 +11346,15 @@ function appendFolderMenuItems(items, s) {
     });
   }
   items.push({
-    folderCreate: true,
-    onCreate: name => createFolderAndMoveSession(s.id, name)
+    icon: ICONS.folderAdd,
+    label: tr('newFolder'),
+    onClick: () => {
+      void (async () => {
+        const name = await askDialog(tr('newFolder'), '');
+        if (!name?.trim()) return;
+        await createFolderAndMoveSession(s.id, name.trim());
+      })();
+    }
   });
 }
 
@@ -11103,17 +11580,33 @@ async function cleanEmptySessions(items, button) {
 function paintSourceTabs(hasPi) {
   const tabs = $('sourceTabs');
   if (!tabs) return;
-  if (!hasPi) {
-    tabs.hidden = true;
-    if (sourceFilter !== 'all') sourceFilter = 'all';
-    return;
+  if (!hasPi && sourceFilter !== 'all') sourceFilter = 'all';
+
+  const star = $('starFilterTab');
+  if (star) {
+    const total = conversations.filter(s => s.pinned).length;
+    star.classList.toggle('is-active', filterPinnedOnly);
+    star.setAttribute('aria-pressed', String(filterPinnedOnly));
+    const starHint = filterPinnedOnly ? tr('pinnedNav') + ' ✓' : tr('pinnedNav') + (total ? ` (${total})` : '');
+    star.title = starHint;
+    star.setAttribute('aria-label', starHint);
   }
-  tabs.hidden = false;
-  for (const btn of tabs.querySelectorAll('.source-tab')) {
-    const active = btn.dataset.source === sourceFilter;
+
+  for (const btn of tabs.querySelectorAll('.source-tab[data-source]')) {
+    const source = btn.dataset.source;
+    const showSource = source === 'all' || hasPi;
+    btn.hidden = !showSource;
+    if (!showSource) continue;
+    const active = source === sourceFilter;
     btn.classList.toggle('is-active', active);
     btn.setAttribute('aria-selected', String(active));
   }
+}
+
+function toggleStarredFilter() {
+  filterPinnedOnly = !filterPinnedOnly;
+  paintList();
+  if (isSearchOpen()) paintSearchResults();
 }
 
 function ensureSearchIndex() {
@@ -11246,10 +11739,8 @@ function paintList() {
   const list = $('list');
   paintWorkspaceScope();
   list.replaceChildren();
-  for (const id of ['sidebarMore', 'railMore']) {
-    const el = $(id);
-    if (el) el.classList.toggle('is-active', filterPinnedOnly);
-  }
+  const railMore = $('railMore');
+  if (railMore) railMore.classList.toggle('is-active', filterPinnedOnly);
 
   const anyPi = conversations.some(s => s.source === 'pi');
   paintSourceTabs(anyPi);
@@ -12450,25 +12941,70 @@ function buildToolCodeBlock(text, language = 'text') {
   return block;
 }
 
-function buildToolDiffBlock(text) {
+function buildToolDiffBlock(text, { bare = false, stripMeta = false, wrap = false } = {}) {
+  const diff = node('div', 'tool-diff' + (wrap ? ' is-wrapped' : ''));
+  const rows = node('div', 'tool-diff-rows');
+  const raw = String(text ?? '').replace(/\r\n/g, '\n').replace(/\n$/, '');
+  let oldLn = 0, newLn = 0, hasHunk = false;
+  for (const line of raw.split('\n')) {
+    const isMeta = line.startsWith('+++') || line.startsWith('---') || line.startsWith('diff ') || line.startsWith('index ') || line.startsWith('\\ No newline');
+    if (isMeta) {
+      if (stripMeta) continue;
+      const row = node('div', 'diff-line diff-meta');
+      row.append(node('span', 'diff-ln', ''), node('span', 'diff-ln', ''), node('span', 'diff-sign', ''), node('span', 'diff-code', line));
+      rows.append(row);
+      continue;
+    }
+    if (line.startsWith('@@')) {
+      const m = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
+      if (m) {
+        oldLn = parseInt(m[1], 10);
+        newLn = parseInt(m[2], 10);
+        hasHunk = true;
+      }
+      const row = node('div', 'diff-line diff-hunk');
+      row.append(node('span', 'diff-ln', '…'), node('span', 'diff-ln', '…'), node('span', 'diff-sign', ''), node('span', 'diff-code', line));
+      rows.append(row);
+      continue;
+    }
+    if (line.startsWith('+')) {
+      const n = hasHunk ? String(newLn++) : '';
+      const row = node('div', 'diff-line diff-add');
+      row.append(node('span', 'diff-ln', ''), node('span', 'diff-ln', n), node('span', 'diff-sign', '+'), node('span', 'diff-code', line.slice(1) || ' '));
+      rows.append(row);
+      continue;
+    }
+    if (line.startsWith('-')) {
+      const o = hasHunk ? String(oldLn++) : '';
+      const row = node('div', 'diff-line diff-del');
+      row.append(node('span', 'diff-ln', o), node('span', 'diff-ln', ''), node('span', 'diff-sign', '-'), node('span', 'diff-code', line.slice(1) || ' '));
+      rows.append(row);
+      continue;
+    }
+    const o = hasHunk ? String(oldLn++) : '';
+    const n = hasHunk ? String(newLn++) : '';
+    const code = line.startsWith(' ') ? line.slice(1) : line;
+    const row = node('div', 'diff-line');
+    row.append(node('span', 'diff-ln', o), node('span', 'diff-ln', n), node('span', 'diff-sign', ''), node('span', 'diff-code', code || ' '));
+    rows.append(row);
+  }
+  diff.append(rows);
+  if (bare) return diff;
+
   const block = node('div', 'code-block tool-code');
   const header = node('div', 'code-header');
   header.append(node('span', 'code-lang', 'diff'));
   const actions = node('div', 'code-actions');
+  const wrapBtn = node('button', 'code-tool-btn', tr(wrap ? 'codeUnwrap' : 'codeWrap'));
+  wrapBtn.type = 'button';
+  wrapBtn.onclick = () => {
+    const on = diff.classList.toggle('is-wrapped');
+    wrapBtn.textContent = tr(on ? 'codeUnwrap' : 'codeWrap');
+  };
   const copy = node('button', 'copy-code');
   bindToolCopy(copy, text);
-  actions.append(copy);
+  actions.append(wrapBtn, copy);
   header.append(actions);
-  const diff = node('div', 'tool-diff');
-  const raw = String(text ?? '').replace(/\r\n/g, '\n');
-  for (const line of raw.split('\n')) {
-    let cls = 'diff-line';
-    if (line.startsWith('+++') || line.startsWith('---') || line.startsWith('diff ') || line.startsWith('index ')) cls += ' diff-meta';
-    else if (line.startsWith('@@')) cls += ' diff-hunk';
-    else if (line.startsWith('+')) cls += ' diff-add';
-    else if (line.startsWith('-')) cls += ' diff-del';
-    diff.append(node('div', cls, line || ' '));
-  }
   block.append(header, diff);
   return block;
 }
@@ -12849,7 +13385,7 @@ function paintContextBadge(session) {
   const modelName = session?.model || draftModel || defaultModel;
   const entry = findCatalogEntry(modelName, activeModelKey || draftModelKey);
   const ctxWindow = Number(entry?.context_window || entry?.context || 0);
-  if (!latestUsage || ctxWindow <= 0) {
+  if (!uiVisAllowed('topContext') || !latestUsage || ctxWindow <= 0) {
     badge.hidden = true;
     return;
   }
@@ -12879,6 +13415,11 @@ function paintTurnMinimap() {
   if (minimapSuspended > 0) return;
   const map = $('turnMinimap');
   if (!map) return;
+  if (!uiVisAllowed('turnMinimap')) {
+    map.hidden = true;
+    map.replaceChildren();
+    return;
+  }
   const articles = [...messageList.querySelectorAll('article.msg')];
   if (articles.length < 3) {
     map.hidden = true;
@@ -13057,6 +13598,19 @@ $('shortcutsClose').onclick = () => { $('shortcutsModal').hidden = true; };
 $('shortcutsModal').onclick = ev => { if (ev.target === $('shortcutsModal')) $('shortcutsModal').hidden = true; };
 
 const scrollBottom = $('scrollBottom');
+const stageEl = document.querySelector('.stage');
+
+function syncComposerStackHeight() {
+  const wrap = $('composerWrap');
+  if (!stageEl || !wrap) return;
+  if (document.body.classList.contains('home-mode')) {
+    stageEl.style.removeProperty('--composer-stack-h');
+    return;
+  }
+  const h = Math.ceil(wrap.getBoundingClientRect().height);
+  if (h > 0) stageEl.style.setProperty('--composer-stack-h', h + 'px');
+}
+
 let transcriptPinned = true;
 let lastScrollTop = 0;
 let programmaticScroll = false;
@@ -13155,7 +13709,7 @@ function updateScrollBottom() {
   if (scrollBottomRaf) return;
   scrollBottomRaf = requestAnimationFrame(() => {
     scrollBottomRaf = 0;
-    scrollBottom.hidden = document.body.classList.contains('home-mode') || (transcriptPinned && nearBottom(36));
+    scrollBottom.hidden = !uiVisAllowed('scrollBottom') || document.body.classList.contains('home-mode') || (transcriptPinned && nearBottom(36));
   });
 }
 
@@ -13226,6 +13780,15 @@ const transcriptSize = new ResizeObserver(() => {
   updateScrollBottom();
 });
 transcriptSize.observe(messages);
+const composerWrapEl = $('composerWrap');
+if (composerWrapEl) {
+  new ResizeObserver(() => {
+    syncComposerStackHeight();
+    updateScrollBottom();
+  }).observe(composerWrapEl);
+}
+syncComposerStackHeight();
+window.addEventListener('resize', syncComposerStackHeight, { passive: true });
 scrollBottom.onclick = () => {
   messages.focus({ preventScroll: true });
   scrollToBottom(true);
@@ -13706,8 +14269,12 @@ $('search').onkeydown = e => {
 };
 
 $('sourceTabs').onclick = ev => {
-  const btn = ev.target.closest('.source-tab');
-  if (!btn) return;
+  if (ev.target.closest('#starFilterTab')) {
+    toggleStarredFilter();
+    return;
+  }
+  const btn = ev.target.closest('.source-tab[data-source]');
+  if (!btn || btn.hidden) return;
   const next = btn.dataset.source;
   if (!['all', 'hoshi', 'pi'].includes(next) || next === sourceFilter) return;
   sourceFilter = next;
@@ -13752,28 +14319,15 @@ for (const id of ['workspaceScopeTrigger', 'railWorkspaceScope']) {
   }
 }
 $('railRefresh').onclick = () => refresh('1');
-function openSidebarMore(anchor) {
+function openRailMore(anchor) {
   const pinnedTotal = conversations.filter(s => s.pinned).length;
   const pinnedLabel = filterPinnedOnly ? tr('pinnedNav') + ' ✓' : tr('pinnedNav') + (pinnedTotal ? ` (${pinnedTotal})` : '');
   toggleFloatingMenu(anchor, [
     {
       icon: ICONS.star,
       label: pinnedLabel,
-      onClick: () => {
-        if (document.body.classList.contains('collapsed')) document.body.classList.remove('collapsed');
-        filterPinnedOnly = !filterPinnedOnly;
-        syncSidebarCollapsedPref();
-        paintList();
-      }
-    },
-    {
-      icon: ICONS.folderAdd,
-      label: tr('newFolder'),
-      onClick: () => {
-        if (document.body.classList.contains('collapsed')) document.body.classList.remove('collapsed');
-        syncSidebarCollapsedPref();
-        createFolder();
-      }
+      active: filterPinnedOnly,
+      onClick: () => toggleStarredFilter()
     },
     'divider',
     {
@@ -13784,13 +14338,9 @@ function openSidebarMore(anchor) {
   ]);
 }
 
-$('sidebarMore').onclick = ev => {
-  ev.stopPropagation();
-  openSidebarMore($('sidebarMore'));
-};
 $('railMore').onclick = ev => {
   ev.stopPropagation();
-  openSidebarMore($('railMore'));
+  openRailMore($('railMore'));
 };
 const composerMetaPath = $('composerMetaPath');
 if (composerMetaPath) {
@@ -13855,7 +14405,7 @@ $('settingsClose').onclick = () => {
   const anchor = settingsToggleAnchor;
   closeSettingsPop(true);
   if (!anchor) {
-    (innerWidth <= 700 ? $('toggle') : document.body.classList.contains('collapsed') ? $('railMore') : $('sidebarMore')).focus();
+    (innerWidth <= 700 ? $('toggle') : document.body.classList.contains('collapsed') ? $('railMore') : $('sidebarToggle')).focus();
   }
 };
 
@@ -13939,7 +14489,7 @@ document.addEventListener('click', e => {
     closeSlashMenu();
   }
   if (!$('settingsPop').hidden && !$('settingsPop').contains(e.target) &&
-      !e.target.closest('#railMore,#sidebarMore,#topMore,.notice-link')) {
+      !e.target.closest('#railMore,#topMore,.notice-link')) {
     closeSettingsPop();
   }
   if (!e.target.closest('aside,#toggle,.settings-pop,.dialog-overlay,.floating-menu,.ws-pop,.harness-pop')) {
@@ -14181,6 +14731,7 @@ function resizeMessage() {
   }
   const minimum = isHome ? 44 : 30;
   t.style.height = Math.max(minimum, Math.min(t.scrollHeight, Math.min(210, innerHeight * 0.34))) + 'px';
+  syncComposerStackHeight();
 }
 
 $('composerExpand').addEventListener('mousedown', e => e.preventDefault());
@@ -14189,6 +14740,7 @@ $('composerExpand').onclick = () => {
   $('composerWrap').classList.toggle('expanded');
   updateComposerLabel();
   resizeMessage();
+  syncComposerStackHeight();
   t.focus();
   t.setSelectionRange(start, end, direction);
 };
@@ -14852,6 +15404,7 @@ async function start() {
 }
 
 applySidebarCollapsedPref();
+loadUiVisibility();
 applyLanguage();
 welcome();
 start();
