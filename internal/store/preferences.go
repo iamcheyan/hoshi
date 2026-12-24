@@ -51,6 +51,7 @@ type RuntimePreferences struct {
 	WebAutostart        *bool             `json:"web_autostart,omitempty"`
 	WebAddr             string            `json:"web_addr,omitempty"`
 	WebPiSessions       *bool             `json:"web_pi_sessions,omitempty"`
+	WebFlashMode        *bool             `json:"web_flash_mode,omitempty"`
 	LastSettingChoices  map[string]string `json:"last_setting_choices,omitempty"`
 	FavoriteModels      []string          `json:"favorite_models,omitempty"`
 }

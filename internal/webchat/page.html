@@ -4335,7 +4335,7 @@ html, body { font-size: 15px; }
         <select class="model-select" id="modelSelect" aria-label="Model"></select>
         <span class="model-meta-pill" id="modelMetaBadge" hidden></span>
       </div>
-      <div class="model-select-wrap"><select class="select-button model-select top-thinking-btn" id="topThinkingSelect" aria-label="Thinking"><option value="auto"></option><option value="on"></option><option value="off"></option></select></div>
+      <div class="model-select-wrap"><select class="select-button model-select top-thinking-btn" id="topThinkingSelect" aria-label="Thinking"><option value="auto"></option><option value="on"></option><option value="off"></option><option value="flash"></option></select></div>
       <button type="button" class="top-pill-meta" id="personaBtn" title="Role preset">
         <svg class="ic ic-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9z"/></svg>
         <span id="personaBtnLabel"></span>
@@ -4451,7 +4451,7 @@ html, body { font-size: 15px; }
                 <span class="setting-label" data-i="thinkingSetting"></span>
                 <span class="setting-sub" data-i="thinkingSettingSub"></span>
               </div>
-              <select id="settingsThinking"><option value="auto"></option><option value="on"></option><option value="off"></option></select>
+              <select id="settingsThinking"><option value="auto"></option><option value="on"></option><option value="off"></option><option value="flash"></option></select>
             </div>
             <label class="setting-row">
               <div class="setting-info">
@@ -4736,6 +4736,7 @@ const words = {
     thinkingAuto: '自动',
     thinkingOn: '打开',
     thinkingOff: '关闭',
+    thinkingFlash: '闪电模式 · 每次提问独立',
     piSessions: '显示 Pi Agent 会话（只读）',
     webService: '网页服务',
     restartWebService: '重启 WebChat 服务',
@@ -4931,6 +4932,7 @@ const words = {
     thinkingAuto: 'Auto',
     thinkingOn: 'On',
     thinkingOff: 'Off',
+    thinkingFlash: 'Flash · standalone prompts',
     piSessions: 'Show Pi Agent sessions (read-only)',
     webService: 'Web service',
     restartWebService: 'Restart WebChat service',
@@ -5126,6 +5128,7 @@ const words = {
     thinkingAuto: '自動',
     thinkingOn: 'オン',
     thinkingOff: 'オフ',
+    thinkingFlash: 'フラッシュ · 毎回独立した質問',
     piSessions: 'Pi Agent セッションを表示（読み取り専用）',
     webService: 'Web サービス',
     restartWebService: 'WebChat サービスを再起動',
@@ -5978,6 +5981,7 @@ function createSelect(id, label) {
       choice.setAttribute('role', 'option');
       choice.setAttribute('aria-selected', String(option.selected));
       choice.disabled = option.disabled;
+      choice.hidden = option.hidden;
       choice.onclick = () => {
         close(true);
         if (select.value === option.value) return;
@@ -6045,33 +6049,50 @@ function applyTheme(value) {
 function updateThemeButton() {}
 
 function thinkingText(mode) {
+  if (mode === 'flash') return tr('thinkingFlash');
   const key = 'thinking' + mode[0].toUpperCase() + mode.slice(1);
   return tr(key);
 }
 
 function updateThinkingTopButton() {
-  const mode = $('settingsThinking').value || 'auto';
+  const flashOption = $('settingsThinking').querySelector('option[value=flash]');
+  const flashVisible = activeSession?.source !== 'pi';
+  flashOption.hidden = !flashVisible;
+  $('topThinkingSelect').querySelector('option[value=flash]').hidden = !flashVisible;
+  if (flashVisible && window.webFlashMode) $('settingsThinking').value = 'flash';
+  const mode = window.webFlashMode && flashVisible ? 'flash' : ($('settingsThinking').dataset.previous || $('settingsThinking').value || 'auto');
+  if (!flashVisible && $('settingsThinking').value === 'flash') $('settingsThinking').value = mode;
+  selectControls.settingsThinking.sync();
   $('topThinkingSelect').value = mode;
   selectControls.topThinkingSelect.sync();
 }
 
 async function saveThinkingMode(mode) {
+  if (mode === 'flash' && activeSession?.source === 'pi') {
+    updateThinkingTopButton();
+    return;
+  }
   const select = $('settingsThinking');
   const previous = select.dataset.previous || select.value;
-  select.value = mode;
+  const previousFlash = Boolean(window.webFlashMode);
+  if (mode !== 'flash') select.value = mode;
   select.disabled = true;
   try {
     const updated = await api('/api/settings', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ thinking: mode })
+      body: JSON.stringify(mode === 'flash' ? { flash_mode: true } : activeSession?.source === 'pi' ? { thinking: mode } : { thinking: mode, flash_mode: false })
     });
-    select.value = updated.thinking || mode;
-    select.dataset.previous = select.value;
+    if (mode !== 'flash') {
+      select.value = updated.thinking || mode;
+      select.dataset.previous = select.value;
+    }
+    if (updated.flash_mode !== undefined) window.webFlashMode = Boolean(updated.flash_mode);
     selectControls.settingsThinking.sync();
     updateThinkingTopButton();
   } catch (e) {
     select.value = previous;
+    window.webFlashMode = previousFlash;
     selectControls.settingsThinking.sync();
     updateThinkingTopButton();
     showError(e.message);
@@ -6383,6 +6404,7 @@ function enterHomeDraft(syncURL = true) {
   navigationPending = false;
   current = '';
   activeSession = null;
+  updateThinkingTopButton();
   syncBusyState();
   document.body.classList.remove('pi-readonly');
   $('message').readOnly = false;
@@ -7950,6 +7972,7 @@ function draw(session, scroll) {
   const prevId = current;
   stopReadAloud();
   activeSession = session;
+  updateThinkingTopButton();
   current = session.id;
   activeModelKey = '';
   unreadSessions.delete(session.id);
@@ -8110,6 +8133,7 @@ async function refreshTranscript() {
       const scroll = messages.scrollTop;
       const modelChanged = activeSession.model !== session.model;
       activeSession = session;
+      updateThinkingTopButton();
       $('title').textContent = session.name || tr('newChat');
       if (modelChanged) paintModels();
       drawTranscript(session, follow);
@@ -9043,6 +9067,8 @@ async function start() {
     $('settingsLanguage').value = settings.language || 'zh';
     $('settingsThinking').value = settings.thinking || 'auto';
     $('settingsThinking').dataset.previous = $('settingsThinking').value;
+    window.webFlashMode = Boolean(settings.flash_mode);
+    if (window.webFlashMode) $('settingsThinking').value = 'flash';
     $('piSessions').checked = Boolean(settings.pi_sessions);
     $('webAutostart').checked = Boolean(settings.web_autostart);
     $('piSessions').onchange = async () => {

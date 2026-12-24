@@ -21,6 +21,7 @@ import (
 
 	"github.com/iamcheyan/hoshi/internal/chat"
 	"github.com/iamcheyan/hoshi/internal/pimsg"
+	pisession "github.com/iamcheyan/hoshi/internal/session"
 	"github.com/iamcheyan/hoshi/internal/store"
 )
 
@@ -351,13 +352,62 @@ func TestPiSessionsReadOnlyAndDisabled(t *testing.T) {
 	for _, tc := range []struct {
 		method, path string
 		want         int
-	}{{"GET", "/api/sessions/pi-test", 404}, {"POST", "/api/sessions/pi-test/messages", 403}, {"POST", "/api/sessions/pi-test/voice", 403}, {"PATCH", "/api/sessions/pi-test", 403}, {"DELETE", "/api/sessions/pi-test", 403}} {
+	}{{"GET", "/api/sessions/pi-test", 404}, {"POST", "/api/sessions/pi-test/messages", 403}, {"POST", "/api/sessions/pi-test/voice", 403}, {"POST", "/api/sessions/pi-test/fork", 404}, {"PATCH", "/api/sessions/pi-test", 403}, {"DELETE", "/api/sessions/pi-test", 403}} {
 		r := httptest.NewRequest(tc.method, "http://127.0.0.1"+tc.path, nil)
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
 		if w.Code != tc.want {
 			t.Errorf("%s %s: got %d want %d", tc.method, tc.path, w.Code, tc.want)
 		}
+	}
+}
+
+func TestPiForkCreatesHoshiCopyWithoutChangingSource(t *testing.T) {
+	piDir := t.TempDir()
+	manager, err := pisession.Create(t.TempDir(), piDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.AppendMessage(pimsg.UserMessage("source prompt", nil, 1)); err != nil {
+		t.Fatal(err)
+	}
+	sourceBytes, err := os.ReadFile(manager.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sourceID := manager.Header().ID
+	history := store.Store{Root: t.TempDir(), PiDir: piDir, Enabled: true}
+	server := &Server{
+		History:           history,
+		PiSessionsEnabled: true,
+		LoadPiSession: func(id string) (store.Session, error) {
+			if id != sourceID {
+				return store.Session{}, os.ErrNotExist
+			}
+			session := store.PiSessionView(manager)
+			session.ExternalPi = true
+			return session, nil
+		},
+	}
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, "http://localhost/api/sessions/pi-"+sourceID+"/fork", nil)
+	server.Handler().ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("fork returned %d: %s", recorder.Code, recorder.Body.String())
+	}
+	var fork sessionView
+	if err := json.Unmarshal(recorder.Body.Bytes(), &fork); err != nil {
+		t.Fatal(err)
+	}
+	if fork.ID == "" || fork.ID == sourceID || !strings.Contains(fork.Name, "fork from Pi") {
+		t.Fatalf("unexpected Hoshi fork: %+v", fork)
+	}
+	afterBytes, err := os.ReadFile(manager.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(afterBytes) != string(sourceBytes) {
+		t.Fatal("fork modified the original Pi session")
 	}
 }
 
@@ -622,6 +672,66 @@ func TestWebChatThinkingSetting(t *testing.T) {
 	handler.ServeHTTP(invalid, bad)
 	if invalid.Code != http.StatusBadRequest || server.Thinking != chat.ThinkingOn {
 		t.Fatalf("invalid thinking update was accepted: code=%d active=%q", invalid.Code, server.Thinking)
+	}
+}
+
+func TestWebChatFlashModeIsHoshiOnlyAndPersisted(t *testing.T) {
+	var persisted bool
+	server := &Server{
+		Model:    "test-model",
+		Thinking: chat.ThinkingAuto,
+		UpdateFlashMode: func(enabled bool) error {
+			persisted = enabled
+			return nil
+		},
+	}
+	handler := server.Handler()
+	request := httptest.NewRequest(http.MethodPatch, "http://localhost/api/settings", strings.NewReader(`{"flash_mode":true}`))
+	request.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || !persisted || !server.FlashMode {
+		t.Fatalf("flash mode was not enabled and persisted: status=%d persisted=%t active=%t", response.Code, persisted, server.FlashMode)
+	}
+
+	prior := store.Turn{User: "earlier question", Assistant: "earlier answer", Status: "complete"}
+	session := store.Session{ID: "hoshi-session", Model: "test-model", Turns: []store.Turn{prior}}
+	_, flashRequest, _ := server.conversationRequest(session, "new question", nil)
+	if len(flashRequest.History) != 0 || flashRequest.Text != "new question" {
+		t.Fatalf("flash request included old context: history=%d text=%q", len(flashRequest.History), flashRequest.Text)
+	}
+	server.FlashMode = false
+	_, normalRequest, _ := server.conversationRequest(session, "follow-up", nil)
+	if len(normalRequest.History) != 1 {
+		t.Fatalf("normal request lost conversation history: %d", len(normalRequest.History))
+	}
+	server.FlashMode = true
+	manager, err := pisession.InMemory(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.AppendMessage(pimsg.UserMessage("existing Pi context", nil, 1)); err != nil {
+		t.Fatal(err)
+	}
+	piSession := store.Session{ID: "pi-session", Model: "test-model", Pi: manager}
+	_, piRequest, _ := server.conversationRequest(piSession, "Pi prompt", nil)
+	if len(piRequest.History) != 0 || len(piRequest.Context) == 0 {
+		t.Fatalf("flash mode altered Pi context: history=%d context=%d", len(piRequest.History), len(piRequest.Context))
+	}
+	hoshiPi, err := pisession.InMemory(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hoshiPi.AppendMessage(pimsg.UserMessage("previous Hoshi prompt", nil, 1)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hoshiPi.AppendCustom("hoshi:session", nil); err != nil {
+		t.Fatal(err)
+	}
+	hoshiPiSession := store.Session{ID: "hoshi-pi-session", Model: "test-model", Pi: hoshiPi}
+	_, hoshiPiRequest, piConversation := server.conversationRequest(hoshiPiSession, "fresh Hoshi prompt", nil)
+	if piConversation == nil || len(hoshiPiRequest.Context) != 0 || hoshiPiRequest.ProjectContext != nil {
+		t.Fatalf("flash mode retained Hoshi Pi-format context: conversation=%t context=%d project=%t", piConversation != nil, len(hoshiPiRequest.Context), hoshiPiRequest.ProjectContext != nil)
 	}
 }
 

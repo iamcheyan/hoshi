@@ -45,6 +45,7 @@ type Server struct {
 	ModelContextWindow           func(string) int
 	Language                     string
 	Thinking                     chat.Thinking
+	FlashMode                    bool
 	PiRunSettings                store.PiRunSettings
 	MaxOutput, MaxEdge, MaxBytes int
 	locks                        sync.Map
@@ -54,6 +55,7 @@ type Server struct {
 	LoadPiSession                func(string) (store.Session, error)
 	UpdatePiSessions             func(bool) error
 	UpdateThinking               func(chat.Thinking) error
+	UpdateFlashMode              func(bool) error
 	UpdateWebService             func(bool) error
 	RestartWebService            func() error
 	UpdateWebAutostart           func(bool) error
@@ -1143,6 +1145,7 @@ func (s *Server) conversationRequest(session store.Session, text string, images 
 	settings := store.MergePiRunSettings(s.PiRunSettings, store.LoadPiRunSettings(session.Cwd))
 	s.settingsMu.RLock()
 	thinking := s.Thinking
+	flashMode := s.FlashMode && (session.Pi == nil || store.IsHoshiPiSession(session.Pi))
 	s.settingsMu.RUnlock()
 	systemPrompt := s.System
 	if customPrompt := strings.TrimSpace(s.loadOrganization().Prompts[session.ID]); customPrompt != "" {
@@ -1156,7 +1159,7 @@ func (s *Server) conversationRequest(session store.Session, text string, images 
 	var conversation *store.PiConversation
 	if session.Pi != nil {
 		if store.IsHoshiPiSession(session.Pi) {
-			conversation = &store.PiConversation{Session: session.Pi, Backend: backend, Settings: settings}
+			conversation = &store.PiConversation{Session: session.Pi, Backend: backend, Settings: settings, Isolated: flashMode}
 			if contextWindow > 0 {
 				conversation.Window = contextWindow
 			} else if s.ModelContextWindow != nil {
@@ -1173,6 +1176,9 @@ func (s *Server) conversationRequest(session store.Session, text string, images 
 		}
 	} else {
 		for _, turn := range session.Turns {
+			if flashMode {
+				break
+			}
 			if (turn.Status == "complete" || turn.Status == "interrupted") && strings.TrimSpace(turn.User) != "" {
 				assistant := turn.Assistant
 				if turn.Status == "interrupted" && strings.TrimSpace(assistant) == "" {
@@ -1250,8 +1256,9 @@ func (s *Server) listModels(w http.ResponseWriter, r *http.Request) {
 func (s *Server) settings(w http.ResponseWriter, _ *http.Request) {
 	s.settingsMu.RLock()
 	thinking := s.Thinking
+	flashMode := s.FlashMode
 	s.settingsMu.RUnlock()
-	writeJSON(w, map[string]any{"language": s.Language, "model": s.Model, "provider": s.Provider, "thinking": thinking, "web_enabled": s.WebEnabled, "web_address": s.WebAddress, "web_autostart": s.WebAutostart, "pi_sessions": s.piEnabled(), "voice_available": s.voiceModeAvailable()})
+	writeJSON(w, map[string]any{"language": s.Language, "model": s.Model, "provider": s.Provider, "thinking": thinking, "flash_mode": flashMode, "web_enabled": s.WebEnabled, "web_address": s.WebAddress, "web_autostart": s.WebAutostart, "pi_sessions": s.piEnabled(), "voice_available": s.voiceModeAvailable()})
 }
 
 func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
@@ -1260,8 +1267,9 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 		WebEnabled   *bool          `json:"web_enabled"`
 		WebAutostart *bool          `json:"web_autostart"`
 		Thinking     *chat.Thinking `json:"thinking"`
+		FlashMode    *bool          `json:"flash_mode"`
 	}
-	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req) != nil || req.PiSessions == nil && req.WebEnabled == nil && req.WebAutostart == nil && req.Thinking == nil {
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req) != nil || req.PiSessions == nil && req.WebEnabled == nil && req.WebAutostart == nil && req.Thinking == nil && req.FlashMode == nil {
 		writeError(w, 400, "Invalid settings update")
 		return
 	}
@@ -1319,6 +1327,18 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 		s.Thinking = *req.Thinking
 		s.settingsMu.Unlock()
 		result["thinking"] = *req.Thinking
+	}
+	if req.FlashMode != nil {
+		if s.UpdateFlashMode != nil {
+			if err := s.UpdateFlashMode(*req.FlashMode); err != nil {
+				writeError(w, 500, "Could not save flash mode")
+				return
+			}
+		}
+		s.settingsMu.Lock()
+		s.FlashMode = *req.FlashMode
+		s.settingsMu.Unlock()
+		result["flash_mode"] = *req.FlashMode
 	}
 	writeJSON(w, result)
 }
