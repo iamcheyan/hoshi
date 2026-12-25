@@ -32,9 +32,6 @@ Press Enter to steer after the current assistant response and tool batch, or Alt
 
 Confirmations are ordinary transcript rows, not modal dialogs. State the action and its consequence before accepting input. `y` explicitly approves; `n`, Enter, Escape, Ctrl+C, or Ctrl+D cancels. For destructive or security-sensitive actions, default to cancel and do not make approval persist beyond the operation.
 
-## Plugins
-
-The plugin flow first shows each plugin's purpose and installed/enabled state. Selecting a plugin opens its specific actions (install and enable, enable, disable, remove, or return) as another inline list. Explain that plugins run with the current user's permissions where relevant. Ask for an inline confirmation before downloading/enabling or removing a plugin; installing a package must not silently activate it unless the user explicitly chose “install and enable.” Update and retain the visible status after the operation.
 
 ## Tab host
 

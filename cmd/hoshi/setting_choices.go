@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/iamcheyan/hoshi/internal/chat"
+	pisession "github.com/iamcheyan/hoshi/internal/session"
 	"github.com/iamcheyan/hoshi/internal/store"
 	"github.com/iamcheyan/hoshi/internal/terminal"
 	"github.com/iamcheyan/hoshi/internal/theme"
@@ -30,6 +31,40 @@ func (a *app) tabBarModeLabel() string {
 	}
 }
 
+func (a *app) modelConfigSourceLabel() string {
+	switch pisession.ModelsConfigSource() {
+	case pisession.ModelsSourcePi:
+		return "Pi agent"
+	default:
+		return "Hoshi"
+	}
+}
+
+func (a *app) rememberedSettingInitial(command string, values []string, fallback int) int {
+	prefs, err := a.prefs.RuntimePreferences()
+	if err != nil {
+		return fallback
+	}
+	if index := slices.Index(values, prefs.LastSettingChoices[command]); index >= 0 {
+		return index
+	}
+	return fallback
+}
+
+func (a *app) rememberSettingChoice(command, value string) {
+	_, _, values, _ := a.settingOptions(command)
+	if !slices.Contains(values, value) {
+		return
+	}
+	a.problem(a.prefs.UpdateRuntimePreferences(func(p *store.RuntimePreferences) error {
+		if p.LastSettingChoices == nil {
+			p.LastSettingChoices = make(map[string]string)
+		}
+		p.LastSettingChoices[command] = value
+		return nil
+	}))
+}
+
 // settingsChoices stores the command to run in each choice's Search field.
 func (a *app) settingsChoices() []terminal.Choice {
 	model := a.effectiveModel()
@@ -46,12 +81,9 @@ func (a *app) settingsChoices() []terminal.Choice {
 		{Search: "/thinking", Label: a.tr("推理模式", "Thinking", "推論モード"), Right: string(thinking)},
 		{Search: "/harness", Label: a.tr("工具权限", "Tool permissions", "ツール権限"), Right: a.harnessMode()},
 		{Search: "/style", Label: a.tr("回答风格", "Response style", "回答スタイル"), Right: a.styleLabel(a.cfg.Style)},
-		{Search: "/plugins", Label: a.tr("插件", "Plugins", "プラグイン")},
+		{Search: "/config-source", Label: a.tr("模型配置来源", "Model configuration source", "モデル設定のソース"), Right: a.modelConfigSourceLabel()},
 		{Search: "/web", Label: a.tr("本地网页聊天", "Local web chat", "ローカル Web チャット"), Right: a.onOff(webServiceRunning(a.cfg))},
 		{Search: "/config", Label: a.tr("查看配置", "View configuration", "設定内容を表示")},
-	}
-	if pluginIsInstalled("xerj") {
-		items = append(items, terminal.Choice{Search: "/xerj", Label: "XERJ", Right: a.xerjModeLabel()})
 	}
 	descriptions := make(map[string]string)
 	for _, entry := range a.slashCommands() {
@@ -114,6 +146,14 @@ func (a *app) settingOptions(command string) (title string, labels, values []str
 			"full · " + a.tr("完整工具权限", "Full tool access", "すべてのツール権限"),
 		}
 		initial = slices.Index(values, current)
+	case "/config-source":
+		title = a.tr("模型配置来源", "Model configuration source", "モデル設定のソース")
+		values = []string{pisession.ModelsSourcePi, pisession.ModelsSourceHoshi}
+		labels = []string{
+			a.tr("Pi agent · 使用 ~/.pi/agent/models.json", "Pi agent · use ~/.pi/agent/models.json", "Pi agent · ~/.pi/agent/models.json を使用"),
+			a.tr("Hoshi · 使用 ~/.config/hoshi/models.json", "Hoshi · use ~/.config/hoshi/models.json", "Hoshi · ~/.config/hoshi/models.json を使用"),
+		}
+		initial = slices.Index(values, pisession.ModelsConfigSource())
 	case "/web":
 		title = a.webServiceStatus()
 		values = []string{"start", "stop", "restart", "status"}
@@ -137,21 +177,6 @@ func (a *app) settingOptions(command string) (title string, labels, values []str
 			"detailed · " + a.tr("详细（展开原理、边界与示例）", "Detailed (reasoning, edge cases & examples)", "詳細（理由・境界条件・具体例を展開）"),
 		}
 		initial = slices.Index(values, current)
-	case "/index":
-		title = a.tr("工作区检索 · 帮模型查找项目文件中的相关片段", "Workspace search · finds relevant passages in project files", "ワークスペース検索 · プロジェクト内の関連箇所を探す")
-		values = []string{"status", "enable"}
-		labels = []string{a.tr("查看状态", "View status", "状態を見る"), a.tr("开启工作区检索", "Enable workspace search", "ワークスペース検索を有効にする")}
-		if a.cfg.Index.Enabled {
-			values = []string{"status", "build", "clear", "disable"}
-			labels = []string{
-				labels[0],
-				a.tr("建立或刷新索引", "Build or refresh the index", "索引を作成・更新"),
-				a.tr("清除当前项目索引", "Clear this project’s index", "このプロジェクトの索引を削除"),
-				a.tr("关闭工作区检索", "Disable workspace search", "ワークスペース検索を無効にする"),
-			}
-		} else if a.cfg.Index.Endpoint == "" {
-			labels[1] = a.tr("开启本机检索（首次下载约 38 MB）", "Enable local search (first download about 38 MB)", "ローカル検索を有効にする（初回約 38 MB）")
-		}
 	case "/theme":
 		current := theme.Current().Name
 		title = a.tr("配色主题", "Color theme", "カラーテーマ") + " · " + current
@@ -161,6 +186,9 @@ func (a *app) settingOptions(command string) (title string, labels, values []str
 			labels[i] = fmt.Sprintf("%s · %s", name, a.themeLabel(name))
 		}
 		initial = slices.Index(values, current)
+	}
+	if len(values) > 0 {
+		initial = a.rememberedSettingInitial(command, values, initial)
 	}
 	return title, labels, values, initial
 }

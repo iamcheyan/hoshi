@@ -22,6 +22,7 @@ import (
 
 	"github.com/iamcheyan/hoshi/internal/chat"
 	"github.com/iamcheyan/hoshi/internal/images"
+	pisession "github.com/iamcheyan/hoshi/internal/session"
 	"github.com/iamcheyan/hoshi/internal/startupdiag"
 	"github.com/iamcheyan/hoshi/internal/store"
 	"github.com/iamcheyan/hoshi/internal/terminal"
@@ -41,14 +42,14 @@ func run(args []string, in *os.File, out, stderr io.Writer) (exitCode int) {
 	if len(args) > 0 && args[0] == webServiceCommand {
 		return runInternalWebService(args[1:], out, stderr)
 	}
+	if len(args) > 0 && args[0] == webServiceAutostartCommand {
+		return runInternalWebServiceAutostart(args[1:], out, stderr)
+	}
 	if len(args) > 0 && args[0] == "auth" {
 		return runAuthWithInput(args[1:], in, out, stderr)
 	}
 	if len(args) > 0 && args[0] == "mcp" {
 		return runMCP(args[1:], out, stderr)
-	}
-	if len(args) > 0 && args[0] == "plugins" {
-		return runPlugins(args[1:], out, stderr)
 	}
 	if len(args) > 0 && args[0] == "update" {
 		if len(args) != 1 {
@@ -171,12 +172,36 @@ func run(args []string, in *os.File, out, stderr io.Writer) (exitCode int) {
 	}
 	prefix, id, qualified := strings.Cut(strings.TrimSpace(opt.Model), "/")
 	bedrockModel := qualified && (strings.EqualFold(prefix, "amazon-bedrock") || strings.EqualFold(prefix, "bedrock"))
+	var selectedPiProvider string
 	if bedrockModel {
 		if strings.TrimSpace(id) == "" || (opt.Provider != "" && opt.Provider != "bedrock") || opt.Endpoint != "" {
 			fmt.Fprintln(stderr, "Bedrock model requires a nonempty ID, --provider bedrock or no provider flag, and no --endpoint")
 			return 2
 		}
 		opt.Provider, opt.Model = "bedrock", strings.TrimSpace(id)
+	} else if opt.Endpoint == "" {
+		if models, loadErr := chat.LoadPiModels(); loadErr == nil {
+			if qualified && strings.TrimSpace(id) != "" && (opt.Provider == "" || strings.EqualFold(opt.Provider, prefix)) {
+				for _, m := range models {
+					if strings.EqualFold(m.Provider, prefix) && m.ID == strings.TrimSpace(id) {
+						selectedPiProvider = m.Provider
+						opt.Provider, opt.Model = "openai", m.ID
+						break
+					}
+				}
+			} else if opt.Provider != "" && opt.Provider != "bedrock" && opt.Provider != "openai" && opt.Provider != chat.NPUProvider && opt.Provider != chat.CodexProvider && opt.Provider != chat.XAIProvider {
+				for _, m := range models {
+					if strings.EqualFold(m.Provider, opt.Provider) && (opt.Model == "" || m.ID == strings.TrimSpace(opt.Model)) {
+						selectedPiProvider = m.Provider
+						opt.Provider = "openai"
+						if opt.Model == "" {
+							opt.Model = m.ID
+						}
+						break
+					}
+				}
+			}
+		}
 	}
 	phase = time.Now()
 	cfg, err := store.Load(opt)
@@ -184,6 +209,9 @@ func run(args []string, in *os.File, out, stderr io.Writer) (exitCode int) {
 	if err != nil {
 		fmt.Fprintln(stderr, clean(err.Error()))
 		return 1
+	}
+	if selectedPiProvider != "" {
+		cfg.PiProvider = selectedPiProvider
 	}
 	if startup.sessionDir != "" && !startup.noSession {
 		phase = time.Now()
@@ -341,7 +369,6 @@ func run(args []string, in *os.File, out, stderr io.Writer) (exitCode int) {
 	if noFullscreen {
 		cfg.Fullscreen = false
 	}
-	applyPluginAvailability(&cfg)
 	var backend chat.Backend
 	if opt.Endpoint == "" && cfg.Provider == "openai" {
 		models, loadErr := chat.LoadPiModels()
@@ -738,7 +765,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) (exitCode int) {
 	a.editor.BusyRestore = a.restoreQueuedParts
 	a.editor.BusyPaste = a.paste
 	a.editor.BusyError = a.problem
-	a.editor.Placeholder = a.tr("输入问题或描述任务 ↵", "Ask a question or describe a task ↵", "質問またはタスクを入力 ↵")
+	a.editor.Placeholder = ""
 	a.editor.BusyPlaceholder = a.tr("正在生成 · Enter 插话 · Alt+Enter 后续 · Ctrl+C 清除草稿或中断", "Generating · Enter to steer · Alt+Enter for follow-up · Ctrl+C clears draft or interrupts", "生成中 · Enter で指示 · Alt+Enter でフォローアップ · Ctrl+C で下書き消去または中断")
 	a.editor.ImageLabel = func(img chat.Image) string {
 		name := img.Name
@@ -941,8 +968,6 @@ type app struct {
 	literalInput     bool
 	branch           string
 	branchAt         time.Time
-	indexMu          sync.Mutex
-	index            *codeIndex
 	mcpMu            sync.Mutex
 	mcp              *mcpManager
 	mcpKey           string
@@ -1166,17 +1191,6 @@ func (a *app) isLocalModel() bool {
 	host := strings.ToLower(u.Hostname())
 	ip := net.ParseIP(host)
 	return host == "localhost" || strings.HasSuffix(host, ".local") || ip.IsLoopback() || ip.IsPrivate()
-}
-
-func (a *app) xerjEnabled() bool {
-	if !a.cfg.Index.Enabled || a.cfg.Style == store.StyleChatOnly {
-		return false
-	}
-	if a.cfg.Index.Endpoint != "" {
-		return true
-	} // External embedding endpoints are not local XERJ.
-	_, err := pluginManager().PackagePath("xerj")
-	return err == nil
 }
 
 func (a *app) styleLabel(mode string) string {
@@ -1427,7 +1441,7 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	}
 	cachedInline := a.draftInline
 	a.draftInline = nil
-	var text, searchText strings.Builder
+	var text strings.Builder
 	var imgs []chat.Image
 	var pending []terminal.Part
 	hasPaste, hasFile := false, false
@@ -1438,13 +1452,11 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		} else if p.Paste != nil {
 			hasPaste = true
 			text.WriteString(*p.Paste)
-			searchText.WriteString(*p.Paste)
 		} else if p.File != nil {
 			hasPaste, hasFile = true, true
 			fmt.Fprintf(&text, "\n<file path=%q>\n%s\n</file>\n", p.File.Name, p.File.Text)
 		} else {
 			text.WriteString(p.Text)
-			searchText.WriteString(p.Text)
 		}
 	}
 	msg := text.String()
@@ -1582,8 +1594,14 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	}()
 	var history []chat.Pair
 	for _, t := range a.session.Turns[min(max(a.session.ContextStart, 0), len(a.session.Turns)):] {
-		if (t.Status == "complete" || t.Status == "interrupted") && strings.TrimSpace(t.User) != "" && strings.TrimSpace(t.Assistant) != "" {
-			history = append(history, chat.Pair{User: t.User, Assistant: t.Assistant})
+		if (t.Status == "complete" || t.Status == "interrupted") && strings.TrimSpace(t.User) != "" {
+			assistant := t.Assistant
+			if t.Status == "interrupted" && strings.TrimSpace(assistant) == "" {
+				assistant = chat.InterruptedAssistantContext
+			}
+			if strings.TrimSpace(assistant) != "" {
+				history = append(history, chat.Pair{User: t.User, Assistant: assistant})
+			}
 		}
 	}
 	thinking := a.cfg.Thinking
@@ -1596,7 +1614,7 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	// Associate the completed turn with the model in use when it started,
 	// rather than a later selection made while the request is running.
 	turnModel := a.effectiveModel()
-	req := chat.Request{Model: a.session.Model, Text: msg, System: a.cfg.System, History: history, Images: imgs, BlockImages: a.cfg.PiRun.BlockImages() || a.textOnly(), ImageUnsupported: a.textOnly(), Thinking: thinking, Retry: a.cfg.PiRun.RetryPolicy(), PreserveStream: a.markdown == nil}
+	req := chat.Request{Model: a.session.Model, SessionID: a.session.ID, Text: msg, System: a.cfg.System, History: history, Images: imgs, BlockImages: a.cfg.PiRun.BlockImages() || a.textOnly(), ImageUnsupported: a.textOnly(), Thinking: thinking, Retry: a.cfg.PiRun.RetryPolicy(), PreserveStream: a.markdown == nil}
 	if localModel {
 		req.MaxOutput = maxOutput
 	}
@@ -1649,7 +1667,7 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	if backend, ok := a.backend.(toolCapable); ok && backend.SupportsTools() && a.toolsEnabled() && !plainGreeting {
 		const defaultMaxToolRounds = 64
 		req.MaxToolRounds = defaultMaxToolRounds
-		rag, web := a.ragAvailable(), a.webSearchAvailable()
+		web := a.webSearchAvailable()
 		fullMode := a.cfg.Harness == store.HarnessFull
 		req.Tools = slices.Clone(workspaceTools)
 		if a.cfg.PiDefaultToolsSet {
@@ -1664,9 +1682,6 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		if len(childTools) == 0 {
 			req.Tools = slices.DeleteFunc(req.Tools, func(tool chat.ToolDefinition) bool { return tool.Name == subagentTool.Name })
 		}
-		if rag {
-			req.Tools = append(req.Tools, semanticSearchTool)
-		}
 		if web {
 			req.Tools = append(req.Tools, webSearchTool)
 		}
@@ -1678,7 +1693,7 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		if localModel {
 			topLevelLimit = 0
 		}
-		req.System = workspaceSystemPromptWithMode(req.System, toolNames, rag, web, a.cfg.ReadOutside, fullMode, projectBudget, topLevelLimit)
+		req.System = workspaceSystemPromptWithMode(req.System, toolNames, false, web, a.cfg.ReadOutside, fullMode, projectBudget, topLevelLimit)
 		if fullMode && !a.cfg.PiDefaultToolsSet {
 			req.System = appendSystemInstruction(req.System, "Full harness is enabled. You may use write, edit, and shell when needed to fulfill the user's request.")
 		}
@@ -1727,16 +1742,6 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	if a.session.Cwd == "" {
 		a.session.Cwd = a.cwd()
 	}
-	// Do not treat code inside an explicitly attached file as a search query.
-	// The file remains intact in req.Text; only the user's surrounding question
-	// determines whether the optional workspace index should also be searched.
-	indexQuery := msg
-	if hasFile {
-		indexQuery = searchText.String()
-	}
-	// The first search may build the project index. It runs as a background job,
-	// so an interrupted turn keeps the work instead of throwing it away.
-	a.prependWorkspaceIndex(ctx, &req, indexQuery)
 	if a.session.Pi != nil {
 		if err := a.compactPiIfNeeded(ctx, conversation, req); err != nil {
 			cancel()
@@ -2118,21 +2123,7 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 			streamed, assistantMarked = false, false
 			if a.markdown != nil && !busyBrowsing && a.chatWindow == nil {
 				label := formatToolCallSummary(call) + "…"
-				xerj := false
-				switch call.Name {
-				case semanticSearchTool.Name:
-					xerj = true
-					if a.needsWorkspaceIndex() {
-						label = a.tr("XERJ · 正在创建项目索引…", "XERJ · creating the project index…", "XERJ · プロジェクト索引を作成中…")
-					} else {
-						label = a.tr("XERJ · 正在检索项目…", "XERJ · searching the project…", "XERJ · プロジェクトを検索中…")
-					}
-				}
-				if xerj {
-					setSpinner(preview.showXerjSpinner(label))
-				} else {
-					setSpinner(preview.showSpinner(label))
-				}
+				setSpinner(preview.showSpinner(label))
 			}
 		}
 		req.OnToolResult = func(call chat.ToolCall, elapsed time.Duration, out chat.ToolOutput, err error) {
@@ -2389,7 +2380,7 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		} else if a.cfg.History {
 			a.problem(a.prefs.SaveModel(a.session.Model))
 		}
-	} else if status == "interrupted" && answerShown {
+	} else if status == "interrupted" {
 		a.draft = nil
 	} else {
 		a.draft = parts
@@ -2538,6 +2529,8 @@ func (a *app) browsePiSession(session store.Session) {
 		defer func() { a.editor.BrowserPolicy = nil }()
 	}
 	previous := a.session
+	a.editor.ResetReadOnlyDraft()
+	defer a.editor.ResetReadOnlyDraft()
 	a.session = session
 	for a.session.ExternalPi {
 		if !a.browseExternalPi() {
@@ -2553,17 +2546,16 @@ func (a *app) browsePiSession(session store.Session) {
 // Only external Pi readers follow changes; a busy Hoshi session is a snapshot.
 func (a *app) browseExternalPi() bool {
 	a.editor.LiveTranscript = a.session.ExternalPi
-	a.editor.ReadOnlyComposer = a.tr("只读，无法修改 Pi 会话 · Space 菜单选择 fork", "Read-only: cannot modify Pi session · Space menu to fork", "読み取り専用：Pi セッションは変更できません · Space メニューから fork")
+	a.editor.ReadOnlyComposer = a.tr("只读 · fork 后可修改", "Read-only · fork to edit", "読み取り専用 · fork して編集")
 	if !a.session.ExternalPi {
-		a.editor.ReadOnlyComposer = a.snapshotNotice()
+		a.editor.ReadOnlyComposer = a.tr("只读快照 · fork 后可修改", "Read-only snapshot · fork to edit", "読み取り専用スナップショット · fork して編集")
 	}
 	a.editor.ReaderCommand = ""
 	err := a.editor.BrowseTranscript(func(width int) string {
-		if !a.session.ExternalPi {
-			return a.snapshotNotice() + "\n\n" + a.browseTranscript(width)
+		if a.session.ExternalPi {
+			a.refreshExternalPi()
 		}
-		a.refreshExternalPi()
-		return a.tr("Pi 会话只读 · Space 菜单 fork · q 或 Ctrl+D 退出\n\n", "Pi session read-only · Space menu to fork · q or Ctrl+D to quit\n\n", "Pi セッションは読み取り専用 · Space メニューから fork · q または Ctrl+D で終了\n\n") + a.browseTranscript(width)
+		return a.browseTranscript(width)
 	})
 	a.editor.LiveTranscript = tabEnabled()
 	a.editor.ReadOnlyComposer = ""
@@ -2954,7 +2946,7 @@ func externalPiCommandAllowed(command string) bool {
 		"/model", "/eco", "/set", "/clean", "/fullscreen", "/session", "/settings", "/history", "/search", "/tabbar", "/scrollbar",
 		"/clear", "/changes", "/show", "/tokens", "/export", "/lang",
 		"/think", "/theme", "/harness", "/style", "/config", "/", "/help",
-		"/rename", "/delete", "/index", "/xerj", "/plugins", "/web", "/reload",
+		"/rename", "/delete", "/web", "/reload",
 		"/mcp", "/login", "/update", "/queue":
 		return true
 	}
@@ -3000,7 +2992,7 @@ func (a *app) command(msg string) bool {
 		captureFeedback := blocked
 		if !captureFeedback {
 			switch command {
-			case "/model", "/eco", "/set", "/think", "/style", "/harness", "/theme", "/tabbar", "/scrollbar", "/lang", "/clean", "/fullscreen", "/web", "/queue", "/reload", "/name", "/export", "/image", "/index":
+			case "/model", "/eco", "/set", "/think", "/style", "/harness", "/theme", "/tabbar", "/scrollbar", "/lang", "/clean", "/fullscreen", "/web", "/queue", "/reload", "/name", "/export", "/image":
 				captureFeedback = true
 			}
 		}
@@ -3050,6 +3042,9 @@ func (a *app) command(msg string) bool {
 		if !ok {
 			return true
 		}
+	}
+	if len(args) == 1 {
+		a.rememberSettingChoice(command, args[0])
 	}
 	switch command {
 	case "/mcp":
@@ -3204,7 +3199,22 @@ func (a *app) command(msg string) bool {
 		if err := a.prefs.UpdateRuntimePreferences(func(p *store.RuntimePreferences) error { p.RelativeNumber = &enabled; return nil }); err != nil {
 			a.problem(err)
 		}
+		if tabEnabled() {
+			if err := sendTabEvent(tabEvent{Action: "relative-number", Status: map[bool]string{true: "on", false: "off"}[enabled]}); err != nil {
+				a.problem(err)
+			}
+		}
 		a.line(a.tr("相对行号：", "Relative line numbers: ", "相対行番号：") + a.onOff(enabled))
+	case "/config-source":
+		if len(args) != 1 || (args[0] != pisession.ModelsSourcePi && args[0] != pisession.ModelsSourceHoshi) {
+			a.line(a.tr("用法：/config-source [pi|hoshi]", "Usage: /config-source [pi|hoshi]", "使い方：/config-source [pi|hoshi]"))
+			break
+		}
+		if err := pisession.SetModelsConfigSource(args[0]); err != nil {
+			a.problem(err)
+			break
+		}
+		a.line(a.tr("模型配置来源已切换为 "+args[0]+"；重启 Hoshi 后生效。", "Model configuration source changed to "+args[0]+"; restart Hoshi to apply it.", "モデル設定のソースを "+args[0]+" に変更しました。Hoshi を再起動すると反映されます。"))
 	case "/settings":
 		if len(args) != 0 {
 			bad()
@@ -3316,10 +3326,6 @@ func (a *app) command(msg string) bool {
 			break
 		}
 		if !ok {
-			break
-		}
-		if s.ExternalPi {
-			a.problem(errors.New("external Pi sessions are read-only"))
 			break
 		}
 		if a.editor != nil && !a.confirm(a.tr("删除会话 ", "Delete session ", "会話を削除 ")+s.Name+" ("+s.ID+")?", a.tr("删除", "Delete", "削除")) {
@@ -3510,55 +3516,6 @@ func (a *app) command(msg string) bool {
 			break
 		}
 		a.showStyle()
-	case "/index":
-		if len(args) == 0 || len(args) == 1 && args[0] == "status" {
-			a.showIndex()
-			break
-		}
-		if len(args) != 1 {
-			a.line(a.tr("用法：/index [enable|disable|status|build|clear]", "Usage: /index [enable|disable|status|build|clear]", "使い方：/index [enable|disable|status|build|clear]"))
-			break
-		}
-		switch args[0] {
-		case "enable", "disable":
-			a.setIndexEnabled(args[0] == "enable")
-		case "build", "refresh":
-			interrupt, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-			ctx, cancel := context.WithTimeout(interrupt, 10*time.Minute)
-			err := a.buildIndex(ctx)
-			cancel()
-			interrupted := interrupt.Err() != nil
-			stop()
-			if interrupted && err != nil {
-				a.line(a.tr("已取消索引构建。", "Index build cancelled.", "インデックスの構築をキャンセルしました。"))
-			} else {
-				a.problem(err)
-			}
-		case "clear":
-			if err := a.clearSemanticIndex(); err != nil {
-				a.problem(err)
-				break
-			}
-			a.line(a.tr("语义索引已清除。", "Semantic index cleared.", "セマンティックインデックスを削除しました。"))
-		default:
-			bad()
-		}
-	case "/xerj":
-		if !pluginIsInstalled("xerj") {
-			a.problem(errors.New("install the XERJ plugin first with /plugins"))
-			break
-		}
-		if len(args) != 0 || a.editor == nil || !a.interactive {
-			bad()
-			break
-		}
-		a.xerjSettings()
-	case "/plugins":
-		if len(args) != 0 {
-			bad()
-			break
-		}
-		a.pluginSettings()
 	case "/update":
 		if len(args) != 0 {
 			a.line(a.tr("用法：/update", "Usage: /update", "使い方：/update"))

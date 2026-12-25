@@ -6,6 +6,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/iamcheyan/hoshi/internal/chat"
+	pisession "github.com/iamcheyan/hoshi/internal/session"
 )
 
 type infoRow struct{ label, value string }
@@ -56,6 +57,7 @@ func (a *app) showConfig() {
 	model := []infoRow{
 		{tr("模型", "Model", "モデル"), a.effectiveModel()},
 		{tr("供应商", "Provider", "プロバイダー"), a.cfg.Provider},
+		{tr("配置来源", "Configuration source", "設定ソース"), pisession.ModelsConfigSource()},
 		{tr("推理", "Thinking", "思考"), string(thinking)},
 	}
 	switch a.cfg.Provider {
@@ -70,13 +72,11 @@ func (a *app) showConfig() {
 	a.info(tr("聊天设置", "Chat settings", "チャット設定"),
 		infoRow{tr("回答风格", "Response style", "回答スタイル"), a.styleLabel(a.cfg.Style)},
 		infoRow{tr("工作区工具", "Workspace tools", "作業ツール"), a.onOff(a.toolsEnabled())},
-		infoRow{tr("XERJ", "XERJ", "XERJ"), a.xerjModeLabel()},
 		infoRow{tr("会话记录", "History", "履歴"), a.onOff(a.cfg.History)},
 		infoRow{tr("保存图片", "Save images", "画像を保存"), a.onOff(a.cfg.SaveImages)},
 		infoRow{tr("界面语言", "Language", "言語"), a.lang},
 		infoRow{tr("Vim 会话浏览", "Vim conversation browsing", "Vim 会話閲覧"), a.onOff(a.cfg.VimMode)},
 	)
-	a.showIndex()
 	a.showSearch()
 }
 
