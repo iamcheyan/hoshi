@@ -71,9 +71,8 @@ type chatEntry struct {
 	styledValid               bool
 	promptColor, messageColor string
 	styledText                string
-	wrappedWidth              int
 	wrappedTheme              string
-	wrappedRows               []string
+	wrapCache                 map[int][]string
 }
 
 func (e *chatEntry) isBlankText() bool {
@@ -90,12 +89,16 @@ func (e *chatEntry) isBlankText() bool {
 func (e *chatEntry) wrapped(width int) []string {
 	if e.render != nil {
 		themeKey := theme.Current().Name
-		if e.wrappedRows == nil || e.wrappedWidth != width || e.wrappedTheme != themeKey {
-			e.wrappedRows = e.render(width)
-			e.wrappedWidth = width
+		if e.wrappedTheme != themeKey {
+			e.wrapCache = nil
 			e.wrappedTheme = themeKey
 		}
-		return e.wrappedRows
+		if rows, ok := e.wrapCache[width]; ok {
+			return rows
+		}
+		rows := e.render(width)
+		e.cacheWrap(width, rows)
+		return rows
 	}
 	text := e.text
 	if e.user {
@@ -117,15 +120,27 @@ func (e *chatEntry) wrapped(width int) []string {
 			}
 			e.styledValid = true
 			e.promptColor, e.messageColor = pal.Prompt, pal.UserMessage
-			e.wrappedRows = nil
+			e.wrapCache = nil
 		}
 		text = e.styledText
 	}
-	if e.wrappedRows == nil || e.wrappedWidth != width {
-		e.wrappedRows = wrapTranscriptText(text, width)
-		e.wrappedWidth = width
+	if rows, ok := e.wrapCache[width]; ok {
+		return rows
 	}
-	return e.wrappedRows
+	rows := wrapTranscriptText(text, width)
+	e.cacheWrap(width, rows)
+	return rows
+}
+
+func (e *chatEntry) cacheWrap(width int, rows []string) {
+	// Bound memory across resizes while retaining all normal gutter probes.
+	if len(e.wrapCache) >= 8 {
+		e.wrapCache = nil
+	}
+	if e.wrapCache == nil {
+		e.wrapCache = make(map[int][]string)
+	}
+	e.wrapCache[width] = rows
 }
 
 type toolGroup struct {
@@ -1579,21 +1594,20 @@ func (v *ChatWindow) Batch(update func()) {
 // chromeLocked computes the body content width and optional chrome matching
 // the transcript reader so switching between Normal and Insert mode keeps the
 // gutter, scrollbar and line wrapping stationary.
-func (v *ChatWindow) chromeLocked(width, bodyHeight int) (contentWidth, gutterWidth int, scrollbar bool) {
+func (v *ChatWindow) chromeLocked(width, _ int) (contentWidth, gutterWidth int, scrollbar bool) {
 	contentWidth = width
-	if v.RelativeLineNumbers != nil && v.RelativeLineNumbers() && width >= 20 {
-		screenHeight := bodyHeight
-		if v.ScreenHeight != nil {
-			if h := v.ScreenHeight(); h > 0 {
-				screenHeight = h
-			}
-		}
-		gutterWidth = relativeGutterWidth(screenHeight)
-		contentWidth -= gutterWidth
-	}
 	if v.ShowScrollbar && width >= 8 {
 		scrollbar = true
 		contentWidth--
+	}
+	if v.RelativeLineNumbers != nil && v.RelativeLineNumbers() && width >= 20 {
+		contentWidth, gutterWidth = relativeContentWidth(contentWidth, func(w int) int {
+			rows := append(v.documentRowsLocked(w), v.liveRowsLocked(w)...)
+			for len(rows) > 1 && rows[len(rows)-1] == "" {
+				rows = rows[:len(rows)-1]
+			}
+			return max(1, len(rows))
+		})
 	}
 	return max(1, contentWidth), gutterWidth, scrollbar
 }
@@ -1615,6 +1629,11 @@ func (v *ChatWindow) paintLocked() error {
 	contentWidth, gutterWidth, showScrollbar := v.chromeLocked(width, height)
 	document := v.documentRowsLocked(contentWidth)
 	document = append(document, v.liveRowsLocked(contentWidth)...)
+	if gutterWidth > 0 {
+		for len(document) > 1 && document[len(document)-1] == "" {
+			document = document[:len(document)-1]
+		}
+	}
 	v.offset = min(v.offset, max(0, len(document)-height))
 	end := len(document) - v.offset
 	start := max(0, end-height)
@@ -1640,6 +1659,9 @@ func (v *ChatWindow) paintLocked() error {
 		for i := 0; i < populated; i++ {
 			gutter := renderRelativeLineNumber(start+i, cursorRow, gutterWidth, v.Color)
 			rows[i] = gutter + rows[i]
+		}
+		for i := populated; i < height; i++ {
+			rows[i] = renderLineNumberMarker("~", gutterWidth, v.Color)
 		}
 	}
 	if v.CornerBadges != nil && !v.selecting {
@@ -1675,10 +1697,11 @@ func (v *ChatWindow) paintLocked() error {
 	for i, row := range rows {
 		if v.lastTop != top || v.lastWidth != width || len(v.previous) != height || v.previous[i] != row {
 			fmt.Fprintf(&frame, "\x1b[%d;1H\x1b[0m%s", top+i, themeBackgroundSeq())
+			fg, bg := documentColors(theme.Current(), true)
 			if fullWidthRow {
-				writeVisibleRow(&frame, row, width, themeBackgroundSeq())
+				writeVisibleRow(&frame, row, width, fg, bg)
 			} else {
-				writeVisibleRow(&frame, ansi.Truncate(row, width-1, ""), width, themeBackgroundSeq())
+				writeVisibleRow(&frame, ansi.Truncate(row, width-1, ""), width, fg, bg)
 			}
 		}
 	}

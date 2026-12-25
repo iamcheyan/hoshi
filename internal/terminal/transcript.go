@@ -429,6 +429,9 @@ func (e *Editor) browseTranscriptUntil(fd int, pause <-chan BusyPause, stop <-ch
 	}
 	viewState = &v
 	var width, previousTop int
+	var gutterRows map[int][]string
+	var gutterSource *string
+	var gutterSourceWidth int
 	var previous []string
 	var scrollbarActive, scrollbarDragging bool
 	var scrollbarGrab int
@@ -439,6 +442,10 @@ func (e *Editor) browseTranscriptUntil(fd int, pause <-chan BusyPause, stop <-ch
 	var pendingMotion string
 	readOnlyComposer := stop == nil && resizeComposer == nil && e.ReadOnlyComposer != ""
 	composerFocused := false
+	previousComposerFocused := false
+	composer := e.readOnlyDraft
+	defer func() { e.readOnlyDraft = composer }()
+	preferredColumn := -1
 	if e.InAltScreen && e.activeScreen != nil {
 		if err := e.activeScreen.clearPopup(); err != nil {
 			return err
@@ -488,13 +495,15 @@ redraw:
 			}
 			bodyRows = max(1, bodyRows)
 		}
-		visible := bodyRows
-		if readOnlyComposer && visible > 1 {
-			visible--
+		composerRows, composerRow, composerCol := layout(prompt, composer.cells, composer.pos, max(1, w), nil)
+		composerHeight := 0
+		if readOnlyComposer && bodyRows > 1 {
+			composerHeight = min(len(composerRows), 6, bodyRows-1)
 		}
+		visible := bodyRows - composerHeight
 		editing := v.command != nil || v.searchEditing
 		searchShown := editing || v.searchQuery != ""
-		if (searchShown && fullscreenReading || ownsComposer && editing) && visible > 1 {
+		if (searchShown && fullscreenReading || readOnlyComposer && editing) && visible > 1 {
 			visible--
 		}
 		if !e.InAltScreen && !fullscreenReading && visible > 1 {
@@ -502,19 +511,46 @@ redraw:
 		}
 		contentWidth := w
 		gutterWidth := 0
-		if e.RelativeLineNumbers && w >= 20 {
-			gutterWidth = relativeGutterWidth(height)
-			contentWidth -= gutterWidth
-		}
 		if !e.HideScrollbar && w >= 8 {
 			contentWidth-- // Reserve the last column for the transcript scrollbar.
+		}
+		if e.RelativeLineNumbers && w >= 20 {
+			var source *string
+			if len(v.rows) > 0 {
+				source = &v.rows[0]
+			}
+			if gutterSource != source || gutterSourceWidth != width {
+				gutterRows = nil
+				gutterSource, gutterSourceWidth = source, width
+			}
+			if gutterRows == nil {
+				gutterRows = make(map[int][]string)
+				if source != nil {
+					gutterRows[width] = v.rows
+				}
+			}
+			contentWidth, gutterWidth = relativeContentWidth(contentWidth, func(w int) int {
+				rows, ok := gutterRows[w]
+				if !ok {
+					rows = e.transcriptRows(w)
+					gutterRows[w] = rows
+				}
+				return len(rows)
+			})
 		}
 		if width != contentWidth {
 			previous = nil
 			width = contentWidth
 			readerWidth = width
 			previousRows := len(v.rows)
-			v.rows = e.transcriptRows(width)
+			if rows, ok := gutterRows[width]; ok && e.RelativeLineNumbers {
+				v.rows = rows
+			} else {
+				v.rows = e.transcriptRows(width)
+			}
+			if len(v.rows) > 0 {
+				gutterSource, gutterSourceWidth = &v.rows[0], width
+			}
 			v.messageSpans = transcriptMessageSpans(v.rows)
 			if v.row < 0 {
 				if e.ModalEditing && len(v.rows) == 1 && strings.TrimSpace(ansi.Strip(v.rows[0])) == "" {
@@ -611,7 +647,15 @@ redraw:
 			}
 			lines[i] = row
 		}
+		if gutterWidth > 0 {
+			for i := min(len(v.rows)-v.top, visible); i < visible; i++ {
+				lines[i] = renderLineNumberMarker("~", gutterWidth, e.Color)
+			}
+		}
 		var badges []CornerBadge
+		if readOnlyComposer {
+			badges = append(badges, CornerBadge{Text: e.ReadOnlyComposer, Persistent: true})
+		}
 		if v.newRowsBelow > 0 && !v.followLatest && e.TranscriptLiveHint != nil {
 			badges = append(badges, CornerBadge{
 				Text:       e.TranscriptLiveHint(v.newRowsBelow),
@@ -646,12 +690,13 @@ redraw:
 				lines[i] += strings.Repeat(" ", max(0, w-1-ansi.StringWidth(lines[i]))) + glyph
 			}
 		}
-		if readOnlyComposer && bodyRows > 1 {
-			prefix := "  "
-			if composerFocused {
-				prefix = "> "
+		composerTop := max(0, composerRow-composerHeight+1)
+		for i := 0; i < composerHeight; i++ {
+			line := composerRows[composerTop+i]
+			if composerTop+i == 0 && e.Color && strings.HasPrefix(line, prompt) {
+				line = "\x1b[" + theme.Current().Prompt + "m" + prompt + "\x1b[39m" + line[len(prompt):]
 			}
-			lines[bodyRows-1] = readOnlyComposerLine(prefix, e.ReadOnlyComposer, w, e.Color)
+			lines[bodyRows-composerHeight+i] = line
 		}
 		lines = append(lines, footer...)
 		if menu.open {
@@ -670,20 +715,35 @@ redraw:
 				return err
 			}
 		}
+		if composerFocused != previousComposerFocused {
+			previous = nil
+			previousComposerFocused = composerFocused
+		}
 		for i, line := range lines {
 			if previousTop != topRows || len(previous) != len(lines) || previous[i] != line {
 				if e.InAltScreen {
 					fmt.Fprintf(&frame, "\x1b[%d;1H\x1b[0m", topRows+i+1)
-					writeVisibleRow(&frame, line, w, themeBackgroundSeq())
+					fg, bg := documentColors(theme.Current(), true)
+					if e.Color && readOnlyComposer && i >= bodyRows-composerHeight && i < bodyRows {
+						composerBG := theme.Current().ComposerBG
+						if composerFocused {
+							composerBG = theme.Current().ComposerFocusBG
+						}
+						if composerBG != "" {
+							fg, bg = "", composerBG
+						}
+					}
+					writeVisibleRow(&frame, line, w, fg, bg)
 				} else {
-					fmt.Fprintf(&frame, "\x1b[%d;1H\x1b[2K%s", topRows+i+1, line)
+					fmt.Fprintf(&frame, "\x1b[%d;1H", topRows+i+1)
+					writePlainVisibleRow(&frame, line, w)
 				}
 			}
 		}
 		previous, previousTop = lines, topRows
 		searchRow := height
-		if ownsComposer {
-			searchRow = topRows + max(1, bodyRows-1)
+		if readOnlyComposer {
+			searchRow = topRows + max(1, bodyRows-composerHeight)
 		} else if e.InAltScreen && !fullscreenReading && e.ComposerRows > 0 {
 			searchRow = min(height, topRows+bodyRows+1)
 		}
@@ -720,6 +780,8 @@ redraw:
 			fmt.Fprintf(&frame, "\x1b[%d;1H\x1b[2K%s\x1b[%d;%dH\x1b[6 q\x1b[?25h", searchRow, line, searchRow, col)
 		} else if v.searchEditing {
 			fmt.Fprintf(&frame, "\x1b[%d;%dH\x1b[6 q\x1b[?25h", searchRow, min(w, 2+visibleWidth(v.searchQuery)))
+		} else if composerFocused && composerHeight > 0 && !menu.open {
+			fmt.Fprintf(&frame, "\x1b[%d;%dH\x1b[6 q\x1b[?25h", topRows+bodyRows-composerHeight+composerRow-composerTop+1, min(w, composerCol+1))
 		} else if !e.ModalEditing && v.row >= v.top && v.row < v.top+visible {
 			fmt.Fprintf(&frame, "\x1b[%d;%dH\x1b[2 q\x1b[?25h", topRows+v.row-v.top+1, min(w, gutterWidth+searchScreenColumn(matches, v.row, v.column, contentWidth)+1))
 		} else {
@@ -773,9 +835,12 @@ redraw:
 						// A standalone reader has no composer callback to consume
 						// control events. Its previous frame may have been cleared.
 						previous = nil
+						gutterRows = nil
 						continue redraw
 					}
 					rows := e.transcriptRows(width)
+					// A different width may change even when these rows do not.
+					gutterRows = nil
 					if !slices.Equal(rows, v.rows) {
 						previousRows := len(v.rows)
 						v.rows = rows
@@ -844,23 +909,80 @@ redraw:
 			}
 		}
 		if readOnlyComposer && !menu.open && !editing {
-			if composerFocused && k != 4 {
+			if composerFocused {
 				switch k {
 				case 0x1b:
 					composerFocused = false
-					continue
-				case keyWheelUp, keyWheelDown, keyPageUp, keyPageDown, keyUp, keyDown, keyCtrlUp, keyCtrlDown:
+				case '\r', '\n':
+					text := strings.TrimSpace(composer.plainText())
+					if strings.HasPrefix(text, "/") && !strings.HasPrefix(text, "//") {
+						e.ReaderCommand = text
+						composer = draft{}
+						return nil
+					}
+					if text != "" {
+						e.ShowToast(e.ReadOnlyComposer, ToastInfo)
+					}
+				case keyText:
+					composer.insertText(text)
+				case keyPaste:
+					composer.insertPaste(text)
+				case keyNewline, keyFollowUp:
+					composer.insertText("\n")
+				case keyLeft, 2:
+					composer.pos = max(0, composer.pos-1)
+				case keyRight, 6:
+					composer.pos = min(len(composer.cells), composer.pos+1)
+				case keyHome, 1:
+					composer.lineStart()
+				case keyEnd, 5:
+					composer.lineEnd()
+				case keyWordLeft:
+					composer.pos = composer.wordBoundary(-1)
+				case keyWordRight:
+					composer.pos = composer.wordBoundary(1)
+				case 8, 127:
+					composer.remove(composer.pos - 1)
+				case keyDelete, 4:
+					composer.remove(composer.pos)
+				case keyUp, keyDown:
+					direction := -1
+					if k == keyDown {
+						direction = 1
+					}
+					moveDraftVertical(&composer, prompt, w, nil, direction, &preferredColumn)
+				case keyWheelUp, keyWheelDown, keyPageUp, keyPageDown, keyCtrlUp, keyCtrlDown:
 					composerFocused = false
 				case keyMousePress:
-					if _, row, ok := mousePosition(text); ok && row != topRows+bodyRows-1 && !(e.ModalEditing && !fullscreenReading && e.InAltScreen && row >= topRows+bodyRows && row < height-e.anchor.lines) {
-						composerFocused = false
-					} else {
+					if _, row, ok := mousePosition(text); ok && row >= topRows+bodyRows-composerHeight && row < topRows+bodyRows {
 						continue
 					}
+					composerFocused = false
 				default:
 					continue
 				}
-			} else if k == '\r' || k == '\n' || k == keyNewline || k == keyText && (text == "i" || text == "a") {
+				if composerFocused || k == 0x1b {
+					continue
+				}
+			} else if k == keyText && !v.visual && strings.Contains("iIaAoO", text) && len(text) == 1 {
+				switch text {
+				case "I":
+					composer.lineStart()
+				case "a":
+					composer.pos = min(len(composer.cells), composer.pos+1)
+				case "A":
+					composer.lineEnd()
+				case "o":
+					composer.lineEnd()
+					composer.insertText("\n")
+				case "O":
+					composer.lineStart()
+					composer.insertText("\n")
+					composer.pos--
+				}
+				composerFocused = true
+				continue
+			} else if k == '\r' || k == '\n' {
 				composerFocused = true
 				continue
 			}
@@ -1075,7 +1197,7 @@ redraw:
 					continue
 				}
 			}
-			if readOnlyComposer && k == keyMousePress && row == topRows+bodyRows-1 {
+			if readOnlyComposer && k == keyMousePress && row >= topRows+bodyRows-composerHeight && row < topRows+bodyRows {
 				composerFocused = true
 				continue
 			}

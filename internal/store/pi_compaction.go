@@ -183,6 +183,7 @@ type PiConversation struct {
 	Window          int
 	Settings        PiRunSettings
 	EstimateRequest bool
+	Isolated        bool
 	firstPromptID   string
 }
 
@@ -190,8 +191,13 @@ type PiConversation struct {
 func (p *PiConversation) Bind(req *chat.Request) {
 	p.firstPromptID = ""
 	req.Retry = p.Settings.RetryPolicy()
-	req.Context = p.Session.Project().Messages
-	req.ProjectContext = func() []pimsg.Message { return p.Session.Project().Messages }
+	if p.Isolated {
+		req.Context = nil
+		req.ProjectContext = nil
+	} else {
+		req.Context = p.Session.Project().Messages
+		req.ProjectContext = func() []pimsg.Message { return p.Session.Project().Messages }
+	}
 	var assistantID string
 	req.OnMessage = func(message pimsg.Message) error {
 		id, err := p.Session.AppendMessage(message)
@@ -212,6 +218,9 @@ func (p *PiConversation) Bind(req *chat.Request) {
 		return omitPiAttempt(p.Session, assistantID, nil)
 	}
 	req.RecoverContext = func(ctx context.Context, result chat.Result, desiredOutput int) (bool, error) {
+		if p.Isolated {
+			return false, nil
+		}
 		if p.Settings.Compaction.Enabled != nil && !*p.Settings.Compaction.Enabled {
 			return false, nil
 		}
@@ -234,6 +243,9 @@ func (p *PiConversation) Bind(req *chat.Request) {
 
 // CompactIfNeeded checks the active projection against the model's context budget.
 func (p PiConversation) CompactIfNeeded(ctx context.Context, req chat.Request) (bool, error) {
+	if p.Isolated {
+		return false, nil
+	}
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}

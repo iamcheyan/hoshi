@@ -52,6 +52,10 @@ type Completion struct {
 	Disabled bool
 }
 
+// ResetReadOnlyDraft discards the standalone reader draft when changing sessions.
+// Call only while the editor is not reading input.
+func (e *Editor) ResetReadOnlyDraft() { e.readOnlyDraft = draft{} }
+
 // Editor owns input buffering and in-memory text history between reads. Use it
 // serially, and do not read from its input elsewhere while editing.
 type Editor struct {
@@ -59,8 +63,9 @@ type Editor struct {
 	LiveTranscript bool
 	// ReadOnlyToolsExpanded controls tool detail in a standalone live reader.
 	ReadOnlyToolsExpanded bool
-	// ReadOnlyComposer displays an inert composer in a standalone live reader.
+	// ReadOnlyComposer enables the standalone reader composer and labels its badge.
 	ReadOnlyComposer string
+	readOnlyDraft    draft
 	// VimMode is retained for source compatibility; it does not enable browsing.
 	VimMode bool
 	// RelativeLineNumbers renders a Neovim-style distance gutter in the reader.
@@ -563,7 +568,9 @@ func (e *Editor) BodyRegion() (top, bottom int) {
 func (e *Editor) SetTop(lines func(int) []string) { e.top = lines }
 
 // PaintTop draws transient notifications in the upper-right without reserving
-// rows or changing the transcript's scroll region.
+// rows or changing the transcript's scroll region. Reader progress can change
+// on every j/k; skip identical overlays and synchronize changed rows so the
+// independently refreshed header cannot flash ahead of the transcript frame.
 func (e *Editor) PaintTop() {
 	if e.in == nil || e.top == nil || !term.IsTerminal(int(e.in.Fd())) {
 		return
@@ -571,17 +578,24 @@ func (e *Editor) PaintTop() {
 	width, height := e.Size()
 	pal := theme.Current()
 	lines := e.top(width)
+	frameLines := make([]string, len(lines))
+	for i, line := range lines {
+		frameLines[i] = " " + safeTopLine(line, max(0, width-2)) + " "
+	}
+	if slices.Equal(frameLines, e.topOverlay) {
+		return
+	}
 	var frame strings.Builder
 	frame.WriteString("\x1b7")
-	count := max(len(lines), len(e.topOverlay))
+	count := max(len(frameLines), len(e.topOverlay))
 	for i := 0; i < count && i < height; i++ {
 		oldWidth := 0
 		if i < len(e.topOverlay) {
 			oldWidth = visibleWidth(e.topOverlay[i])
 		}
 		line := ""
-		if i < len(lines) {
-			line = " " + safeTopLine(lines[i], max(0, width-2)) + " "
+		if i < len(frameLines) {
+			line = frameLines[i]
 		}
 		lineWidth := visibleWidth(line)
 		column := max(1, width-max(oldWidth, lineWidth)+1)
@@ -592,11 +606,8 @@ func (e *Editor) PaintTop() {
 		}
 	}
 	frame.WriteString("\x1b8")
-	_, _ = io.WriteString(e.out, frame.String())
-	e.topOverlay = make([]string, len(lines))
-	for i, line := range lines {
-		e.topOverlay[i] = " " + safeTopLine(line, max(0, width-2)) + " "
-	}
+	_ = writeSynchronizedFrame(e.out, frame.String())
+	e.topOverlay = frameLines
 }
 
 // ReadingProgress returns the current viewport's position while browsing.
@@ -775,7 +786,7 @@ func (e *Editor) read(initial []Part, paste func() (chat.Image, error), onError 
 	e.input.fd = fd
 	e.input.alt = false
 	interactive := term.IsTerminal(fd)
-	s := screen{out: e.out, fd: e.displayFD(), bottom: e.bottom, top: e.top, anchor: &e.anchor, color: e.Color, placeholder: e.Placeholder, header: e.HeaderRows, composer: e.ComposerRows, restore: e.RestoreFrame, restoreRegion: e.RestoreRegion, paintOverlay: e.PaintOverlay, paintBody: e.PaintBody, frameInvalidation: e.FrameInvalidation}
+	s := screen{out: e.out, fd: e.displayFD(), bottom: e.bottom, top: e.top, anchor: &e.anchor, color: e.Color, placeholder: e.Placeholder, relativeLineNumbers: e.RelativeLineNumbers, header: e.HeaderRows, composer: e.ComposerRows, restore: e.RestoreFrame, restoreRegion: e.RestoreRegion, paintOverlay: e.PaintOverlay, paintBody: e.PaintBody, frameInvalidation: e.FrameInvalidation}
 	e.activeScreen = &s
 	defer func() { e.closeContextPopup(); e.activeScreen = nil }()
 	if interactive {

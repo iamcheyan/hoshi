@@ -42,18 +42,6 @@ enabled = true
 max_edge = 2000
 max_bytes = 3538943
 
-# 可选：工作区检索。默认关闭，可用 /index enable 开启本机 XERJ。
-# 若填写自定义 endpoint 和 model，则改用该向量服务。
-# [index]
-# enabled = true                                    # 开启本机 XERJ 或已配置的向量服务
-# endpoint = "http://localhost:11434/v1/embeddings" # 完整 embedding URL
-# model = "nomic-embed-text"                        # 本地 Ollama 示例
-# api_key_env = "OPENAI_API_KEY"                    # 需要鉴权的云端 embedding 才填
-# top_k = 6
-# max_chars = 6000
-# max_files = 2000
-# max_file_bytes = 262144
-
 # 可选：联网搜索。默认根据环境变量自动启用：
 # TAVILY_API_KEY -> provider=tavily；BRAVE_API_KEY -> provider=brave。
 # 使用自建 SearXNG 时填写 provider=searxng 和 endpoint。
