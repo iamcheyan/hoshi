@@ -563,7 +563,7 @@ func (b *OpenAI) postCompletion(ctx context.Context, payload oaPayload, sessionI
 }
 
 // openAIRejection contains untrusted service data used only for local
-// classification. Never echo its fields: providers sometimes include prompts,
+// classification. Never echo its text fields: providers sometimes include prompts,
 // filenames, request headers or credentials in their error messages.
 type openAIRejection struct {
 	Code    string `json:"code"`
@@ -571,6 +571,7 @@ type openAIRejection struct {
 	Param   string `json:"param"`
 	Message string `json:"message"`
 	Context int    `json:"context_length"`
+	Prompt  int    `json:"-"`
 }
 
 func readOpenAIRejection(body io.Reader) openAIRejection {
@@ -587,7 +588,21 @@ func readOpenAIRejection(body io.Reader) openAIRejection {
 		return openAIRejection{}
 	}
 	rejection.Context = envelope.ContextLength
-	if json.Unmarshal(envelope.Error, &rejection) == nil {
+	// llama.cpp sends a numeric HTTP code where OpenAI sends a string.
+	// Decode it separately so both formats preserve the type and message.
+	var fields struct {
+		*openAIRejection
+		Code   json.RawMessage `json:"code"`
+		Window int             `json:"n_ctx"`
+		Prompt int             `json:"n_prompt_tokens"`
+	}
+	fields.openAIRejection = &rejection
+	if json.Unmarshal(envelope.Error, &fields) == nil {
+		_ = json.Unmarshal(fields.Code, &rejection.Code)
+		if fields.Window > 0 {
+			rejection.Context = fields.Window
+			rejection.Prompt = fields.Prompt
+		}
 		return rejection
 	}
 	// Some local compatible services use {"error":"..."}.
@@ -599,6 +614,9 @@ func readOpenAIRejection(body io.Reader) openAIRejection {
 }
 
 func (r openAIRejection) contextLimited() bool {
+	if r.Type == "exceed_context_size_error" || strings.Contains(strings.ToLower(r.Message), "exceeds the available context size") {
+		return true
+	}
 	text := strings.ToLower(r.Code + " " + r.Type + " " + r.Message)
 	for _, marker := range []string{"context_length_exceeded", "context_window_exceeded", "maximum context length", "context length exceeded", "input length exceeds the context length", "input is too long", "prompt is too long", "too many tokens", "context limit exceeded"} {
 		if strings.Contains(text, marker) {
@@ -641,8 +659,10 @@ func openAIRejectionError(status int, rejection openAIRejection, hasReasoning bo
 	if rejection.contextLimited() || code == "context_length_exceeded" || code == "context_window_exceeded" || typ == "context_length_exceeded" ||
 		strings.Contains(message, "maximum context length") || strings.Contains(message, "context window") && (strings.Contains(message, "exceed") || strings.Contains(message, "too long")) ||
 		strings.Contains(message, "context length") && (strings.Contains(message, "exceed") || strings.Contains(message, "too long")) {
-		hint := prefix + "; the model's context limit was exceeded. Try a smaller file, start a new session, or clear old context"
-		if rejection.Context > 0 {
+		hint := prefix + "; the model's context limit was exceeded. Try compacting history, shortening the input or starting a new session"
+		if rejection.Context > 0 && rejection.Prompt > 0 {
+			hint += fmt.Sprintf(" (input: %d tokens, service limit: %d tokens)", rejection.Prompt, rejection.Context)
+		} else if rejection.Context > 0 {
 			hint += fmt.Sprintf(" (service limit: %d tokens)", rejection.Context)
 		}
 		return errors.New(hint)
