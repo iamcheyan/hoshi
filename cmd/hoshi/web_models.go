@@ -22,6 +22,7 @@ import (
 
 	"github.com/iamcheyan/hoshi/internal/chat"
 	"github.com/iamcheyan/hoshi/internal/store"
+	"github.com/iamcheyan/hoshi/internal/subprocess"
 	"github.com/iamcheyan/hoshi/internal/webchat"
 )
 
@@ -681,14 +682,14 @@ func (m *webModelManager) EnsureLocalModel(ctx context.Context, modelID, key str
 	method := ""
 	if label, plistPath, ok := findMatchingLaunchAgent(port, resolvedID); ok {
 		uid := fmt.Sprintf("gui/%d", os.Getuid())
-		_ = exec.CommandContext(ctx, "launchctl", "bootstrap", uid, plistPath).Run()
-		if err := exec.CommandContext(ctx, "launchctl", "kickstart", "-k", uid+"/"+label).Run(); err != nil {
-			_ = exec.CommandContext(ctx, "launchctl", "load", "-w", plistPath).Run()
+		_ = subprocess.CommandContext(ctx, "launchctl", "bootstrap", uid, plistPath).Run()
+		if err := subprocess.CommandContext(ctx, "launchctl", "kickstart", "-k", uid+"/"+label).Run(); err != nil {
+			_ = subprocess.CommandContext(ctx, "launchctl", "load", "-w", plistPath).Run()
 		}
 		method = "LaunchAgent (" + label + ")"
 	} else if port == "11434" {
 		if bin, err := exec.LookPath("ollama"); err == nil {
-			cmd := exec.Command(bin, "serve")
+			cmd := subprocess.Command(bin, "serve")
 			detachWebServiceProcess(cmd)
 			if err := cmd.Start(); err != nil {
 				return false, "", fmt.Errorf("failed to start ollama: %w", err)
@@ -697,7 +698,7 @@ func (m *webModelManager) EnsureLocalModel(ctx context.Context, modelID, key str
 			method = "ollama serve"
 		}
 	} else if bin, ok := findSplashBinary(); ok && resolvedID != "" {
-		cmd := exec.Command(bin, "serve", "--model", resolvedID, "--host", "127.0.0.1", "--port", port)
+		cmd := subprocess.Command(bin, "serve", "--model", resolvedID, "--host", "127.0.0.1", "--port", port)
 		detachWebServiceProcess(cmd)
 		if err := cmd.Start(); err != nil {
 			return false, "", fmt.Errorf("failed to start local model server: %w", err)

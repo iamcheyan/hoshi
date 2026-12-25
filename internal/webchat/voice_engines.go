@@ -15,6 +15,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/iamcheyan/hoshi/internal/subprocess"
 )
 
 const (
@@ -78,6 +80,7 @@ func (v *LocalVoice) ensureAivisServer(ctx context.Context, endpoint string) (st
 
 	cmd := exec.Command(runBin, "--host", "127.0.0.1", "--port", port)
 	cmd.Dir = filepath.Dir(runBin)
+	subprocess.Isolate(cmd)
 	var stderrBuf bytes.Buffer
 	cmd.Stderr = &stderrBuf
 	if err := cmd.Start(); err != nil {
@@ -241,7 +244,7 @@ func (v *LocalVoice) installAivisEngine(ctx context.Context, emit func(step, det
 		return fmt.Errorf("extracted AivisSpeech archive did not contain the 'run' binary")
 	}
 	_ = os.Chmod(runBin, 0755)
-	_ = exec.Command("xattr", "-dr", "com.apple.quarantine", destDir).Run()
+	_ = subprocess.Command("xattr", "-dr", "com.apple.quarantine", destDir).Run()
 	emit("aivisspeech", "Installed AivisSpeech Engine at "+runBin)
 	return nil
 }
@@ -342,7 +345,7 @@ func (v *LocalVoice) ensureSmartTurnServer(ctx context.Context) (string, error) 
 	_ = ln.Close()
 	addr := fmt.Sprintf("127.0.0.1:%d", port)
 
-	cmd := exec.Command(v.mlxVenvPython(), scriptPath, "--host", "127.0.0.1", "--port", fmt.Sprint(port), "--model", v.smartTurnModelPath())
+	cmd := subprocess.Command(v.mlxVenvPython(), scriptPath, "--host", "127.0.0.1", "--port", fmt.Sprint(port), "--model", v.smartTurnModelPath())
 	var stderrBuf bytes.Buffer
 	cmd.Stderr = &stderrBuf
 	if err := cmd.Start(); err != nil {
@@ -504,7 +507,7 @@ func (v *LocalVoice) ensureHaruServer(ctx context.Context) (string, error) {
 	_ = ln.Close()
 	addr := fmt.Sprintf("127.0.0.1:%d", port)
 
-	cmd := exec.Command(v.mlxVenvPython(), scriptPath, "--host", "127.0.0.1", "--port", fmt.Sprint(port), "--repo", haruHFRepo, "--quantize", "8")
+	cmd := subprocess.Command(v.mlxVenvPython(), scriptPath, "--host", "127.0.0.1", "--port", fmt.Sprint(port), "--repo", haruHFRepo, "--quantize", "8")
 	var stderrBuf bytes.Buffer
 	cmd.Stderr = &stderrBuf
 	if err := cmd.Start(); err != nil {

@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -19,6 +18,7 @@ import (
 	"time"
 
 	"github.com/iamcheyan/hoshi/internal/chat"
+	"github.com/iamcheyan/hoshi/internal/subprocess"
 )
 
 // ToolApprovalRequest describes a tool action waiting for interactive approval in WebChat.
@@ -213,7 +213,7 @@ func inspectWorkspace(ctx context.Context, raw string) workspaceInfo {
 	gitCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
 	defer cancel()
 	// Single git invocation yields repo detection, branch name, and tracked dirty state.
-	cmd := exec.CommandContext(gitCtx, "git", "-C", target, "status", "-b", "--porcelain=v1", "--untracked-files=no")
+	cmd := subprocess.CommandContext(gitCtx, "git", "-C", target, "status", "-b", "--porcelain=v1", "--untracked-files=no")
 	if out, err := cmd.Output(); err == nil {
 		rawLines := strings.Split(strings.TrimRight(string(out), "\r\n"), "\n")
 		if len(rawLines) > 0 && strings.HasPrefix(rawLines[0], "##") {
@@ -319,7 +319,7 @@ func (s *Server) workspacePickHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "osascript", "-e", script).CombinedOutput()
+	out, err := subprocess.CommandContext(ctx, "osascript", "-e", script).CombinedOutput()
 	if err != nil {
 		msg := strings.ToLower(string(out))
 		if strings.Contains(msg, "user canceled") || strings.Contains(msg, "-128") {
@@ -737,7 +737,7 @@ func (s *Server) workspaceDiffHandler(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	// Single git status -b call handles repo detection, branch name, and file list.
-	statusCmd := exec.CommandContext(ctx, "git", "-C", target, "status", "-b", "--porcelain=v1", "-uall")
+	statusCmd := subprocess.CommandContext(ctx, "git", "-C", target, "status", "-b", "--porcelain=v1", "-uall")
 	statusOut, err := statusCmd.Output()
 	if err != nil {
 		writeJSON(w, WorkspaceDiffView{IsGit: false, Files: []DiffFileView{}})
@@ -758,10 +758,10 @@ func (s *Server) workspaceDiffHandler(w http.ResponseWriter, r *http.Request) {
 	numstat := map[string][2]int{}
 	// Single numstat against HEAD covers both staged and unstaged tracked changes;
 	// fallback to unstaged + cached when HEAD doesn't exist yet (unborn repo).
-	numstatOut, numErr := exec.CommandContext(ctx, "git", "-C", info.Path, "diff", "HEAD", "--numstat").Output()
+	numstatOut, numErr := subprocess.CommandContext(ctx, "git", "-C", info.Path, "diff", "HEAD", "--numstat").Output()
 	if numErr != nil {
-		out1, _ := exec.CommandContext(ctx, "git", "-C", info.Path, "diff", "--numstat").Output()
-		out2, _ := exec.CommandContext(ctx, "git", "-C", info.Path, "diff", "--cached", "--numstat").Output()
+		out1, _ := subprocess.CommandContext(ctx, "git", "-C", info.Path, "diff", "--numstat").Output()
+		out2, _ := subprocess.CommandContext(ctx, "git", "-C", info.Path, "diff", "--cached", "--numstat").Output()
 		numstatOut = append(out1, '\n')
 		numstatOut = append(numstatOut, out2...)
 	}
@@ -781,9 +781,9 @@ func (s *Server) workspaceDiffHandler(w http.ResponseWriter, r *http.Request) {
 
 	var diffsByFile map[string]string
 	if !summaryOnly {
-		allDiff, diffErr := exec.CommandContext(ctx, "git", "-C", info.Path, "diff", "HEAD").Output()
+		allDiff, diffErr := subprocess.CommandContext(ctx, "git", "-C", info.Path, "diff", "HEAD").Output()
 		if diffErr != nil || len(allDiff) == 0 {
-			allDiff, _ = exec.CommandContext(ctx, "git", "-C", info.Path, "diff").Output()
+			allDiff, _ = subprocess.CommandContext(ctx, "git", "-C", info.Path, "diff").Output()
 		}
 		diffsByFile = splitGitDiffByFile(string(allDiff))
 	}
@@ -879,7 +879,7 @@ func (s *Server) workspaceRevertHandler(w http.ResponseWriter, r *http.Request) 
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", "-C", info.Path, "checkout", "--", filepath.ToSlash(file))
+	cmd := subprocess.CommandContext(ctx, "git", "-C", info.Path, "checkout", "--", filepath.ToSlash(file))
 	if out, err := cmd.CombinedOutput(); err != nil {
 		msg := strings.TrimSpace(string(out))
 		if msg == "" {

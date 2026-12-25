@@ -16,6 +16,7 @@ import (
 	"github.com/iamcheyan/hoshi/internal/chat"
 	pisession "github.com/iamcheyan/hoshi/internal/session"
 	"github.com/iamcheyan/hoshi/internal/store"
+	"github.com/iamcheyan/hoshi/internal/subprocess"
 	"github.com/iamcheyan/hoshi/internal/terminal"
 	"github.com/iamcheyan/hoshi/internal/theme"
 	"golang.org/x/term"
@@ -624,6 +625,7 @@ func (a *app) editMessage(initial string) {
 		return
 	}
 	cmd := exec.Command(args[0], append(args[1:], path)...)
+	subprocess.Isolate(cmd)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err = cmd.Run(); err != nil {
 		a.problem(err)

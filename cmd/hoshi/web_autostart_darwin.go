@@ -6,10 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 
 	"github.com/iamcheyan/hoshi/internal/store"
+	"github.com/iamcheyan/hoshi/internal/subprocess"
 )
 
 func setWebServiceAutostart(_ store.Settings, enabled bool) error {
@@ -19,7 +19,7 @@ func setWebServiceAutostart(_ store.Settings, enabled bool) error {
 	}
 	path := filepath.Join(home, "Library", "LaunchAgents", "com.iamcheyan.hoshi.webchat.plist")
 	if !enabled {
-		_, _ = exec.Command("launchctl", "bootout", fmt.Sprintf("gui/%d", os.Getuid()), path).CombinedOutput()
+		_, _ = subprocess.Command("launchctl", "bootout", fmt.Sprintf("gui/%d", os.Getuid()), path).CombinedOutput()
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
@@ -39,8 +39,8 @@ func setWebServiceAutostart(_ store.Settings, enabled bool) error {
 	if err := os.WriteFile(path, []byte(plist), 0600); err != nil {
 		return err
 	}
-	_, _ = exec.Command("launchctl", "bootout", fmt.Sprintf("gui/%d", os.Getuid()), path).CombinedOutput()
-	if output, err := exec.Command("launchctl", "bootstrap", fmt.Sprintf("gui/%d", os.Getuid()), path).CombinedOutput(); err != nil {
+	_, _ = subprocess.Command("launchctl", "bootout", fmt.Sprintf("gui/%d", os.Getuid()), path).CombinedOutput()
+	if output, err := subprocess.Command("launchctl", "bootstrap", fmt.Sprintf("gui/%d", os.Getuid()), path).CombinedOutput(); err != nil {
 		return fmt.Errorf("could not enable WebChat autostart: %s", output)
 	}
 	return nil

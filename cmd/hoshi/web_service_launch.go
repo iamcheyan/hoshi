@@ -7,12 +7,12 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"os/signal"
 	"time"
 
 	"github.com/iamcheyan/hoshi/internal/chat"
 	"github.com/iamcheyan/hoshi/internal/store"
+	"github.com/iamcheyan/hoshi/internal/subprocess"
 )
 
 // This private entry point receives effective settings over an anonymous pipe.
@@ -136,7 +136,7 @@ func launchReplacementWebService(launch webServiceLaunch) error {
 	if err != nil {
 		return err
 	}
-	cmd := exec.Command(webServiceExecutable(), webServiceCommand, launch.Settings.WebAddr)
+	cmd := subprocess.Command(webServiceExecutable(), webServiceCommand, launch.Settings.WebAddr)
 	detachWebServiceProcess(cmd)
 	cmd.Stdin = bytes.NewReader(payload)
 	ready, err := cmd.StdoutPipe()
