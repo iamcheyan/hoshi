@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/iamcheyan/hoshi/internal/kkp"
 	"github.com/iamcheyan/hoshi/internal/tabstate"
 	"github.com/iamcheyan/hoshi/internal/theme"
 	"github.com/rivo/uniseg"
@@ -62,6 +63,7 @@ const (
 )
 
 type host struct {
+	keyboard                      *kkp.Session
 	controller                    Controller
 	width, height                 int
 	chrome                        int
@@ -74,6 +76,8 @@ type host struct {
 	listIndex, listOffset, scroll int
 	messageKey                    string
 	pending                       []byte
+	reportDeadline                time.Time
+	deferredEsc                   bool
 	paste                         bool
 	pasteSession                  *Session
 	mouseSession                  *Session
@@ -105,7 +109,9 @@ func Run(ctx context.Context, in, out *os.File, controller Controller) (err erro
 		return err
 	}
 	defer stop()
-	h := &host{controller: controller}
+	h := &host{controller: controller, keyboard: kkp.Detect(in, out)}
+	h.keyboard.Start()
+	defer h.keyboard.Stop()
 	updateSize := func() (bool, error) {
 		w, ht, e := term.GetSize(int(out.Fd()))
 		if e != nil {
@@ -200,6 +206,9 @@ func Run(ctx context.Context, in, out *os.File, controller Controller) (err erro
 			}
 		case <-keyDeadline.C:
 			h.consume(true)
+			if !h.reportDeadline.IsZero() {
+				keyDeadline.Reset(time.Until(h.reportDeadline))
+			}
 			if err = refresh(); err != nil {
 				return err
 			}
@@ -388,6 +397,52 @@ func (h *host) consume(flush bool) {
 			}
 			continue
 		}
+		// Preserve a possible report across the normal 40ms key flush. Re-arm
+		// only for new bytes, never just because the timer fired.
+		size, wait := h.keyboard.Probe(h.pending)
+		// With confirmed KKP, Esc is encoded. A bare ESC or CSI may start
+		// a paste (or another encoded key), not a standalone Esc to replay.
+		// Keep legacy Esc timing outside this mode.
+		pastePrefix := h.keyboard != nil && len(h.pending) < len(bracketedPasteStart) &&
+			bytes.HasPrefix([]byte(bracketedPasteStart), h.pending)
+		encodedPrefix := pastePrefix && len(h.pending) <= 2 && h.keyboard.Active()
+		if encodedPrefix || (pastePrefix && len(h.pending) >= 3) {
+			wait = 320 * time.Millisecond
+		}
+		if wait > 0 {
+			if !flush || h.reportDeadline.IsZero() {
+				h.reportDeadline = time.Now().Add(wait)
+			}
+			if time.Now().Before(h.reportDeadline) {
+				if flush && !encodedPrefix {
+					h.deferredEsc = true
+				}
+				return
+			}
+		}
+		replay := h.deferredEsc || wait > 0
+		if size == 0 && bytes.HasPrefix(h.pending, []byte("\x1b[?")) {
+			// A non-CSI key (notably Enter) can terminate a tentative prefix.
+			// Replay rather than treating that key as another CSI parameter.
+			_, active := h.keyboard.Probe(h.pending[:1])
+			replay = replay || active > 0
+		}
+		h.reportDeadline = time.Time{}
+		h.deferredEsc = false
+		if size > 0 {
+			h.keyboard.Translate(string(h.pending[:size]))
+			h.pending = h.pending[size:]
+			continue
+		}
+		// A split paste opener still belongs to the CSI parser. Do not
+		// expose its payload to keyboard report detection.
+		if replay && !bytes.HasPrefix(h.pending, []byte("\x1b[2")) {
+			// The old Esc deadline passed. Never combine it with a later shortcut.
+			h.handle(h.pending[:1])
+			h.pending = h.pending[1:]
+			flush = false
+			continue
+		}
 		n := 1
 		if h.pending[0] >= utf8.RuneSelf {
 			if !utf8.FullRune(h.pending) {
@@ -407,6 +462,8 @@ func (h *host) consume(flush bool) {
 					if !flush {
 						return
 					}
+					n = 1
+				} else if h.keyboard != nil && bytes.HasPrefix(h.pending[1:], []byte("\x1b[?")) {
 					n = 1
 				} else if h.pending[2] == '[' || h.pending[2] == 'O' {
 					n = 3
@@ -459,6 +516,13 @@ func (h *host) consume(flush bool) {
 				_ = h.pasteSession.WriteInput(seq)
 			}
 			continue
+		}
+		if h.keyboard != nil {
+			translated := h.keyboard.Translate(string(seq))
+			if translated == "" {
+				continue
+			}
+			seq = []byte(translated)
 		}
 		h.handle(seq)
 	}

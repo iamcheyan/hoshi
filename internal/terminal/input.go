@@ -4,12 +4,15 @@ import (
 	"bufio"
 	"errors"
 	"io"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/iamcheyan/hoshi/internal/kkp"
 )
 
 type key int
@@ -33,6 +36,7 @@ const (
 	keyMouseDrag
 	keyMouseRelease
 	keyNewline
+	keyPromptNewline
 	keyFollowUp
 	keyCtrlEnter
 	keyDequeue
@@ -54,6 +58,7 @@ const (
 	keyFocusIn
 	keyFocusOut
 	keyIgnore
+	keyKeyboardReport
 	keyBackspace = key(8)
 )
 
@@ -63,11 +68,20 @@ type inputEvent struct {
 }
 
 type input struct {
+	keyboard *kkp.Session
+
 	r       *bufio.Reader
 	fd      int
 	alt     bool
 	mu      sync.Mutex
 	pending []inputEvent
+}
+
+func (e *Editor) startKeyboard() {
+	if e.input.keyboard == nil {
+		e.input.keyboard = kkp.Detect(e.in, e.display)
+	}
+	e.input.keyboard.Start()
 }
 
 func (in *input) enqueue(k key, text string) {
@@ -121,19 +135,38 @@ func (in *input) discardPending() {
 	in.mu.Unlock()
 }
 
-func (in *input) next() (key, string, error) {
+// Preserve the original ignored CSI-u sequence outside the prompt. A bare
+// LF also means Enter on some hosts; only the prompt changes that default.
+func promptKey(k key, composing bool) key {
+	if k == keyPromptNewline {
+		if composing {
+			return keyNewline
+		}
+		return keyIgnore
+	}
+	if composing && k == '\n' && os.Getenv("HOSHI_LF_ENTER") != "1" {
+		return keyNewline
+	}
+	return k
+}
+
+func (in *input) next() (key, string, error) { return in.nextForPrompt(false) }
+
+func (in *input) nextForPrompt(composing bool) (key, string, error) {
 	in.mu.Lock()
 	if len(in.pending) > 0 {
 		event := in.pending[0]
 		in.pending = in.pending[1:]
 		in.mu.Unlock()
-		return event.key, event.text, nil
+		return promptKey(event.key, composing), event.text, nil
 	}
 	in.mu.Unlock()
-	return in.nextRaw()
+	return in.nextRawForPrompt(composing)
 }
 
-func (in *input) nextRaw() (key, string, error) {
+func (in *input) nextRaw() (key, string, error) { return in.nextRawForPrompt(false) }
+
+func (in *input) nextRawForPrompt(composing bool) (key, string, error) {
 	r, _, err := in.readRune()
 	if err != nil {
 		return 0, "", err
@@ -141,20 +174,119 @@ func (in *input) nextRaw() (key, string, error) {
 	alt := in.alt
 	in.alt = false
 	if r == '\x1b' {
-		return in.escape()
+		k, text, err := in.escape()
+		return promptKey(k, composing), text, err
 	}
 	if alt && (r == '\r' || r == '\n') {
 		return keyNewline, "", nil
 	}
 	if r < 0x20 || r == 0x7f {
-		return key(r), "", nil
+		return promptKey(key(r), composing), "", nil
 	}
 	return keyText, cleanText(string(r)), nil
 }
 
+func altLetter(c byte) key {
+	switch c {
+	case 'a':
+		return keySelectAll
+	case 'c':
+		return keyCopySelection
+	case 'z':
+		return keyExpandComposer
+	case 'v':
+		return keyBrowse
+	case 'b':
+		return keyWordLeft
+	case 'f':
+		return keyWordRight
+	case 'd':
+		return keyDeleteWordRight
+	}
+	return keyIgnore
+}
+
+// Peek only while a keyboard reply is outstanding. Never discard tentative
+// bytes on mismatch: a late letter after Esc is not an Alt shortcut.
+func (in *input) probeReply() (matched, standalone bool) {
+	var packet [9]byte
+	packet[0] = 0x1b
+	for n := 1; ; n++ {
+		size, wait := in.keyboard.Probe(packet[:n])
+		if size > 0 {
+			in.r.Discard(size - 1)
+			in.keyboard.Translate(string(packet[:size]))
+			return true, false
+		}
+		if wait == 0 {
+			// Keep a split paste opener in the normal CSI parser.
+			if n == 3 && packet[2] == '2' {
+				return false, false
+			}
+			return false, standalone || n >= 3 && packet[2] == '?'
+		}
+		if in.r.Buffered() < n {
+			normal := 60 * time.Millisecond
+			if n > 1 {
+				normal = 150 * time.Millisecond
+			}
+			if !readyFD(in.fd, int(normal/time.Millisecond)) {
+				standalone = true
+				if wait <= normal || !readyFD(in.fd, int((wait-normal)/time.Millisecond)) {
+					return false, true
+				}
+			}
+		}
+		data, err := in.r.Peek(n)
+		if err != nil {
+			return false, true
+		}
+		packet[n] = data[n-1]
+	}
+}
+
+// startTabChild enables CSI 27 u for Esc. A single host write of the
+// paste opener can still arrive in pieces at the child PTY. Only look
+// ahead: the normal parser owns all bytes, including other CSI keys.
+func (in *input) tabEscapeStandalone() bool {
+	if os.Getenv("HOSHI_TAB_CHILD") != "1" ||
+		os.Getenv("HOSHI_TAB_ENDPOINT") == "" || os.Getenv("HOSHI_TAB_TOKEN") == "" ||
+		os.Getenv("HOSHI_TAB_ID") == "" {
+		return false
+	}
+	const suffix = "[200~"
+	for i := 0; i < len(suffix); i++ {
+		normal := 150
+		if i == 0 {
+			normal = 60
+		}
+		late := in.r.Buffered() <= i && !readyFD(in.fd, normal)
+		if late && !readyFD(in.fd, 320-normal) {
+			return true
+		}
+		data, err := in.r.Peek(i + 1)
+		if err != nil {
+			return true
+		}
+		if data[i] != suffix[i] {
+			// Replay a late mismatch rather than consuming it as Alt or CSI.
+			return late
+		}
+	}
+	return false
+}
+
 func (in *input) escape() (key, string, error) {
+	if in.keyboard != nil {
+		if matched, standalone := in.probeReply(); matched {
+			return keyKeyboardReport, "", nil
+		} else if standalone {
+			return 0x1b, "", nil
+		}
+	} else if in.tabEscapeStandalone() {
+		return 0x1b, "", nil
+	}
 	if !in.ready(60) {
-		// A standalone Esc is a mode switch, not a prefix for a later key.
 		in.alt = false
 		return 0x1b, "", nil
 	}
@@ -168,31 +300,21 @@ func (in *input) escape() (key, string, error) {
 	switch c {
 	case '\r', '\n':
 		return keyFollowUp, "", nil
-	case 'a':
-		return keySelectAll, "", nil
-	case 'c':
-		return keyCopySelection, "", nil
-	case 'z':
-		return keyExpandComposer, "", nil
-	case 'v':
-		return keyBrowse, "", nil
-	case 'b':
-		return keyWordLeft, "", nil
-	case 'f':
-		return keyWordRight, "", nil
-	case 'd':
-		return keyDeleteWordRight, "", nil
+	case 'a', 'c', 'z', 'v', 'b', 'f', 'd':
+		return altLetter(c), "", nil
 	case '[', 'O':
 	default:
 		_ = in.r.UnreadByte()
 		return 0x1b, "", nil
 	}
 	var params strings.Builder
+
 	for params.Len() < 32 && in.ready(150) {
 		b, err := in.readByte()
 		if err != nil {
 			return 0, "", err
 		}
+
 		if b < 0x20 || b > 0x7e {
 			_ = in.r.UnreadByte()
 			break
@@ -200,6 +322,19 @@ func (in *input) escape() (key, string, error) {
 		if b < 0x40 {
 			params.WriteByte(b)
 			continue
+		}
+		if c == '[' && in.keyboard != nil {
+			seq := in.keyboard.Translate("\x1b[" + params.String() + string(b))
+			switch len(seq) {
+			case 0:
+				return keyIgnore, "", nil
+			case 1:
+				return key(seq[0]), "", nil
+			case 2:
+				return altLetter(seq[1]), "", nil
+			}
+			params.Reset()
+			params.WriteString(seq[2 : len(seq)-1])
 		}
 		if params.String() == "1;2" {
 			switch b {
@@ -275,13 +410,23 @@ func (in *input) escape() (key, string, error) {
 				}
 			}
 		case 'u':
-			if c == '[' && params.String() == "27" {
-				k = 0x1b
-			} else if params.String() == "13;2" {
+			switch params.String() {
+			case "27":
+				if c == '[' {
+					k = 0x1b
+				}
+			// CSI-u encodes modifiers as 1 + a bitmask. Caps Lock (64)
+			// and Num Lock (128) don't change the shortcut.
+			case "13;2": // Original Shift+Enter mapping, including auxiliary editors.
 				k = keyNewline
-			} else if params.String() == "13;3" {
+			case "13;66", "13;130", "13;194", // Locked Shift+Enter
+				"106;5", "106;69", "106;133", "106;197": // Ctrl+J
+				if c == '[' {
+					k = keyPromptNewline
+				}
+			case "13;3":
 				k = keyFollowUp
-			} else if params.String() == "13;5" {
+			case "13;5":
 				k = keyCtrlEnter
 			}
 		case '~':
